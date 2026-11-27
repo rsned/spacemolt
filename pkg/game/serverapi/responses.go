@@ -386,6 +386,16 @@ type StanceResponse struct {
 	Stance  string `json:"stance"`
 }
 
+// TargetResponse is the reply to the battle sub-action `battle target`, which
+// echoes "target" rather than "battle". Observed live 2026-11-27:
+// {"action":"target","message":"Target set to Pilot-Whale.",
+// "target_id":"crt_31c0363fd94f7b3490e5ca266a20edd9"}
+type TargetResponse struct {
+	Action   string `json:"action"`
+	Message  string `json:"message"`
+	TargetID string `json:"target_id"`
+}
+
 // ViewMarketResponse wraps the response from view_market command.
 type ViewMarketResponse struct {
 	Action      string           `json:"action"`

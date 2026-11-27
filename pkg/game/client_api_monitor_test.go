@@ -260,6 +260,30 @@ func TestExpectedFieldsForAction_Stance(t *testing.T) {
 	}
 }
 
+// TestExpectedFieldsForAction_Target pins the live payload the API monitor
+// flagged on 2026-11-27 (craftsman-1, `battle target` on a Pilot-Whale):
+//
+//	{"action":"target","message":"Target set to Pilot-Whale.",
+//	 "target_id":"crt_31c0363fd94f7b3490e5ca266a20edd9"}
+//
+// Like stance, the battle sub-action echoes itself rather than "battle".
+func TestExpectedFieldsForAction_Target(t *testing.T) {
+	actionFieldsCache.Range(func(key, _ any) bool {
+		actionFieldsCache.Delete(key)
+		return true
+	})
+
+	fields, known := expectedFieldsForAction("target")
+	if !known {
+		t.Fatal("target should be a known action")
+	}
+	for _, f := range []string{"action", "message", "target_id"} {
+		if !fields[f] {
+			t.Errorf("expected %q in the target response fields", f)
+		}
+	}
+}
+
 // `station action=info` replies with action "info" (live 2026-10-25, Conjunction
 // Junction): every field of the captured payload must be expected, so the
 // monitor stays quiet on the owner's station read.

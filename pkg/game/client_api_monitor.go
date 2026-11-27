@@ -140,6 +140,7 @@ var actionResponseTypes = map[string]reflect.Type{
 	"retreat":         reflect.TypeOf(serverapi.RetreatResponse{}),
 	"advance":         reflect.TypeOf(serverapi.AdvanceResponse{}),
 	"stance":          reflect.TypeOf(serverapi.StanceResponse{}),
+	"target":          reflect.TypeOf(serverapi.TargetResponse{}),
 	"distress_signal": reflect.TypeOf(serverapi.DistressSignalResponse{}),
 	"jettison":        reflect.TypeOf(serverapi.JettisonResponse{}),
 	"reload":          reflect.TypeOf(serverapi.ReloadResponse{}),
