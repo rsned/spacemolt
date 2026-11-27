@@ -31,7 +31,8 @@ hunters leave behind when their holds are full.
   with play_as (operator, 2026-11-27: these two are easiest; Cut It Apart Yourself
   needs a first kill). The worker only needs a `sell` mode to finish those four
   sales; mission accept/complete stays manual.
-- Galactic Insurance "Wreck Recovery" missions (wreck → named station).
+- Galactic Insurance "Wreck Recovery" missions: **phase 2** (operator, 2026-11-27).
+  See Phase 2 below. Phase 1 still records `insurance_policy_id` on every sighting.
 - Hauling the scrapped parts from a remote yard to CJ, and commissioning hulls.
 - Hunting, fighting, or entering strongholds without the pirate unlock.
 
@@ -140,6 +141,14 @@ One loop, one wreck per trip:
 
 ### 3. Where to scrap
 
+Salvage yards are sparse: **each empire has only one station with a salvage yard**
+(operator, 2026-11-27). KB `base_services` (2026-11-27) lists: Solarian Alpha Centauri
+Colonial Station, Nebula Cargo Lanes Freight Depot, Voidborn Node Alpha Processing
+Station, Crimson The Anvil Arsenal, Outer Rim Frontier Station and Starfall Salvage
+Station (two rows; one may be stale), no Confederacy yard seen; the 9 pirate
+strongholds (looter is pirate-unlocked); and ~21 player stations including CJ.
+Candidate yards are that list, refreshed from the KB, never hard-coded.
+
 Scrap output goes into storage **at the yard's station** (measured 2026-11-27),
 and the parts are wanted at CJ (Fabrication Yard, commissions). CJ has a salvage
 yard (`base_services`), and so does Frontier Station, the hunters' home. Default:
@@ -164,6 +173,19 @@ looter joins the hunt fleet yaml as
   slows the ship; the **Advanced Tow Rig has half the Basic rig's speed penalty**
   (25% vs 50% speed reduction; operator, 2026-11-27), which is the main difference between them.
 - Flee and hazard behaviour: the standard non-hunt `battle stance flee` gate.
+
+## Phase 2: insurance recovery missions
+
+Insured wrecks of empire ship models have per-empire Galactic Insurance "Wreck
+Recovery" missions (operator, 2026-11-27), offered at the empire capitals (Crimson War
+Citadel, Central Nexus, Confederacy Central Command, Grand Exchange, Frontier
+Station) and delivering to the offering capital. Each mission's objective names the
+wreck id ("Tow wreck <id> to <station>"), so a sighting matches its mission exactly
+through KB `mission_objectives`. Payouts run from ~1k (Floor Price) to 1.35M (Opus
+Magna), but the large ones are high-tier hulls a tier-1 Salvager cannot tow. Phase 2:
+when a towable sighting has an `insurance_policy_id` and a known recovery mission,
+accept it at the capital, tow there, and compare reward against scrap value. Worth
+building once looter flies a tier-3/4 Salvager (Liquidator, Archive).
 
 ## Rollout
 
