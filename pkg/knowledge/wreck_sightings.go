@@ -32,7 +32,7 @@ type SalvageYard struct{ BaseID, BaseName, POIID, SystemID string }
 // WreckSightingStore keeps wreck sightings and finds salvage yards.
 type WreckSightingStore interface {
 	UpsertWreckSightings(ctx context.Context, rows []WreckSighting) error
-	OpenWreckSightings(ctx context.Context) ([]WreckSighting, error)
+	OpenWreckSightings(ctx context.Context, nowTick int64) ([]WreckSighting, error)
 	MarkWreckSighting(ctx context.Context, wreckID, status string) error
 	RecordWreckTowFailure(ctx context.Context, wreckID string) (int, error)
 	SalvageYards(ctx context.Context) ([]SalvageYard, error)
@@ -63,7 +63,8 @@ func WreckSightingFromAPI(w serverapi.Wreck, seenBy string, seenTick int64, seen
 
 // UpsertWreckSightings inserts or overwrites sightings. A taken or skipped
 // wreck keeps its status; a gone wreck seen again without a tower is open
-// again. A sighting with a tower clears the tow failure count.
+// again. A sighting with a tower clears the tow failure count. seen_at keeps
+// the first sighting's time (the fresh-carcass guard measures from it).
 func (kb *SQLiteKB) UpsertWreckSightings(ctx context.Context, rows []WreckSighting) error {
 	tx, err := kb.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -84,7 +85,7 @@ func (kb *SQLiteKB) UpsertWreckSightings(ctx context.Context, rows []WreckSighti
 				victim_name=excluded.victim_name, killer_name=excluded.killer_name, modules_json=excluded.modules_json,
 				cargo_json=excluded.cargo_json, insurance_policy_id=excluded.insurance_policy_id, towed_by=excluded.towed_by,
 				salvage_value=excluded.salvage_value, expire_tick=excluded.expire_tick, seen_tick=excluded.seen_tick,
-				seen_at=excluded.seen_at, seen_by=excluded.seen_by,
+				seen_at = COALESCE(NULLIF(wreck_sightings.seen_at, ''), excluded.seen_at), seen_by=excluded.seen_by,
 				tow_failures = CASE WHEN excluded.towed_by != '' THEN 0 ELSE wreck_sightings.tow_failures END,
 				status = CASE
 					WHEN wreck_sightings.status IN ('taken', 'skip') THEN wreck_sightings.status
@@ -102,11 +103,14 @@ func (kb *SQLiteKB) UpsertWreckSightings(ctx context.Context, rows []WreckSighti
 	return nil
 }
 
-// OpenWreckSightings returns every sighting whose status is open.
-func (kb *SQLiteKB) OpenWreckSightings(ctx context.Context) ([]WreckSighting, error) {
+// OpenWreckSightings returns every sighting whose status is open and that has
+// not expired by nowTick (expire_tick 0 is unknown and kept). nowTick <= 0
+// skips the expiry filter.
+func (kb *SQLiteKB) OpenWreckSightings(ctx context.Context, nowTick int64) ([]WreckSighting, error) {
 	rows, err := kb.db.QueryContext(ctx, `SELECT wreck_id, type, ship_class, poi_id, system_id, victim_name, killer_name,
 		modules_json, cargo_json, insurance_policy_id, towed_by, salvage_value, expire_tick, seen_tick, seen_at, seen_by, status
-		FROM wreck_sightings WHERE status = 'open' ORDER BY wreck_id`)
+		FROM wreck_sightings WHERE status = 'open' AND (? <= 0 OR expire_tick = 0 OR expire_tick > ?)
+		ORDER BY wreck_id`, nowTick, nowTick)
 	if err != nil {
 		return nil, fmt.Errorf("open wreck sightings: %w", err)
 	}

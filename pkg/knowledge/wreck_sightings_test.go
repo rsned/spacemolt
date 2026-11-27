@@ -27,7 +27,7 @@ func TestWreckSightingUpsertAndOpen(t *testing.T) {
 	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{a, b}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := kb.OpenWreckSightings(ctx)
+	got, err := kb.OpenWreckSightings(ctx, 0)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("open = %v, %v", got, err)
 	}
@@ -42,7 +42,7 @@ func TestWreckSightingUpsertAndOpen(t *testing.T) {
 	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{a}); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = kb.OpenWreckSightings(ctx)
+	got, _ = kb.OpenWreckSightings(ctx, 0)
 	for _, g := range got {
 		if g.WreckID == "w1" && g.CargoJSON != a.CargoJSON {
 			t.Fatalf("cargo not replaced: %q", g.CargoJSON)
@@ -63,7 +63,7 @@ func TestWreckSightingMarkTakenStaysTaken(t *testing.T) {
 	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{w}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := kb.OpenWreckSightings(ctx); len(got) != 0 {
+	if got, _ := kb.OpenWreckSightings(ctx, 0); len(got) != 0 {
 		t.Fatalf("taken wreck reopened: %+v", got)
 	}
 }
@@ -81,13 +81,13 @@ func TestWreckSightingGoneReopensWhenSeenUntowed(t *testing.T) {
 	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{towed}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := kb.OpenWreckSightings(ctx); len(got) != 0 {
+	if got, _ := kb.OpenWreckSightings(ctx, 0); len(got) != 0 {
 		t.Fatalf("towed wreck reopened: %+v", got)
 	}
 	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{w}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := kb.OpenWreckSightings(ctx); len(got) != 1 {
+	if got, _ := kb.OpenWreckSightings(ctx, 0); len(got) != 1 {
 		t.Fatalf("untowed gone wreck not reopened: %+v", got)
 	}
 }
@@ -153,7 +153,7 @@ func TestWreckSightingSkipStaysSkipped(t *testing.T) {
 	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{w}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := kb.OpenWreckSightings(ctx); len(got) != 0 {
+	if got, _ := kb.OpenWreckSightings(ctx, 0); len(got) != 0 {
 		t.Fatalf("skipped wreck reopened: %+v", got)
 	}
 }
@@ -183,5 +183,54 @@ func TestWreckSightingTowFailuresCount(t *testing.T) {
 	}
 	if n, err := kb.RecordWreckTowFailure(ctx, "w1"); err != nil || n != 1 {
 		t.Fatalf("after a tow: got %d, %v; want the count restarted at 1", n, err)
+	}
+}
+
+// Issue 7: a re-sighting keeps the first seen_at, so the fresh-carcass guard
+// measures from the kill, not from the latest look at a busy POI.
+func TestWreckSightingKeepsFirstSeenAt(t *testing.T) {
+	kb := newTestKB(t)
+	ctx := context.Background()
+	w := wreckFixture("w1")
+	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{w}); err != nil {
+		t.Fatal(err)
+	}
+	again := w
+	again.SeenAt = w.SeenAt.Add(2 * time.Hour)
+	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{again}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := kb.OpenWreckSightings(ctx, 0)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("open = %v, %v", got, err)
+	}
+	if !got[0].SeenAt.Equal(w.SeenAt) {
+		t.Errorf("seen_at = %v, want the first sighting %v", got[0].SeenAt, w.SeenAt)
+	}
+}
+
+// Issue 9: expired sightings drop out of the open set at the current tick;
+// expire_tick 0 means unknown and stays.
+func TestOpenWreckSightingsDropsExpired(t *testing.T) {
+	kb := newTestKB(t)
+	ctx := context.Background()
+	expired, live, unknown := wreckFixture("old"), wreckFixture("live"), wreckFixture("unknown")
+	expired.ExpireTick, live.ExpireTick, unknown.ExpireTick = 900, 2000, 0
+	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{expired, live, unknown}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := kb.OpenWreckSightings(ctx, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, g := range got {
+		ids = append(ids, g.WreckID)
+	}
+	if !reflect.DeepEqual(ids, []string{"live", "unknown"}) {
+		t.Errorf("open at tick 1000 = %v, want [live unknown]", ids)
+	}
+	if all, _ := kb.OpenWreckSightings(ctx, 0); len(all) != 3 {
+		t.Errorf("tick 0 (no filter) = %d rows, want 3", len(all))
 	}
 }

@@ -125,7 +125,7 @@ func TowTrip(ctx context.Context, deps TowDeps) error {
 		fmt.Fprintln(out, "tow: no salvage yard known") //nolint:errcheck
 		return nil
 	}
-	sightings, err := store.OpenWreckSightings(ctx)
+	sightings, err := store.OpenWreckSightings(ctx, st.CurrentTick)
 	if err != nil {
 		return fmt.Errorf("tow: open wreck sightings: %w", err)
 	}
@@ -394,7 +394,7 @@ func towSweepPOI(ctx context.Context, deps TowDeps, wrecks []serverapi.Wreck, ta
 	}
 	now := deps.now()
 	known := map[string]knowledge.WreckSighting{}
-	if rows, err := store.OpenWreckSightings(ctx); err == nil {
+	if rows, err := store.OpenWreckSightings(ctx, towTick(deps)); err == nil {
 		for _, r := range rows {
 			known[r.WreckID] = r
 		}
@@ -456,11 +456,9 @@ func towSweepPOI(ctx context.Context, deps TowDeps, wrecks []serverapi.Wreck, ta
 			}
 			w.Cargo = rest
 		}
+		// SeenAt is now; the store keeps the first sighting's seen_at on
+		// conflict, which is what the fresh-carcass guard reads.
 		row := knowledge.WreckSightingFromAPI(w, deps.AgentID, tick, now)
-		if prev, ok := known[w.ID]; ok && !prev.SeenAt.IsZero() {
-			// The first sighting's time is what the fresh-carcass guard reads.
-			row.SeenAt = prev.SeenAt
-		}
 		if w.Type == huntWreckTypeCreature && len(w.Cargo) == 0 {
 			row.Status = "taken"
 		}
@@ -578,7 +576,8 @@ func towKBTow(ctx context.Context, store knowledge.WreckSightingStore, selfID st
 	if selfID == "" {
 		return ""
 	}
-	rows, err := store.OpenWreckSightings(ctx)
+	// No expiry filter: a wreck on our own line is ours whatever its timer.
+	rows, err := store.OpenWreckSightings(ctx, 0)
 	if err != nil {
 		return ""
 	}
@@ -655,7 +654,7 @@ func towReopen(ctx context.Context, deps TowDeps, store knowledge.WreckSightingS
 		return
 	}
 	row := knowledge.WreckSighting{WreckID: wreckID}
-	if rows, err := store.OpenWreckSightings(ctx); err == nil {
+	if rows, err := store.OpenWreckSightings(ctx, 0); err == nil {
 		if i := slices.IndexFunc(rows, func(r knowledge.WreckSighting) bool { return r.WreckID == wreckID }); i >= 0 {
 			row = rows[i]
 		}

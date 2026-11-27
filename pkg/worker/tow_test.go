@@ -33,8 +33,8 @@ func (k *towKB) UpsertWreckSightings(ctx context.Context, rows []knowledge.Wreck
 	return k.real.UpsertWreckSightings(ctx, rows)
 }
 
-func (k *towKB) OpenWreckSightings(ctx context.Context) ([]knowledge.WreckSighting, error) {
-	return k.real.OpenWreckSightings(ctx)
+func (k *towKB) OpenWreckSightings(ctx context.Context, nowTick int64) ([]knowledge.WreckSighting, error) {
+	return k.real.OpenWreckSightings(ctx, nowTick)
 }
 
 func (k *towKB) MarkWreckSighting(ctx context.Context, id, status string) error {
@@ -61,7 +61,7 @@ func (k *towKB) status(t *testing.T, id string) string {
 
 func (k *towKB) row(t *testing.T, id string) knowledge.WreckSighting {
 	t.Helper()
-	rows, err := k.OpenWreckSightings(context.Background())
+	rows, err := k.OpenWreckSightings(context.Background(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -683,7 +683,7 @@ func TestTowPickTargetSkipsAvoidedSystem(t *testing.T) {
 	kb.seed(t, towSighting("w1"), rich)
 	deps := towTestDeps(f, kb, &strings.Builder{})
 	deps.AvoidSystemsPath = towAvoidFile(t, "far")
-	sightings, err := kb.OpenWreckSightings(context.Background())
+	sightings, err := kb.OpenWreckSightings(context.Background(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,7 +709,7 @@ func TestTowPickTargetSkipsStronghold(t *testing.T) {
 	rich.POIID, rich.SystemID, rich.SalvageValue = "far_yard", "far", 50000
 	kb.seed(t, towSighting("w1"), rich)
 	deps := towTestDeps(f, kb, &strings.Builder{})
-	sightings, err := kb.OpenWreckSightings(context.Background())
+	sightings, err := kb.OpenWreckSightings(context.Background(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

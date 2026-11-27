@@ -21,8 +21,8 @@ func (k *huntSightKB) UpsertWreckSightings(ctx context.Context, rows []knowledge
 	return k.real.UpsertWreckSightings(ctx, rows)
 }
 
-func (k *huntSightKB) OpenWreckSightings(ctx context.Context) ([]knowledge.WreckSighting, error) {
-	return k.real.OpenWreckSightings(ctx)
+func (k *huntSightKB) OpenWreckSightings(ctx context.Context, nowTick int64) ([]knowledge.WreckSighting, error) {
+	return k.real.OpenWreckSightings(ctx, nowTick)
 }
 
 func (k *huntSightKB) MarkWreckSighting(ctx context.Context, id, status string) error {
@@ -49,7 +49,7 @@ func huntSightKBFixture(t *testing.T) *huntSightKB {
 
 func sightingByID(t *testing.T, kb *huntSightKB, id string) knowledge.WreckSighting {
 	t.Helper()
-	rows, err := kb.OpenWreckSightings(context.Background())
+	rows, err := kb.OpenWreckSightings(context.Background(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestHuntRecordsWhenOwnCarcassMissing(t *testing.T) {
 
 func openHas(t *testing.T, kb *huntSightKB, id string) bool {
 	t.Helper()
-	rows, err := kb.OpenWreckSightings(context.Background())
+	rows, err := kb.OpenWreckSightings(context.Background(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
