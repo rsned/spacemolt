@@ -129,7 +129,7 @@
 #
 # ---------------------------------------------------------------------------
 # DELIBERATELY NOT HERE:
-#   - databot — a standalone player run via cmd/databot. A worker logging in as
+#   - databot — (ADDED 2026-11-27 by the operator; was excluded because) a standalone player run via cmd/databot. A worker logging in as
 #     it would fight that process for the session; the same session_replaced war
 #     killed a play_as pirate-7 session on 2026-08-10.
 #   - random-7 — shares one game account ("Agent McAgentFace") with random-6,
@@ -525,3 +525,4 @@ workers:
   - { agent_id: trucker-11, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }
   - { agent_id: trucker-13, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }
   - { agent_id: looter, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }  # 2026-11-27 new hunt-fleet wreck tower; pirate unlock first (operator)
+  - { agent_id: databot, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }  # 2026-11-27 operator: done No Questions Asked + Across the Line; needs smuggling 3 for an_introduction. cmd/databot is NOT running; never run both (session_replaced)
