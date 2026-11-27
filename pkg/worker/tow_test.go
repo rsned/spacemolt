@@ -361,7 +361,9 @@ func TestTowTripSweepsPOI(t *testing.T) {
 	if kb.row(t, "ship2").SalvageValue != 9000 {
 		t.Error("other ship wreck not recorded open with its detail")
 	}
-	if slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "loot_wreck:ship2") || strings.HasPrefix(c, "loot_wreck:w1") }) {
+	if slices.ContainsFunc(got, func(c string) bool {
+		return strings.HasPrefix(c, "loot_wreck:ship2") || strings.HasPrefix(c, "loot_wreck:w1")
+	}) {
 		t.Errorf("looted a ship wreck: %v", got)
 	}
 }
@@ -561,7 +563,7 @@ func TestTowTripScrapNotTowingClears(t *testing.T) {
 func TestTowTripTowRefusedSkips(t *testing.T) {
 	t.Parallel()
 	f := newTowFake(t)
-	f.towErr = errors.New("Your ship cannot tow a wreck of this class")
+	f.towErr = &game.ServerError{Code: "wreck_too_large", Message: "Your ship cannot tow a wreck of this class"}
 	kb := towKBFixture(t)
 	kb.seed(t, towSighting("w1"))
 	f.wrecks["field_belt"] = []serverapi.Wreck{{ID: "w1", Type: "ship", ShipClass: "skiff", POIID: "field_belt"}}
@@ -574,5 +576,48 @@ func TestTowTripTowRefusedSkips(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "cannot tow a wreck of this class") {
 		t.Errorf("refusal text not logged:\n%s", log.String())
+	}
+}
+
+func TestTowTripTowTransientErrorKeepsOpen(t *testing.T) {
+	t.Parallel()
+	for name, towErr := range map[string]error{
+		"transport":    errors.New("write: connection reset by peer"),
+		"send_failed":  &game.ServerError{Code: "send_failed", Message: "websocket closed"},
+		"timeout":      context.DeadlineExceeded,
+		"out_of_range": &game.ServerError{Code: "out_of_range", Message: "Wreck is out of range"},
+		"rate_limited": &game.ServerError{Code: "rate_limited", Message: "slow down"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newTowFake(t)
+			f.towErr = towErr
+			kb := towKBFixture(t)
+			kb.seed(t, towSighting("w1"))
+			f.wrecks["field_belt"] = []serverapi.Wreck{{ID: "w1", Type: "ship", ShipClass: "skiff", POIID: "field_belt"}}
+			var log strings.Builder
+			if err := TowTrip(context.Background(), towTestDeps(f, kb, &log)); err == nil {
+				t.Errorf("TowTrip returned nil on a transient tow_wreck error\n%s", log.String())
+			}
+			if s := kb.status(t, "w1"); s != "open" {
+				t.Errorf("status = %q, want open\n%s", s, log.String())
+			}
+		})
+	}
+}
+
+// A canceled context is never a skip, even with a server refusal in hand (a
+// whole-trip test cannot show this: the canceled context also blocks the KB
+// write, so the row stays open either way).
+func TestTowSkippableRefusalCanceledContext(t *testing.T) {
+	t.Parallel()
+	refusal := &game.ServerError{Code: "wreck_too_large", Message: "cannot tow"}
+	if !towSkippableRefusal(context.Background(), refusal) {
+		t.Fatal("live context: a server refusal about the wreck should skip")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if towSkippableRefusal(ctx, refusal) {
+		t.Error("canceled context: refusal must not skip")
 	}
 }

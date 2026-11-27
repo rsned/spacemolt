@@ -177,9 +177,16 @@ func TowTrip(ctx context.Context, deps TowDeps) error {
 			fmt.Fprintf(out, "tow: tow_wreck %s refused (%v); marked gone\n", s.WreckID, err) //nolint:errcheck
 			towMark(ctx, deps, store, s.WreckID, "gone")
 			return nil
+		case !towSkippableRefusal(ctx, err):
+			// Transport, context, battle, position or fuel trouble: the
+			// target is fine, so keep it open and let the next trip retry.
+			if towEscapeBattle(ctx, deps, store, "", err) {
+				return fmt.Errorf("tow: %w", ErrFleeingBattle)
+			}
+			return fmt.Errorf("tow: tow_wreck %s: %w", s.WreckID, err)
 		default:
-			// Any other refusal (a hull tier the catalog got wrong, say)
-			// would repeat on every trip: take the row out of the open set.
+			// Any other server refusal (a hull tier the catalog got wrong,
+			// say) would repeat on every trip: take the row out of the open set.
 			fmt.Fprintf(out, "tow: tow_wreck %s refused (%v); marked %s\n", s.WreckID, err, towStatusSkip) //nolint:errcheck
 			towMark(ctx, deps, store, s.WreckID, towStatusSkip)
 			return nil
@@ -425,6 +432,41 @@ func towOwnTowErr(err error) bool {
 	m := strings.ToLower(err.Error())
 	return strings.Contains(m, "already towing") || strings.Contains(m, "you are already") ||
 		strings.Contains(m, "you are towing") || strings.Contains(m, "you are currently towing")
+}
+
+// towTransientCodes are *game.ServerError codes the client synthesizes or that
+// pass with time; they never say anything about the wreck.
+var towTransientCodes = map[string]bool{"send_failed": true, "rate_limited": true, "": true}
+
+// towTransientWords mark a server refusal about the ship's own situation
+// (battle, docking, distance, fuel, power, a busy action queue), which a
+// later trip can get past.
+var towTransientWords = []string{
+	"battle", "dock", "range", "too far", "fuel", "power", "energy", "cooldown",
+	"busy", "pending", "timeout", "timed out", "try again", "rate limit",
+}
+
+// towSkippableRefusal reports whether a tow_wreck error is a server refusal
+// about the wreck itself, worth taking the target out of the open set for.
+// Only a *game.ServerError with a server-sent code counts (the client
+// delivers transport failures as code send_failed, and context and other
+// errors are not ServerErrors at all), and only when ctx is still live and
+// the refusal is not about the ship's own battle, position, fuel or queue.
+func towSkippableRefusal(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var se *game.ServerError
+	if !errors.As(err, &se) || towTransientCodes[se.Code] {
+		return false
+	}
+	m := strings.ToLower(se.Code + " " + se.Message)
+	for _, w := range towTransientWords {
+		if strings.Contains(m, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // towNotTowingErr reports whether a scrap/sell refusal means nothing is in tow.
