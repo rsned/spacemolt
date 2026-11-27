@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -141,6 +142,16 @@ type towFakeClient struct {
 	fleeErrs  []error // successive Battle(stance flee) results; nil when exhausted
 	deposited []string
 	towing    string
+	// routes, when set for a target system, is what FindRoute returns for it.
+	routes map[string][]game.RouteStep
+}
+
+func (f *towFakeClient) FindRoute(ctx context.Context, target string) ([]game.RouteStep, error) {
+	if r, ok := f.routes[target]; ok {
+		f.calls = append(f.calls, "find_route:"+target)
+		return r, nil
+	}
+	return f.fakeClient.FindRoute(ctx, target)
 }
 
 func newTowFake(t *testing.T) *towFakeClient {
@@ -619,5 +630,137 @@ func TestTowSkippableRefusalCanceledContext(t *testing.T) {
 	cancel()
 	if towSkippableRefusal(ctx, refusal) {
 		t.Error("canceled context: refusal must not skip")
+	}
+}
+
+// towAvoidFile writes an avoid list naming systems and returns its path.
+func towAvoidFile(t *testing.T, systems ...string) string {
+	t.Helper()
+	m := map[string]string{}
+	for _, s := range systems {
+		m[s] = "test kill zone"
+	}
+	b, err := json.Marshal(map[string]any{"systems": m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := t.TempDir() + "/avoid.json"
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Finding 2: a wreck reachable only through an avoided system is never
+// chosen; the reachable one is.
+func TestTowPickTargetSkipsAvoidedSystem(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	kb := towKBFixture(t)
+	rich := towSighting("w-far")
+	rich.POIID, rich.SystemID, rich.SalvageValue = "far_yard", "far", 50000
+	kb.seed(t, towSighting("w1"), rich)
+	deps := towTestDeps(f, kb, &strings.Builder{})
+	deps.AvoidSystemsPath = towAvoidFile(t, "far")
+	sightings, err := kb.OpenWreckSightings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := towPickTarget(context.Background(), deps, f.state, sightings)
+	if !ok || got.Sighting.WreckID != "w1" {
+		t.Errorf("picked %+v (ok=%v), want w1 (w-far sits in an avoided system)", got.Sighting.WreckID, ok)
+	}
+}
+
+// Finding 2: a stronghold this agent may not enter drops out of target
+// selection the same way.
+func TestTowPickTargetSkipsStronghold(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	kb := towKBFixture(t)
+	if err := kb.RememberSystem(context.Background(), knowledge.System{
+		ID: "far", Name: "Far", PoliceLevel: 0, IsStronghold: true, LastVisitedTick: 1,
+		Connections: []knowledge.SystemConnection{{SystemID: "field"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rich := towSighting("w-far")
+	rich.POIID, rich.SystemID, rich.SalvageValue = "far_yard", "far", 50000
+	kb.seed(t, towSighting("w1"), rich)
+	deps := towTestDeps(f, kb, &strings.Builder{})
+	sightings, err := kb.OpenWreckSightings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := towPickTarget(context.Background(), deps, f.state, sightings)
+	if !ok || got.Sighting.WreckID != "w1" {
+		t.Errorf("picked %+v (ok=%v), want w1 (w-far sits in a stronghold)", got.Sighting.WreckID, ok)
+	}
+}
+
+// Finding 2: the home yard behind an avoided system loses to a reachable yard.
+func TestTowDeliverSkipsAvoidedYard(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	f.state.Doc = false
+	f.state.Player.DockedAtBase = ""
+	f.state.CurrentPOI, f.state.CurrentSystem, f.state.System.ID = "field_belt", "field", "field"
+	f.state.Player.TowingWreckID = "w1"
+	f.towing = "w1"
+	kb := towKBFixture(t)
+	var log strings.Builder
+	deps := towTestDeps(f, kb, &log)
+	deps.AvoidSystemsPath = towAvoidFile(t, "home")
+	if err := TowTrip(context.Background(), deps); err != nil {
+		t.Fatalf("TowTrip: %v\n%s", err, log.String())
+	}
+	if !slices.Contains(f.calls, "travel:far_yard") || !slices.Contains(f.calls, "scrap_wreck") {
+		t.Errorf("calls = %v, want delivery at far_yard\n%s", f.calls, log.String())
+	}
+}
+
+// Finding 2: when the route to the chosen target is refused (an avoided hop
+// the KB map did not show), the target is marked skip, not retried forever.
+func TestTowTripTransitRefusedAvoidedMarksSkip(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	f.routes = map[string][]game.RouteStep{"field": {{SystemID: "home"}, {SystemID: "field", Name: "Kill Zone"}}}
+	kb := towKBFixture(t)
+	kb.seed(t, towSighting("w1"))
+	var log strings.Builder
+	deps := towTestDeps(f, kb, &log)
+	deps.AvoidSystemsPath = towAvoidFile(t, "Kill Zone")
+	err := TowTrip(context.Background(), deps)
+	if err == nil {
+		t.Fatalf("TowTrip returned nil on a refused route\n%s", log.String())
+	}
+	if s := kb.status(t, "w1"); s != towStatusSkip {
+		t.Errorf("status = %q, want %s\n%s", s, towStatusSkip, log.String())
+	}
+}
+
+// Finding 2: a refused route to the chosen yard falls back to another yard
+// in the same trip, keeping the tow.
+func TestTowDeliverRetriesNextYardOnRefusedRoute(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	f.state.Doc = false
+	f.state.Player.DockedAtBase = ""
+	f.state.CurrentPOI, f.state.CurrentSystem, f.state.System.ID = "field_belt", "field", "field"
+	f.state.Player.TowingWreckID = "w1"
+	f.towing = "w1"
+	f.routes = map[string][]game.RouteStep{"home": {{SystemID: "field"}, {SystemID: "home", Name: "Kill Zone"}}}
+	kb := towKBFixture(t)
+	var log strings.Builder
+	deps := towTestDeps(f, kb, &log)
+	deps.AvoidSystemsPath = towAvoidFile(t, "Kill Zone")
+	if err := TowTrip(context.Background(), deps); err != nil {
+		t.Fatalf("TowTrip: %v\n%s", err, log.String())
+	}
+	if !slices.Contains(f.calls, "travel:far_yard") || !slices.Contains(f.calls, "scrap_wreck") {
+		t.Errorf("calls = %v, want delivery at far_yard after home refused\n%s", f.calls, log.String())
+	}
+	if slices.Contains(f.calls, "release_tow") {
+		t.Errorf("released the tow: %v", f.calls)
 	}
 }

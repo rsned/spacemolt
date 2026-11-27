@@ -7,14 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/rsned/spacemolt/pkg/finditem"
 	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
 	"github.com/rsned/spacemolt/pkg/knowledge"
+	"github.com/rsned/spacemolt/pkg/navigation"
 )
 
 // Tow modes: what the salvage yard does with the towed wreck.
@@ -128,6 +129,11 @@ func TowTrip(ctx context.Context, deps TowDeps) error {
 		if towEscapeBattle(ctx, deps, store, "", terr) {
 			return fmt.Errorf("tow: %w", ErrFleeingBattle)
 		}
+		if towRouteRefused(terr) {
+			// The movement gates will refuse this route on every trip.
+			fmt.Fprintf(out, "tow: route to %s refused (%v); marked %s\n", s.WreckID, terr, towStatusSkip) //nolint:errcheck
+			towMark(ctx, deps, store, s.WreckID, towStatusSkip)
+		}
 		return fmt.Errorf("tow: transit to %s: %w", s.POIID, terr)
 	}
 	if towEscapeBattle(ctx, deps, store, "", nil) {
@@ -216,7 +222,7 @@ func towPickTarget(ctx context.Context, deps TowDeps, st *game.State, sightings 
 	for _, s := range sightings {
 		systems = append(systems, s.SystemID)
 	}
-	jumps := finditem.JumpsTo(ctx, deps.KB, towSystem(st), systems)
+	jumps := towJumps(ctx, deps, towSystem(st), systems)
 	ticksPerJump := int64(missionJumpTicks(shipSpeed(deps.Client)))
 	return pickTowTarget(sightings, ownTier, tierOf, jumps, st.CurrentTick, ticksPerJump)
 }
@@ -238,16 +244,34 @@ func towDeliver(ctx context.Context, deps TowDeps, store knowledge.WreckSighting
 	for _, y := range yards {
 		systems = append(systems, y.SystemID)
 	}
-	yard, ok := pickSalvageYard(yards, finditem.JumpsTo(ctx, deps.KB, towSystem(st), systems), deps.HomeBaseID)
-	if !ok {
-		return fmt.Errorf("tow: no reachable salvage yard from %s for %s", towSystem(st), wreckID)
-	}
-	fmt.Fprintf(out, "tow: delivering %s to %s (%s)\n", wreckID, cmp.Or(yard.BaseName, yard.BaseID), yard.SystemID) //nolint:errcheck
-	if err := deps.autopilot(ctx, yard.SystemID, yard.POIID); err != nil {
+	jumps := towJumps(ctx, deps, towSystem(st), systems)
+	yards = slices.Clone(yards) // trimmed below; never the store's slice
+	// A yard whose route the movement gates refuse (an avoided hop or a
+	// stronghold the KB map did not show) drops out and the next yard is
+	// tried in the same trip; the tow stays on the line throughout.
+	var yard knowledge.SalvageYard
+	for range len(yards) {
+		var ok bool
+		yard, ok = pickSalvageYard(yards, jumps, deps.HomeBaseID)
+		if !ok {
+			return fmt.Errorf("tow: no reachable salvage yard from %s for %s", towSystem(st), wreckID)
+		}
+		fmt.Fprintf(out, "tow: delivering %s to %s (%s)\n", wreckID, cmp.Or(yard.BaseName, yard.BaseID), yard.SystemID) //nolint:errcheck
+		err := deps.autopilot(ctx, yard.SystemID, yard.POIID)
+		if err == nil {
+			break
+		}
 		if towEscapeBattle(ctx, deps, store, wreckID, err) {
 			return fmt.Errorf("tow: %w", ErrFleeingBattle)
 		}
-		return fmt.Errorf("tow: transit to %s: %w", yard.POIID, err)
+		if !towRouteRefused(err) {
+			return fmt.Errorf("tow: transit to %s: %w", yard.POIID, err)
+		}
+		fmt.Fprintf(out, "tow: route to yard %s refused (%v); trying another yard\n", yard.POIID, err) //nolint:errcheck
+		yards = slices.DeleteFunc(yards, func(y knowledge.SalvageYard) bool { return y.BaseID == yard.BaseID })
+		if len(yards) == 0 {
+			return fmt.Errorf("tow: no reachable salvage yard from %s for %s: %w", towSystem(st), wreckID, err)
+		}
 	}
 	if towEscapeBattle(ctx, deps, store, wreckID, nil) {
 		return fmt.Errorf("tow: %w", ErrFleeingBattle)
@@ -554,4 +578,34 @@ func towReopen(ctx context.Context, deps TowDeps, store knowledge.WreckSightingS
 	if err := store.UpsertWreckSightings(ctx, []knowledge.WreckSighting{row}); err != nil {
 		fmt.Fprintf(deps.out(), "tow: reopen %s: %v\n", wreckID, err) //nolint:errcheck
 	}
+}
+
+// towRouteRefused reports whether an Autopilot error is a movement-gate
+// refusal (avoid list or stronghold) that will repeat on every attempt.
+func towRouteRefused(err error) bool {
+	return errors.Is(err, ErrRouteThroughAvoided) || errors.Is(err, ErrRouteThroughStronghold)
+}
+
+// towJumps is the jump distance from the ship's system to each of systems
+// over the KB map with the avoided systems and the strongholds this agent may
+// not enter taken out (the same gates Autopilot applies), so a target or yard
+// behind one is unreachable. Unreachable systems are absent or RouteInf.
+func towJumps(ctx context.Context, deps TowDeps, from string, systems []string) map[string]int {
+	if from == "" {
+		return nil
+	}
+	conns, err := deps.KB.GetConnections(ctx)
+	if err != nil || len(conns) == 0 {
+		return nil
+	}
+	avoid := map[string]string{}
+	maps.Copy(avoid, loadAvoidSystems(deps.AvoidSystemsPath))
+	for ref := range strongholdRefsForRoute(ctx, deps.KB, deps.Client, io.Discard) {
+		avoid[strings.ToLower(ref)] = "pirate stronghold"
+	}
+	graph := navigation.JumpGraphFromConnections(conns)
+	if len(avoid) > 0 {
+		graph = withoutAvoided(graph, from, avoid)
+	}
+	return navigation.BFSJumps(graph, from, systems)
 }
