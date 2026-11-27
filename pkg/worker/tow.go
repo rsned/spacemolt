@@ -23,6 +23,9 @@ const (
 	towModeSell  = "sell"
 )
 
+// DefaultTowHomeBaseID is Cloverfield's base id, the tow role's default home.
+const DefaultTowHomeBaseID = "c976fa7df53c87f9616165d7d411b41a"
+
 // towYardClient is the tow-line verbs game.GameClient does not carry;
 // *game.Client implements them (client_commands.go).
 type towYardClient interface {

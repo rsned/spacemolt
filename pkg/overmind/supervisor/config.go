@@ -54,6 +54,10 @@ type WorkerSpec struct {
 	// the 1-day default. 7 sweeps the galaxy about weekly.
 	// Spec: docs/superpowers/specs/2026-11-26-explorer-weekly-sweep-design.md
 	ExploreStaleDays int `yaml:"explore_stale_days,omitempty"`
+	// TowMode ("scrap" default, or "sell") and TowHomeStation (base id; empty
+	// keeps Cloverfield's) configure the tow role.
+	TowMode        string `yaml:"tow_mode,omitempty"`
+	TowHomeStation string `yaml:"tow_home_station,omitempty"`
 	// Consign forwards --consign, a standing instruction to hand named items
 	// from this station's personal storage to a named hauler as part of the
 	// ordinary idle pass -- no manual control and no interrupted routine.

@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -94,6 +95,10 @@ type WorkerDispatch struct {
 	// ExploreStaleDays is the explore step's revisit age in days; 0 (or
 	// negative) keeps DefaultExploreStaleTicks (1 day).
 	ExploreStaleDays int
+	// TowMode is the tow role's yard action (towModeScrap default, or
+	// towModeSell); TowHomeStation its delivery base id (empty =
+	// DefaultTowHomeBaseID).
+	TowMode, TowHomeStation string
 	// frontierTour and frontierCharted are test seams for the frontier
 	// role's per-system exploration and its charted-ground check.
 	frontierTour    func(ctx context.Context) (explore.Result, error)
@@ -315,7 +320,7 @@ func NewWorkerDispatch(client game.GameClient, kb knowledge.Base, mc *market.Col
 var supported = map[string]bool{
 	"undock": true, "dock": true, "travel": true, "jump": true, "autopilot": true, "ensure_home": true,
 	"explore": true, "scan": true, "haul": true, "shuttle": true, "assist": true, "missions": true,
-	"hunt": true, "pathfinder_sweep": true, "frontier_explore": true, "collect_gifts": true,
+	"tow": true, "hunt": true, "pathfinder_sweep": true, "frontier_explore": true, "collect_gifts": true,
 	"mine": true, "mine_qty": true, "mine_qty_at": true, "pipeline_mine": true, "deliver": true, "deliver_tour": true, "buy_directed": true, "unlock_gifting": true, "craft_node": true, "craft": true,
 	"fit_drones": true, "fit_check": true, "refit_trip": true, "launch_drones": true,
 	"refuel": true, "repair": true, "deposit_all": true, "faction_deposit": true, "faction_deposit_all": true, "faction_restock": true, "faction_withdraw": true, "announce": true, "capture_craft_queue": true, "sell_all": true, "sell_ore": true, "craft_stock": true,
@@ -536,6 +541,15 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 	case "explore":
 		return Explore(ctx, ExploreDeps{Client: d.Client, KB: d.KB, Out: d.Out, AgentID: d.AgentID, Market: d.Market, AvoidSystemsPath: d.AvoidSystemsPath,
 			StaleTicks: int64(max(d.ExploreStaleDays, 0)) * DefaultExploreStaleTicks})
+	case "tow":
+		// One trip per pass; the standing idle loop paces the next one
+		// (IdleInterval), whether this returns nil or an error.
+		mode := cmp.Or(d.TowMode, towModeScrap)
+		if mode != towModeScrap && mode != towModeSell {
+			return fmt.Errorf("tow: unknown mode %q (want %s or %s)", mode, towModeScrap, towModeSell)
+		}
+		return TowTrip(ctx, TowDeps{Client: d.Client, KB: d.KB, Out: d.Out, AgentID: d.AgentID, Mode: mode,
+			HomeBaseID: cmp.Or(d.TowHomeStation, DefaultTowHomeBaseID), AvoidSystemsPath: d.AvoidSystemsPath})
 	case "haul":
 		if d.Market == nil {
 			fmt.Fprintln(d.Out, "haul: market collector not configured (use --market-db-path)") //nolint:errcheck

@@ -109,6 +109,12 @@ func SpawnWith(cfg SpawnConfig) SpawnFunc {
 		if spec.ExploreStaleDays > 0 {
 			args = append(args, "--explore-stale-days", strconv.Itoa(spec.ExploreStaleDays))
 		}
+		if spec.TowMode != "" {
+			args = append(args, "--tow-mode", spec.TowMode)
+		}
+		if spec.TowHomeStation != "" {
+			args = append(args, "--tow-home-station", spec.TowHomeStation)
+		}
 		if spec.DisableFreightBootstrap {
 			args = append(args, "--freight-bootstrap=false")
 		}

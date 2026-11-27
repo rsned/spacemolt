@@ -102,3 +102,26 @@ func TestExploreStaleDaysPassedThrough(t *testing.T) {
 		t.Errorf("args %v must not contain --explore-stale-days", cmd.Args)
 	}
 }
+
+// tow_mode and tow_home_station reach the tow worker; unset adds nothing.
+func TestTowArgsPassedThrough(t *testing.T) {
+	spawn := DefaultSpawn("true", "", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd, err := spawn(ctx, WorkerSpec{AgentID: "looter-1", TowMode: "sell", TowHomeStation: "base-x"}, "/tmp/does-not-matter.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if !hasArgPair(cmd.Args, "--tow-mode", "sell") || !hasArgPair(cmd.Args, "--tow-home-station", "base-x") {
+		t.Errorf("args %v missing tow flags", cmd.Args)
+	}
+	cmd, err = spawn(ctx, WorkerSpec{AgentID: "plain"}, "/tmp/does-not-matter.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if hasArg(cmd.Args, "--tow-mode") || hasArg(cmd.Args, "--tow-home-station") {
+		t.Errorf("args %v must not contain tow flags", cmd.Args)
+	}
+}

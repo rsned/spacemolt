@@ -213,6 +213,14 @@ roles:
       - { every: daily, command: "capture_tax" }
       - { every: daily, command: "capture_citizenship" }
     idle: hunt
+  # Wreck tow (2026-11-27): tow open ship wrecks to a salvage yard and scrap or
+  # sell them. tow_mode / tow_home_station come from the fleet yaml.
+  tow:
+    schedule:
+      - { every: hourly, command: "capture_profile" }
+      - { every: daily, command: "capture_storage" }
+      - { every: daily, command: "capture_faction" }
+    idle: tow
   missionrunner:
     idle_ticks: 2  # POOL ROLE — half idle rate, see the header note
     schedule:

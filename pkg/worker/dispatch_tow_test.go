@@ -1,0 +1,81 @@
+package worker
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestDispatchTowRole(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	kb := towKBFixture(t)
+	var log strings.Builder
+	d := NewWorkerDispatch(f, kb, nil, &log)
+	d.AgentID = "looter-1"
+	d.AvoidSystemsPath = "/nonexistent/avoid.json"
+	if !d.Supports("tow") {
+		t.Fatal("tow is not a supported command")
+	}
+	if err := d.Run(context.Background(), []string{"tow"}); err != nil {
+		t.Fatalf("Run tow: %v\n%s", err, log.String())
+	}
+	if !strings.Contains(log.String(), "tow: no towable wreck") {
+		t.Errorf("log missing no-target line:\n%s", log.String())
+	}
+}
+
+func TestDispatchTowRejectsBadMode(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	d := NewWorkerDispatch(f, towKBFixture(t), nil, &strings.Builder{})
+	d.TowMode = "melt"
+	err := d.Run(context.Background(), []string{"tow"})
+	if err == nil || !strings.Contains(err.Error(), "melt") {
+		t.Fatalf("err = %v, want an error naming mode melt", err)
+	}
+}
+
+// failRunner counts calls to the tow command and always fails, like a role
+// with no reachable salvage yard.
+type failRunner struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (r *failRunner) Run(context.Context, []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.n++
+	return context.DeadlineExceeded
+}
+
+// The standing idle loop paces the tow role: a command that fails every time
+// is retried once per IdleInterval, not in a tight loop.
+func TestTowRoleFailingDoesNotSpin(t *testing.T) {
+	r := &failRunner{}
+	var mu sync.Mutex
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	sched, _ := LoadScheduler(t.TempDir() + "/sched.json")
+	deps := StandingDeps{
+		Runner: r, Scheduler: sched, Client: stateClient{st: nil}, ExecMu: &mu,
+		Paused: func() bool { return false }, IdleInterval: 50 * time.Millisecond, AgentID: "looter-1",
+	}
+	roles, err := LoadRoles("../../data/overmind/roles.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, ok := roles["tow"]
+	if !ok {
+		t.Fatal("roles.yaml has no tow role")
+	}
+	_ = RunStanding(ctx, role, deps)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.n == 0 || r.n > 6 {
+		t.Errorf("tow ran %d times in 150ms at a 50ms interval; want 1..6", r.n)
+	}
+}
