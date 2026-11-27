@@ -99,3 +99,6 @@ Not in a hub? `grep -ril '<keyword>' .` in this directory — every file's `desc
 - 🔴 [Cloudwhale is too tough to hunt (11-27)](reference_cloudwhale_too_tough_to_hunt.md) — killed pirate-7; quarry and predators gated on a per-hunter danger score (35%), hunt_threat.go; target decisions now captured, job not
 - [Ship wreck modules need a salvage yard (11-27)](reference_ship_wreck_modules_need_salvage_yard.md) — not lootable in space; tow the wreck to a salvage-yard station
 - [Mining lock floor = 2.5x beam power (11-27)](reference_mining_beam_power_floor.md) — 4 MML (72) needs >=180-unit deposit; fewer lasers for thin belts; 30/cycle at Beid
+- [refit_ship (11-27)](reference_refit_ship.md) — free, docked; old-spec hull → current stats + default modules; ALL cargo and old modules go to that station's storage
+- [Salvage-yard unlock chain (11-27)](reference_salvage_yard_unlock_chain.md) — sell/scrap need missions: first_haul -> a_lucrative_sideline (Basic Tow Rig), or pirate cut_it_apart_yourself at any stronghold
+- 🔴 [Facility labor drain (11-27)](reference_facility_labor_drain.md) — every 100 ticks per facility; CJ+Beid ~177k cr/day; 1M treasury lasts <1 week; KB guide "Running costs"
