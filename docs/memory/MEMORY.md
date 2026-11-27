@@ -97,3 +97,5 @@ Not in a hub? `grep -ril '<keyword>' .` in this directory — every file's `desc
 - [Hunt training data cutoff (11-24)](project_hunt_training_data_cutoff.md) — train only on hunt-decisions records at/after 2026-11-24 16:27 PT; older ones are pre-fix, kept not deleted
 - [Wildlife respawn + bloom (11-25)](reference_wildlife_respawn_bloom.md) — regrowth follows belt depletion; survey_system with survey_scanner reports bloom; hunter empty-look timer is a 1h guess
 - 🔴 [Cloudwhale is too tough to hunt (11-27)](reference_cloudwhale_too_tough_to_hunt.md) — killed pirate-7; quarry and predators gated on a per-hunter danger score (35%), hunt_threat.go; target decisions now captured, job not
+- [Ship wreck modules need a salvage yard (11-27)](reference_ship_wreck_modules_need_salvage_yard.md) — not lootable in space; tow the wreck to a salvage-yard station
+- [Mining lock floor = 2.5x beam power (11-27)](reference_mining_beam_power_floor.md) — 4 MML (72) needs >=180-unit deposit; fewer lasers for thin belts; 30/cycle at Beid
