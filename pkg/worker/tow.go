@@ -347,10 +347,13 @@ func towDepositHome(ctx context.Context, deps TowDeps) {
 	fmt.Fprintf(out, "tow: moved %d item type(s) to faction storage\n", n) //nolint:errcheck
 }
 
-// towSweepPOI loots the carcasses at the POI into the hold (never a fresh one,
-// left to its killer) and records every wreck it saw. keep is the wreck being
-// towed: it is never looted.
-func towSweepPOI(ctx context.Context, deps TowDeps, wrecks []serverapi.Wreck, keep string) {
+// towSweepPOI loots the cargo at the POI into the hold, before tow_wreck:
+// the target's first (it is ours to take, fresh or not), then every other
+// carcass and ship wreck in get_wrecks order, skipping one in someone else's
+// tow and any seen within towFreshCarcassAge (left to its killer). Ship wreck
+// modules are not lootable in space and stay on the wreck. It records every
+// wreck it saw.
+func towSweepPOI(ctx context.Context, deps TowDeps, wrecks []serverapi.Wreck, target string) {
 	out := deps.out()
 	store, ok := deps.KB.(knowledge.WreckSightingStore)
 	if !ok || len(wrecks) == 0 {
@@ -364,27 +367,40 @@ func towSweepPOI(ctx context.Context, deps TowDeps, wrecks []serverapi.Wreck, ke
 		}
 	}
 	free := 0.0
+	selfID := ""
 	if st := deps.Client.GetState(); st != nil {
 		free = st.Ship.CargoCapacity - st.Ship.CargoUsed
+		selfID = st.Player.ID
 	}
+	order := make([]serverapi.Wreck, 0, len(wrecks))
+	if i := slices.IndexFunc(wrecks, func(w serverapi.Wreck) bool { return w.ID == target }); i >= 0 {
+		order = append(order, wrecks[i])
+	}
+	for _, w := range wrecks {
+		if w.ID != target {
+			order = append(order, w)
+		}
+	}
+	wrecks = order
 	tick := towTick(deps)
 	rows := make([]knowledge.WreckSighting, 0, len(wrecks))
 	for _, w := range wrecks {
 		looted := map[string]float64{}
-		if w.ID != keep && w.Type == huntWreckTypeCreature && len(w.Cargo) > 0 {
+		othersTow := w.TowedByPlayerID != "" && w.TowedByPlayerID != selfID
+		if len(w.Cargo) > 0 && !othersTow {
 			seen := knowledge.WreckSighting{SeenAt: known[w.ID].SeenAt}
 			if seen.SeenAt.IsZero() {
 				if t, err := time.Parse(time.RFC3339, w.CreatedAt); err == nil {
 					seen.SeenAt = t
 				}
 			}
-			if !towCarcassFree(seen, now) {
-				fmt.Fprintf(out, "tow: carcass %s is fresh; leaving it to its killer\n", w.ID) //nolint:errcheck
+			if w.ID != target && !towCarcassFree(seen, now) {
+				fmt.Fprintf(out, "tow: wreck %s is fresh; leaving it to its killer\n", w.ID) //nolint:errcheck
 			} else {
 				for _, it := range w.Cargo {
 					qty := min(it.Quantity, free)
 					if qty <= 0 {
-						fmt.Fprintf(out, "tow: hold full; leaving %.0f %s on carcass %s\n", it.Quantity, it.ItemID, w.ID) //nolint:errcheck
+						fmt.Fprintf(out, "tow: hold full; leaving %.0f %s on wreck %s\n", it.Quantity, it.ItemID, w.ID) //nolint:errcheck
 						break
 					}
 					if err := deps.Client.LootWreck(ctx, w.ID, it.ItemID, qty); err != nil {
@@ -393,7 +409,7 @@ func towSweepPOI(ctx context.Context, deps TowDeps, wrecks []serverapi.Wreck, ke
 					}
 					free -= qty
 					looted[it.ItemID] += qty
-					fmt.Fprintf(out, "tow: looted %.0f %s from carcass %s\n", qty, it.ItemID, w.ID) //nolint:errcheck
+					fmt.Fprintf(out, "tow: looted %.0f %s from %s wreck %s\n", qty, it.ItemID, w.Type, w.ID) //nolint:errcheck
 				}
 			}
 		}

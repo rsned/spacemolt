@@ -358,6 +358,8 @@ func TestTowTripSellMode(t *testing.T) {
 	}
 }
 
+// Finding 6: the sweep loots ship-wreck cargo as well as carcasses, the
+// target first, within hold space, before tow_wreck.
 func TestTowTripSweepsPOI(t *testing.T) {
 	t.Parallel()
 	f := newTowFake(t)
@@ -365,31 +367,35 @@ func TestTowTripSweepsPOI(t *testing.T) {
 	kb := towKBFixture(t)
 	kb.seed(t, towSighting("w1"))
 	f.wrecks["field_belt"] = []serverapi.Wreck{
-		{ID: "w1", Type: "ship", ShipClass: "skiff", POIID: "field_belt", SystemID: "field"},
 		{ID: "c1", Type: "creature", POIID: "field_belt", SystemID: "field", Cargo: []serverapi.CargoItem{{ItemID: "hide_scrap", Quantity: 4}}},
+		{ID: "w1", Type: "ship", ShipClass: "skiff", POIID: "field_belt", SystemID: "field", Cargo: []serverapi.CargoItem{{ItemID: "iron_ore", Quantity: 3}}},
+		{ID: "ship2", Type: "ship", ShipClass: "dreadnought", POIID: "field_belt", SystemID: "field", SalvageValue: 9000,
+			Cargo: []serverapi.CargoItem{{ItemID: "copper_ore", Quantity: 2}}},
 		{ID: "c2", Type: "creature", POIID: "field_belt", SystemID: "field", Cargo: []serverapi.CargoItem{{ItemID: "caustic_sac", Quantity: 4}}},
-		{ID: "ship2", Type: "ship", ShipClass: "dreadnought", POIID: "field_belt", SystemID: "field", SalvageValue: 9000},
 	}
 	var log strings.Builder
 	if err := TowTrip(context.Background(), towTestDeps(f, kb, &log)); err != nil {
 		t.Fatalf("TowTrip: %v\n%s", err, log.String())
 	}
 	got := towOnly(f.calls)
-	for _, want := range []string{"loot_wreck:c1:hide_scrap", "loot_wreck:c2:caustic_sac"} {
-		if !slices.Contains(got, want) {
-			t.Errorf("calls %v missing %s\n%s", got, want, log.String())
+	var loots []string
+	for _, c := range got {
+		if strings.HasPrefix(c, "loot_wreck:") {
+			loots = append(loots, c)
 		}
+	}
+	want := []string{"loot_wreck:w1:iron_ore", "loot_wreck:c1:hide_scrap", "loot_wreck:ship2:copper_ore", "loot_wreck:c2:caustic_sac"}
+	if !slices.Equal(loots, want) {
+		t.Errorf("loots = %v, want %v (target first, then the rest in order)\n%s", loots, want, log.String())
+	}
+	if i, j := slices.Index(got, "loot_wreck:c2:caustic_sac"), slices.Index(got, "tow_wreck:w1"); i < 0 || j < i {
+		t.Errorf("sweep not before tow_wreck: %v", got)
 	}
 	if f.state.Ship.CargoUsed > 10 {
 		t.Errorf("looted %.0f into a 10-unit hold", f.state.Ship.CargoUsed)
 	}
 	if kb.row(t, "ship2").SalvageValue != 9000 {
 		t.Error("other ship wreck not recorded open with its detail")
-	}
-	if slices.ContainsFunc(got, func(c string) bool {
-		return strings.HasPrefix(c, "loot_wreck:ship2") || strings.HasPrefix(c, "loot_wreck:w1")
-	}) {
-		t.Errorf("looted a ship wreck: %v", got)
 	}
 }
 
