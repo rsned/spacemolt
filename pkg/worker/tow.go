@@ -92,11 +92,21 @@ func TowTrip(ctx context.Context, deps TowDeps) error {
 	if _, isYard := deps.Client.(towYardClient); !isYard {
 		return errors.New("tow: client has no release_tow/scrap_wreck/sell_wreck")
 	}
+	// The cached towing_wreck_id is only as fresh as the last player
+	// payload; re-read it before trusting it either way.
+	if err := deps.Client.GetStatus(ctx); err != nil {
+		fmt.Fprintf(out, "tow: get_status: %v; using cached state\n", err) //nolint:errcheck
+	}
 	st := deps.Client.GetState()
 	if st == nil {
 		return errors.New("tow: no cached state")
 	}
 	towing := st.Player.TowingWreckID
+	if towing == "" {
+		// The KB remembers what this player put on its line, in case the
+		// player payload does not.
+		towing = towKBTow(ctx, store, st.Player.ID)
+	}
 	if towEscapeBattle(ctx, deps, store, towing, nil) {
 		return fmt.Errorf("tow: %w", ErrFleeingBattle)
 	}
@@ -156,12 +166,24 @@ func TowTrip(ctx context.Context, deps TowDeps) error {
 		return nil
 	}
 	if err := deps.Client.TowWreck(ctx, s.WreckID); err != nil {
-		if towGoneErr(err) {
+		switch {
+		case towOwnTowErr(err):
+			// Our own line is already busy: the target is fine, deliver
+			// whatever we are towing.
+			own := towKBTow(ctx, store, selfID)
+			fmt.Fprintf(out, "tow: tow_wreck %s refused (%v): already towing %q; delivering\n", s.WreckID, err, own) //nolint:errcheck
+			return towDeliver(ctx, deps, store, own)
+		case towGoneErr(err):
 			fmt.Fprintf(out, "tow: tow_wreck %s refused (%v); marked gone\n", s.WreckID, err) //nolint:errcheck
 			towMark(ctx, deps, store, s.WreckID, "gone")
 			return nil
+		default:
+			// Any other refusal (a hull tier the catalog got wrong, say)
+			// would repeat on every trip: take the row out of the open set.
+			fmt.Fprintf(out, "tow: tow_wreck %s refused (%v); marked %s\n", s.WreckID, err, towStatusSkip) //nolint:errcheck
+			towMark(ctx, deps, store, s.WreckID, towStatusSkip)
+			return nil
 		}
-		return fmt.Errorf("tow: tow_wreck %s: %w", s.WreckID, err)
 	}
 	fmt.Fprintf(out, "tow: towing %s\n", s.WreckID) //nolint:errcheck
 	// Keep the row open but towed by us, so no other looter flies for it.
@@ -245,6 +267,13 @@ func towDeliver(ctx context.Context, deps TowDeps, store knowledge.WreckSighting
 		verb, act = "sell_wreck", yc.SellWreck
 	}
 	if err := act(ctx); err != nil {
+		if towNotTowingErr(err) {
+			// The tow already ended (a scrap whose reply we missed, or a
+			// stale towing_wreck_id): nothing on the line to deliver.
+			fmt.Fprintf(out, "tow: %s refused (%v): nothing in tow; %s marked taken\n", verb, err, nonEmpty(wreckID, "wreck")) //nolint:errcheck
+			towMark(ctx, deps, store, wreckID, "taken")
+			return nil
+		}
 		return fmt.Errorf("tow: %s %s at %s: %w", verb, wreckID, yard.POIID, err)
 	}
 	fmt.Fprintf(out, "tow: %s %s at %s\n", verb, wreckID, cmp.Or(yard.BaseName, yard.BaseID)) //nolint:errcheck
@@ -377,12 +406,49 @@ func towReadWrecks(ctx context.Context, deps TowDeps) ([]serverapi.Wreck, error)
 	return resp.Wrecks, nil
 }
 
+// towStatusSkip takes a wreck out of the open set after a tow_wreck refusal
+// that is neither "gone" nor about our own line. A later sighting reopens it.
+const towStatusSkip = "skip"
+
 // towGoneErr reports whether a tow_wreck refusal means the wreck is no longer
-// there to take (despawned, salvaged, or on someone else's line).
+// there to take (despawned, salvaged, or on someone else's line). The server
+// wording is unmeasured.
 func towGoneErr(err error) bool {
 	m := strings.ToLower(err.Error())
 	return strings.Contains(m, "not found") || strings.Contains(m, "no such") ||
-		strings.Contains(m, "already") || strings.Contains(m, "being towed")
+		strings.Contains(m, "being towed") || strings.Contains(m, "towed by")
+}
+
+// towOwnTowErr reports whether a tow_wreck refusal is about our own line
+// already being in use, which says nothing about the target.
+func towOwnTowErr(err error) bool {
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "already towing") || strings.Contains(m, "you are already") ||
+		strings.Contains(m, "you are towing") || strings.Contains(m, "you are currently towing")
+}
+
+// towNotTowingErr reports whether a scrap/sell refusal means nothing is in tow.
+func towNotTowingErr(err error) bool {
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "not towing") || strings.Contains(m, "no tow") ||
+		strings.Contains(m, "no wreck in tow") || strings.Contains(m, "nothing in tow")
+}
+
+// towKBTow is the open sighting this player has on its line, or "".
+func towKBTow(ctx context.Context, store knowledge.WreckSightingStore, selfID string) string {
+	if selfID == "" {
+		return ""
+	}
+	rows, err := store.OpenWreckSightings(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, r := range rows {
+		if r.TowedBy == selfID {
+			return r.WreckID
+		}
+	}
+	return ""
 }
 
 func towTick(deps TowDeps) int64 {
@@ -393,6 +459,9 @@ func towTick(deps TowDeps) int64 {
 }
 
 func towMark(ctx context.Context, deps TowDeps, store knowledge.WreckSightingStore, wreckID, status string) {
+	if wreckID == "" {
+		return
+	}
 	if err := store.MarkWreckSighting(ctx, wreckID, status); err != nil {
 		fmt.Fprintf(deps.out(), "tow: mark %s %s: %v\n", wreckID, status, err) //nolint:errcheck
 	}

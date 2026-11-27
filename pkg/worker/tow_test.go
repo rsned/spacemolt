@@ -498,3 +498,81 @@ func TestTowTripFleeRefusedReleasesTow(t *testing.T) {
 		t.Errorf("reopened row = %+v, want open at field_belt untowed", row)
 	}
 }
+
+func TestTowTripStaleTowStateDeliversKBTow(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t) // TowingWreckID empty: the payload never said
+	kb := towKBFixture(t)
+	mine := towSighting("w1")
+	mine.TowedBy = towSelfID
+	kb.seed(t, mine, towSighting("w2"))
+	f.wrecks["field_belt"] = []serverapi.Wreck{{ID: "w2", Type: "ship", ShipClass: "skiff", POIID: "field_belt"}}
+	var log strings.Builder
+	if err := TowTrip(context.Background(), towTestDeps(f, kb, &log)); err != nil {
+		t.Fatalf("TowTrip: %v\n%s", err, log.String())
+	}
+	want := []string{"dock", "scrap_wreck"}
+	if got := towOnly(f.calls); !slices.Equal(got, want) {
+		t.Errorf("calls = %v, want %v\n%s", got, want, log.String())
+	}
+	if s := kb.status(t, "w1"); s != "taken" {
+		t.Errorf("w1 status = %q, want taken", s)
+	}
+	if s := kb.status(t, "w2"); s != "open" {
+		t.Errorf("w2 status = %q, want open", s)
+	}
+}
+
+func TestTowTripOwnTowRefusalNotGone(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	f.towErr = errors.New("You are already towing a wreck")
+	kb := towKBFixture(t)
+	kb.seed(t, towSighting("w1"))
+	f.wrecks["field_belt"] = []serverapi.Wreck{{ID: "w1", Type: "ship", ShipClass: "skiff", POIID: "field_belt"}}
+	var log strings.Builder
+	_ = TowTrip(context.Background(), towTestDeps(f, kb, &log))
+	if s := kb.status(t, "w1"); s != "open" {
+		t.Errorf("status = %q, want open (the refusal was about our own line)\n%s", s, log.String())
+	}
+	if !slices.Contains(f.calls, "scrap_wreck") {
+		t.Errorf("did not go deliver the tow it already has: %v", f.calls)
+	}
+}
+
+func TestTowTripScrapNotTowingClears(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	f.state.Player.TowingWreckID = "w1" // stale: the scrap already happened
+	f.scrapErr = errors.New("You are not towing a wreck")
+	kb := towKBFixture(t)
+	mine := towSighting("w1")
+	mine.TowedBy = towSelfID
+	kb.seed(t, mine)
+	var log strings.Builder
+	if err := TowTrip(context.Background(), towTestDeps(f, kb, &log)); err != nil {
+		t.Fatalf("TowTrip: %v\n%s", err, log.String())
+	}
+	if s := kb.status(t, "w1"); s == "open" {
+		t.Errorf("status = %q, want cleared", s)
+	}
+}
+
+func TestTowTripTowRefusedSkips(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	f.towErr = errors.New("Your ship cannot tow a wreck of this class")
+	kb := towKBFixture(t)
+	kb.seed(t, towSighting("w1"))
+	f.wrecks["field_belt"] = []serverapi.Wreck{{ID: "w1", Type: "ship", ShipClass: "skiff", POIID: "field_belt"}}
+	var log strings.Builder
+	if err := TowTrip(context.Background(), towTestDeps(f, kb, &log)); err != nil {
+		t.Fatalf("TowTrip: %v\n%s", err, log.String())
+	}
+	if s := kb.status(t, "w1"); s == "open" {
+		t.Errorf("status = %q, want out of the open set", s)
+	}
+	if !strings.Contains(log.String(), "cannot tow a wreck of this class") {
+		t.Errorf("refusal text not logged:\n%s", log.String())
+	}
+}
