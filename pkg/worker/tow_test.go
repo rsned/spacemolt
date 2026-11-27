@@ -148,6 +148,16 @@ type towFakeClient struct {
 	towing    string
 	// routes, when set for a target system, is what FindRoute returns for it.
 	routes map[string][]game.RouteStep
+	// statusErr, when set, makes GetStatus fail (the cached state stands).
+	statusErr error
+}
+
+func (f *towFakeClient) GetStatus(ctx context.Context) error {
+	if f.statusErr != nil {
+		f.calls = append(f.calls, "get_status")
+		return f.statusErr
+	}
+	return f.fakeClient.GetStatus(ctx)
 }
 
 func (f *towFakeClient) FindRoute(ctx context.Context, target string) ([]game.RouteStep, error) {
@@ -519,6 +529,7 @@ func TestTowTripFleeRefusedReleasesTow(t *testing.T) {
 func TestTowTripStaleTowStateDeliversKBTow(t *testing.T) {
 	t.Parallel()
 	f := newTowFake(t) // TowingWreckID empty: the payload never said
+	f.statusErr = errors.New("get_status timed out")
 	kb := towKBFixture(t)
 	mine := towSighting("w1")
 	mine.TowedBy = towSelfID
@@ -808,5 +819,44 @@ func TestTowTripSkipSurvivesResighting(t *testing.T) {
 	_ = TowTrip(context.Background(), towTestDeps(f, kb, &log))
 	if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "tow_wreck") }) {
 		t.Errorf("flew for a skipped wreck again: %v\n%s", f.calls, log.String())
+	}
+}
+
+// Finding 4: a successful get_status with no towing_wreck_id is the truth;
+// an open towed_by=self KB row (a tow the server dropped) must not send the
+// ship to a yard with nothing on the line.
+func TestTowTripFreshStatusOverridesKBTow(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	kb := towKBFixture(t)
+	mine := towSighting("w1")
+	mine.TowedBy = towSelfID
+	kb.seed(t, mine, towSighting("w2"))
+	f.wrecks["field_belt"] = []serverapi.Wreck{{ID: "w2", Type: "ship", ShipClass: "skiff", POIID: "field_belt", SystemID: "field"}}
+	var log strings.Builder
+	if err := TowTrip(context.Background(), towTestDeps(f, kb, &log)); err != nil {
+		t.Fatalf("TowTrip: %v\n%s", err, log.String())
+	}
+	if !slices.Contains(f.calls, "tow_wreck:w2") {
+		t.Errorf("calls = %v, want a fresh tow of w2\n%s", f.calls, log.String())
+	}
+}
+
+// Finding 4: with get_status down, the KB tow is trusted once; a scrap that
+// then fails while the state shows nothing in tow clears the row whatever
+// the refusal says, so the next trip does not repeat the empty delivery.
+func TestTowTripKBTowScrapFailsMarksGone(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	f.statusErr = errors.New("get_status timed out")
+	f.scrapErr = &game.ServerError{Code: "invalid_state", Message: "Nothing to scrap"}
+	kb := towKBFixture(t)
+	mine := towSighting("w1")
+	mine.TowedBy = towSelfID
+	kb.seed(t, mine)
+	var log strings.Builder
+	_ = TowTrip(context.Background(), towTestDeps(f, kb, &log))
+	if s := kb.status(t, "w1"); s != "gone" {
+		t.Errorf("status = %q, want gone\n%s", s, log.String())
 	}
 }

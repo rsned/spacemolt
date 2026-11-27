@@ -85,17 +85,19 @@ func TowTrip(ctx context.Context, deps TowDeps) error {
 	}
 	// The cached towing_wreck_id is only as fresh as the last player
 	// payload; re-read it before trusting it either way.
-	if err := deps.Client.GetStatus(ctx); err != nil {
-		fmt.Fprintf(out, "tow: get_status: %v; using cached state\n", err) //nolint:errcheck
+	statusErr := deps.Client.GetStatus(ctx)
+	if statusErr != nil {
+		fmt.Fprintf(out, "tow: get_status: %v; using cached state\n", statusErr) //nolint:errcheck
 	}
 	st := deps.Client.GetState()
 	if st == nil {
 		return errors.New("tow: no cached state")
 	}
 	towing := st.Player.TowingWreckID
-	if towing == "" {
-		// The KB remembers what this player put on its line, in case the
-		// player payload does not.
+	if towing == "" && statusErr != nil {
+		// get_status failed, so the cached payload may be stale: the KB
+		// remembers what this player put on its line. A fresh status with
+		// no towing_wreck_id is the truth and overrides the KB.
 		towing = towKBTow(ctx, store, st.Player.ID)
 	}
 	if towEscapeBattle(ctx, deps, store, towing, nil) {
@@ -291,6 +293,17 @@ func towDeliver(ctx context.Context, deps TowDeps, store knowledge.WreckSighting
 			// stale towing_wreck_id): nothing on the line to deliver.
 			fmt.Fprintf(out, "tow: %s refused (%v): nothing in tow; %s marked taken\n", verb, err, nonEmpty(wreckID, "wreck")) //nolint:errcheck
 			towMark(ctx, deps, store, wreckID, "taken")
+			return nil
+		}
+		if serr := deps.Client.GetStatus(ctx); serr != nil {
+			fmt.Fprintf(out, "tow: get_status after %s: %v; using cached state\n", verb, serr) //nolint:errcheck
+		}
+		if st := deps.Client.GetState(); st != nil && st.Player.TowingWreckID == "" {
+			// The yard refused and the state shows nothing on the line:
+			// whatever the wording, there is no tow to deliver. Clear the
+			// row so the next trip does not repeat an empty delivery.
+			fmt.Fprintf(out, "tow: %s refused (%v) and nothing is in tow; %s marked gone\n", verb, err, nonEmpty(wreckID, "wreck")) //nolint:errcheck
+			towMark(ctx, deps, store, wreckID, "gone")
 			return nil
 		}
 		return fmt.Errorf("tow: %s %s at %s: %w", verb, wreckID, yard.POIID, err)
