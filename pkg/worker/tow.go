@@ -24,6 +24,15 @@ const (
 	towModeSell  = "sell"
 )
 
+// ValidateTowMode checks a --tow-mode value: empty (scrap), scrap or sell.
+func ValidateTowMode(mode string) error {
+	switch mode {
+	case "", towModeScrap, towModeSell:
+		return nil
+	}
+	return fmt.Errorf("unknown tow mode %q (want %s or %s)", mode, towModeScrap, towModeSell)
+}
+
 // DefaultTowHomeBaseID is Cloverfield's base id, the tow role's default home.
 const DefaultTowHomeBaseID = "c976fa7df53c87f9616165d7d411b41a"
 
@@ -340,11 +349,35 @@ func towDepositHome(ctx context.Context, deps TowDeps) {
 			fmt.Fprintf(out, "tow: deposit %s x%d: %v\n", c.ItemID, qty, err) //nolint:errcheck
 		}
 	}
-	n, err := FactionDepositAll(ctx, deps.Client, nil)
+	skip, ok := towReservedStorage(ctx, deps)
+	if !ok {
+		fmt.Fprintln(out, "tow: deposit: storage unread; faction sweep skipped") //nolint:errcheck
+		return
+	}
+	n, err := FactionDepositAll(ctx, deps.Client, skip)
 	if err != nil {
 		fmt.Fprintf(out, "tow: %v\n", err) //nolint:errcheck
 	}
 	fmt.Fprintf(out, "tow: moved %d item type(s) to faction storage\n", n) //nolint:errcheck
+}
+
+// towReservedStorage is the skip set for the faction sweep: every item in
+// personal storage here that huntBankIsReserved keeps (fuel, repair stock,
+// ammo, consumables), so the sweep leaves the ship's own supplies alone.
+// false when storage could not be read: no sweep then.
+func towReservedStorage(ctx context.Context, deps TowDeps) (map[string]bool, bool) {
+	if err := deps.Client.ViewStorage(ctx); err != nil {
+		fmt.Fprintf(deps.out(), "tow: deposit: view_storage: %v\n", err) //nolint:errcheck
+		return nil, false
+	}
+	held, _ := consignHeld(deps.Client.GetRawJSON("storage"))
+	skip := map[string]bool{}
+	for id := range held {
+		if huntBankIsReserved(ctx, deps.KB, id) {
+			skip[id] = true
+		}
+	}
+	return skip, true
 }
 
 // towSweepPOI loots the cargo at the POI into the hold, before tow_wreck:

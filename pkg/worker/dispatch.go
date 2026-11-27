@@ -544,10 +544,10 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 	case "tow":
 		// One trip per pass; the standing idle loop paces the next one
 		// (IdleInterval), whether this returns nil or an error.
-		mode := cmp.Or(d.TowMode, towModeScrap)
-		if mode != towModeScrap && mode != towModeSell {
-			return fmt.Errorf("tow: unknown mode %q (want %s or %s)", mode, towModeScrap, towModeSell)
+		if err := ValidateTowMode(d.TowMode); err != nil {
+			return fmt.Errorf("tow: %w", err)
 		}
+		mode := cmp.Or(d.TowMode, towModeScrap)
 		return TowTrip(ctx, TowDeps{Client: d.Client, KB: d.KB, Out: d.Out, AgentID: d.AgentID, Mode: mode,
 			HomeBaseID: cmp.Or(d.TowHomeStation, DefaultTowHomeBaseID), AvoidSystemsPath: d.AvoidSystemsPath})
 	case "haul":

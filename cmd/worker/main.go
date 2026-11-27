@@ -118,6 +118,9 @@ func main() {
 	// Parse consignment rules up front: a malformed rule must fail the worker
 	// at startup rather than silently leaving a collection point accumulating
 	// goods forever with nothing to show why.
+	if err := worker.ValidateTowMode(*towMode); err != nil {
+		log.Fatalf("--tow-mode: %v", err)
+	}
 	consignRules, consignErr := worker.ParseConsignRules(*consignSpec)
 	if consignErr != nil {
 		log.Fatalf("--consign: %v", consignErr)

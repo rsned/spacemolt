@@ -104,3 +104,17 @@ func TestTowRoleThroughCreditRequestingClient(t *testing.T) {
 		t.Errorf("calls = %v, want scrap_wreck\n%s", f.calls, log.String())
 	}
 }
+
+// Minor (startup validation): --tow-mode is checked once at startup so a typo
+// fails the worker with a clear message instead of every tow pass.
+func TestValidateTowMode(t *testing.T) {
+	t.Parallel()
+	for _, ok := range []string{"", "scrap", "sell"} {
+		if err := ValidateTowMode(ok); err != nil {
+			t.Errorf("ValidateTowMode(%q) = %v, want nil", ok, err)
+		}
+	}
+	if err := ValidateTowMode("melt"); err == nil || !strings.Contains(err.Error(), "melt") {
+		t.Errorf("ValidateTowMode(melt) = %v, want an error naming melt", err)
+	}
+}

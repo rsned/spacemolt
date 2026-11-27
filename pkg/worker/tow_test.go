@@ -866,3 +866,21 @@ func TestTowTripKBTowScrapFailsMarksGone(t *testing.T) {
 		t.Errorf("status = %q, want gone\n%s", s, log.String())
 	}
 }
+
+// Minor M-1: the home deposit sweeps personal storage into faction storage
+// but never the ship's own consumables (repair kits, fuel, ammo) already
+// sitting in personal storage.
+func TestTowDepositHomeKeepsReservedStorage(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	f.deposited = []string{"repair_kit", "hide_scrap"}
+	kb := towKBFixture(t)
+	var log strings.Builder
+	towDepositHome(context.Background(), towTestDeps(f, kb, &log))
+	if slices.Contains(f.calls, "faction_deposit:repair_kit") {
+		t.Errorf("swept a reserved repair_kit into faction storage: %v", f.calls)
+	}
+	if !slices.Contains(f.calls, "faction_deposit:hide_scrap") {
+		t.Errorf("calls = %v, want hide_scrap swept", f.calls)
+	}
+}
