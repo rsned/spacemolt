@@ -97,6 +97,11 @@ speed 1) and Losers Weepers at The Obsidian Well (22,394; 205 cargo, speed 4).
 Tier 1 means tier-1 wrecks only; tier-2+ Salvagers (Yard Sale tow bonus 80,
 Write-Off, Chop Shop...) widen that later. Finders Keepers has no skill requirement:
 any pilot can fly it (operator; KB `required_skills` is empty).
+Towing trips level looter's piloting quickly (operator, 2026-11-27): piloting 10
+unlocks tier-2 hulls and 20 unlocks tier 3, so the hull steps up to a tier-2 and then
+tier-3 Salvager as it levels, and the tier filter widens to more valuable wrecks on
+its own (it reads the current hull tier every trip). The hull swap itself is an
+operator step.
 
 ### 1. Sightings (hunters)
 
