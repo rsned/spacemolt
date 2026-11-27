@@ -31,6 +31,12 @@ type BattleClient interface {
 	Battle(ctx context.Context, action string, payload map[string]any) error
 }
 
+// towReleaser is the optional release_tow verb the gate uses when a flee is
+// refused because of a tow (every game.GameClient has it).
+type towReleaser interface {
+	ReleaseTow(ctx context.Context) error
+}
+
 // isBattleCommand reports whether tokens are themselves a combat action, which
 // the gate must let through.
 func isBattleCommand(tokens []string) bool {
@@ -55,7 +61,24 @@ func battleGate(ctx context.Context, out io.Writer, st *game.State, tokens []str
 	if st.Ship.MaxHull > 0 {
 		hull = fmt.Sprintf(", hull %.0f/%.0f", st.Ship.Hull, st.Ship.MaxHull)
 	}
-	if err := bc.Battle(ctx, "stance", map[string]any{"stance": battleStanceFlee}); err != nil {
+	err := bc.Battle(ctx, "stance", map[string]any{"stance": battleStanceFlee})
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "tow") {
+		// The ship comes before the wreck: a flee refused because of a tow
+		// (wording unmeasured; matched on "tow") drops the tow and flees
+		// again. Without this the gate would hold the tow role in the fight
+		// on every pass, since TowTrip's own release never gets to run.
+		if tr, ok := bc.(towReleaser); ok {
+			wreck := nonEmpty(st.Player.TowingWreckID, "wreck")
+			if rerr := tr.ReleaseTow(ctx); rerr != nil {
+				fmt.Fprintf(out, "⚔️  battle: flee refused while towing (%v); release_tow failed: %v\n", err, rerr) //nolint:errcheck
+			} else {
+				fmt.Fprintf(out, "⚔️  battle: RELEASED TOW %s at %s to flee (flee refused: %v)\n", //nolint:errcheck
+					wreck, nonEmpty(st.CurrentPOI, st.CurrentSystem), err)
+				err = bc.Battle(ctx, "stance", map[string]any{"stance": battleStanceFlee})
+			}
+		}
+	}
+	if err != nil {
 		// The server saying we are not in a battle means our InBattle flag
 		// is stale (a battle_ended missed across a reconnect): run the
 		// command rather than hold the worker forever on a fight that ended.
