@@ -734,6 +734,35 @@ func migrations() []Migration {
 				CREATE INDEX IF NOT EXISTS idx_relic_interactions_outcome ON relic_interactions(outcome);
 			`,
 		},
+		{
+			version: 79,
+			name:    "wreck_sightings",
+			// Every wreck a worker has seen (hunters record them), one row
+			// per wreck id, so the tow worker can pick ship wrecks to haul to
+			// a salvage yard. status: open | taken | gone.
+			sql: `
+				CREATE TABLE IF NOT EXISTS wreck_sightings (
+					wreck_id            TEXT PRIMARY KEY,
+					type                TEXT NOT NULL DEFAULT '',
+					ship_class          TEXT NOT NULL DEFAULT '',
+					poi_id              TEXT NOT NULL DEFAULT '',
+					system_id           TEXT NOT NULL DEFAULT '',
+					victim_name         TEXT NOT NULL DEFAULT '',
+					killer_name         TEXT NOT NULL DEFAULT '',
+					modules_json        TEXT NOT NULL DEFAULT '',
+					cargo_json          TEXT NOT NULL DEFAULT '',
+					insurance_policy_id TEXT NOT NULL DEFAULT '',
+					towed_by            TEXT NOT NULL DEFAULT '',
+					salvage_value       INTEGER NOT NULL DEFAULT 0,
+					expire_tick         INTEGER NOT NULL DEFAULT 0,
+					seen_tick           INTEGER NOT NULL DEFAULT 0,
+					seen_at             TEXT NOT NULL DEFAULT '',
+					seen_by             TEXT NOT NULL DEFAULT '',
+					status              TEXT NOT NULL DEFAULT 'open'
+				);
+				CREATE INDEX IF NOT EXISTS idx_wreck_sightings_status ON wreck_sightings(status);
+			`,
+		},
 	}
 }
 
