@@ -521,3 +521,7 @@ workers:
   - { agent_id: johhnycab, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }
   - { agent_id: johnny_ca, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }
   - { agent_id: johnnycab, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }
+  # 2026-11-22 operator: seconded from haul 11-16/11-17 but never listed here, so never launched. Pirate unlock for galaxy-wide hauling, then back to haul.
+  - { agent_id: trucker-11, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }
+  - { agent_id: trucker-13, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }
+  - { agent_id: looter, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }  # 2026-11-27 new hunt-fleet wreck tower; pirate unlock first (operator)
