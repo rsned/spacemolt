@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/galaxy"
@@ -87,6 +88,10 @@ type missionRunState struct {
 	// parkedUntil suppresses repositioning (not board reads) until it passes.
 	parkedUntil time.Time
 	attempted   map[string]bool
+	// skillRefused holds accepts the server refused with skill_required. They
+	// block re-selection like attempted, but only until the next completion,
+	// which is what grants the XP that lifts the gate.
+	skillRefused map[string]bool
 	// loggedSkips remembers "<mission id>:<reason>" pairs already printed
 	// this session, so a dry board's skip lines print once instead of every
 	// pass. A changed reason (e.g. the expiry countdown crossing the floor)
@@ -243,13 +248,40 @@ func (s *missionRunState) markAttempted(id string) {
 	s.attempted[id] = true
 }
 
-// wasAttempted reports whether mission id was already recorded this session.
-// Always false on a nil receiver.
+// wasAttempted reports whether mission id was already recorded this session,
+// or refused for skill since the last completion. Always false on a nil
+// receiver.
 func (s *missionRunState) wasAttempted(id string) bool {
 	if s == nil {
 		return false
 	}
-	return s.attempted[id]
+	return s.attempted[id] || s.skillRefused[id]
+}
+
+// noteAcceptRefused records a refused accept. A skill_required refusal lasts
+// until the next completion (noteCompletion); any other refusal (gone, taken)
+// is durable for the session. No-op on a nil receiver.
+func (s *missionRunState) noteAcceptRefused(id string, err error) {
+	if s == nil {
+		return
+	}
+	if err != nil && strings.Contains(err.Error(), "skill_required") {
+		if s.skillRefused == nil {
+			s.skillRefused = make(map[string]bool)
+		}
+		s.skillRefused[id] = true
+		return
+	}
+	s.markAttempted(id)
+}
+
+// noteCompletion clears skill refusals: a completion may have lifted the
+// skill gate. No-op on a nil receiver.
+func (s *missionRunState) noteCompletion() {
+	if s == nil {
+		return
+	}
+	clear(s.skillRefused)
 }
 
 // shouldLogSkip reports whether the (id, reason) pair hasn't been logged yet
@@ -993,7 +1025,9 @@ func Missions(ctx context.Context, deps MissionDeps) error {
 			// re-accepted one L1-gated courier every ~10s indefinitely, because
 			// dropping the candidate from the trip is not the same as
 			// remembering that the server said no.
-			deps.State.markAttempted(c.Entry.MissionID)
+			// A skill_required refusal is retried after the next completion,
+			// since completions grant the XP that lifts it (looter 2026-11-27).
+			deps.State.noteAcceptRefused(c.Entry.MissionID, aerr)
 			continue
 		}
 		// Book the XP purchase only once the server has actually granted the
@@ -1758,6 +1792,7 @@ func missionComplete(ctx context.Context, deps MissionDeps, out io.Writer, c mis
 	_ = deps.sleep(ctx, game.SleepTick) // settle: let the complete_mission action_result land in the raw JSON store
 	earned, source := missionCreditsEarned(deps, c, before)
 	fmt.Fprintf(out, "missions: completed %s (%s): +%.0f cr (expected %.0f) [source: %s]\n", c.Entry.MissionID, c.Entry.Title, earned, c.Reward, source) //nolint:errcheck
+	deps.State.noteCompletion()
 	if earned < c.Reward {
 		missionLogShortfall(deps, out, c, earned, acceptedTick)
 	}
