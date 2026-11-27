@@ -1,0 +1,463 @@
+package worker
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/rsned/spacemolt/pkg/finditem"
+	"github.com/rsned/spacemolt/pkg/game"
+	"github.com/rsned/spacemolt/pkg/game/serverapi"
+	"github.com/rsned/spacemolt/pkg/knowledge"
+)
+
+// Tow modes: what the salvage yard does with the towed wreck.
+const (
+	towModeScrap = "scrap"
+	towModeSell  = "sell"
+)
+
+// towYardClient is the tow-line verbs game.GameClient does not carry;
+// *game.Client implements them (client_commands.go).
+type towYardClient interface {
+	ReleaseTow(ctx context.Context) error
+	ScrapWreck(ctx context.Context) error
+	SellWreck(ctx context.Context) error
+}
+
+var _ towYardClient = (*game.Client)(nil)
+
+// TowDeps wires one tow trip.
+type TowDeps struct {
+	Client game.GameClient
+	KB     knowledge.Base
+	Out    io.Writer
+	// AgentID is this worker, recorded as SeenBy on the sightings it writes.
+	AgentID string
+	// Mode is towModeScrap (default) or towModeSell.
+	Mode string
+	// HomeBaseID is the faction's home station: delivered there, the hold's
+	// loot and the scrap output go to faction storage.
+	HomeBaseID       string
+	AvoidSystemsPath string
+	// Now is the clock for the fresh-carcass guard; nil means time.Now.
+	Now func() time.Time
+}
+
+func (d TowDeps) out() io.Writer {
+	if d.Out == nil {
+		return io.Discard
+	}
+	return d.Out
+}
+
+func (d TowDeps) now() time.Time {
+	if d.Now == nil {
+		return time.Now()
+	}
+	return d.Now()
+}
+
+func (d TowDeps) autopilot(ctx context.Context, system, poi string) error {
+	if st := d.Client.GetState(); st != nil && st.Doc {
+		if err := d.Client.Undock(ctx); err != nil {
+			return fmt.Errorf("undock: %w", err)
+		}
+	}
+	return Autopilot(ctx, AutopilotDeps{Client: d.Client, Out: d.out(), KB: d.KB, AvoidSystemsPath: d.AvoidSystemsPath}, system, poi)
+}
+
+// towSystem is the ship's current system id.
+func towSystem(st *game.State) string { return cmp.Or(st.System.ID, st.CurrentSystem) }
+
+// TowTrip makes one trip: fly to the best open ship wreck, sweep its POI
+// (loot carcasses, record the rest), tow the wreck to a salvage yard and scrap
+// or sell it there. A ship already towing goes straight to delivery. Nothing
+// to tow logs and returns nil; the dispatch loop paces the next try.
+//
+// Towing is read from the player's towing_wreck_id (State.Player.TowingWreckID);
+// a get_wrecks entry towed by our own player id counts as well.
+func TowTrip(ctx context.Context, deps TowDeps) error {
+	out := deps.out()
+	store, ok := deps.KB.(knowledge.WreckSightingStore)
+	if !ok {
+		return errors.New("tow: knowledge base has no wreck sighting store")
+	}
+	if _, isYard := deps.Client.(towYardClient); !isYard {
+		return errors.New("tow: client has no release_tow/scrap_wreck/sell_wreck")
+	}
+	st := deps.Client.GetState()
+	if st == nil {
+		return errors.New("tow: no cached state")
+	}
+	towing := st.Player.TowingWreckID
+	if towEscapeBattle(ctx, deps, store, towing, nil) {
+		return fmt.Errorf("tow: %w", ErrFleeingBattle)
+	}
+	if towing != "" {
+		fmt.Fprintf(out, "tow: already towing %s; delivering\n", towing) //nolint:errcheck
+		return towDeliver(ctx, deps, store, towing)
+	}
+
+	yards, err := store.SalvageYards(ctx)
+	if err != nil {
+		return fmt.Errorf("tow: salvage yards: %w", err)
+	}
+	if len(yards) == 0 {
+		fmt.Fprintln(out, "tow: no salvage yard known") //nolint:errcheck
+		return nil
+	}
+	sightings, err := store.OpenWreckSightings(ctx)
+	if err != nil {
+		return fmt.Errorf("tow: open wreck sightings: %w", err)
+	}
+	target, ok := towPickTarget(ctx, deps, st, sightings)
+	if !ok {
+		fmt.Fprintln(out, "tow: no towable wreck") //nolint:errcheck
+		return nil
+	}
+	s := target.Sighting
+	fmt.Fprintf(out, "tow: target %s (%s, salvage %d) at %s, %d jump(s)\n", s.WreckID, s.ShipClass, s.SalvageValue, s.POIID, target.Jumps) //nolint:errcheck
+	if terr := deps.autopilot(ctx, s.SystemID, s.POIID); terr != nil {
+		if towEscapeBattle(ctx, deps, store, "", terr) {
+			return fmt.Errorf("tow: %w", ErrFleeingBattle)
+		}
+		return fmt.Errorf("tow: transit to %s: %w", s.POIID, terr)
+	}
+	if towEscapeBattle(ctx, deps, store, "", nil) {
+		return fmt.Errorf("tow: %w", ErrFleeingBattle)
+	}
+
+	wrecks, err := towReadWrecks(ctx, deps)
+	if err != nil {
+		return fmt.Errorf("tow: %w", err)
+	}
+	selfID := ""
+	if st := deps.Client.GetState(); st != nil {
+		selfID = st.Player.ID
+	}
+	if i := slices.IndexFunc(wrecks, func(w serverapi.Wreck) bool { return selfID != "" && w.TowedByPlayerID == selfID }); i >= 0 {
+		towSweepPOI(ctx, deps, wrecks, wrecks[i].ID)
+		fmt.Fprintf(out, "tow: get_wrecks shows we already tow %s; delivering\n", wrecks[i].ID) //nolint:errcheck
+		return towDeliver(ctx, deps, store, wrecks[i].ID)
+	}
+	towSweepPOI(ctx, deps, wrecks, s.WreckID)
+
+	i := slices.IndexFunc(wrecks, func(w serverapi.Wreck) bool { return w.ID == s.WreckID })
+	if i < 0 || wrecks[i].TowedByPlayerID != "" {
+		fmt.Fprintf(out, "tow: %s is gone or already in tow; marked gone\n", s.WreckID) //nolint:errcheck
+		towMark(ctx, deps, store, s.WreckID, "gone")
+		return nil
+	}
+	if err := deps.Client.TowWreck(ctx, s.WreckID); err != nil {
+		if towGoneErr(err) {
+			fmt.Fprintf(out, "tow: tow_wreck %s refused (%v); marked gone\n", s.WreckID, err) //nolint:errcheck
+			towMark(ctx, deps, store, s.WreckID, "gone")
+			return nil
+		}
+		return fmt.Errorf("tow: tow_wreck %s: %w", s.WreckID, err)
+	}
+	fmt.Fprintf(out, "tow: towing %s\n", s.WreckID) //nolint:errcheck
+	// Keep the row open but towed by us, so no other looter flies for it.
+	row := knowledge.WreckSightingFromAPI(wrecks[i], deps.AgentID, towTick(deps), deps.now())
+	row.TowedBy = selfID
+	if err := store.UpsertWreckSightings(ctx, []knowledge.WreckSighting{row}); err != nil {
+		fmt.Fprintf(out, "tow: record tow of %s: %v\n", s.WreckID, err) //nolint:errcheck
+	}
+	return towDeliver(ctx, deps, store, s.WreckID)
+}
+
+// towPickTarget chooses the wreck to fly for, from the ship's hull tier and
+// the jump distance to each sighting's system.
+func towPickTarget(ctx context.Context, deps TowDeps, st *game.State, sightings []knowledge.WreckSighting) (towTarget, bool) {
+	if len(sightings) == 0 {
+		return towTarget{}, false
+	}
+	classes, err := deps.KB.GetShipClasses(ctx)
+	if err != nil {
+		fmt.Fprintf(deps.out(), "tow: ship classes: %v\n", err) //nolint:errcheck
+		return towTarget{}, false
+	}
+	tierOf := make(map[string]int, len(classes))
+	for _, c := range classes {
+		tierOf[c.ID] = c.Tier
+	}
+	ownTier, ok := tierOf[st.Ship.ClassID]
+	if !ok {
+		fmt.Fprintf(deps.out(), "tow: own hull %q has no catalog tier\n", st.Ship.ClassID) //nolint:errcheck
+		return towTarget{}, false
+	}
+	systems := make([]string, 0, len(sightings))
+	for _, s := range sightings {
+		systems = append(systems, s.SystemID)
+	}
+	jumps := finditem.JumpsTo(ctx, deps.KB, towSystem(st), systems)
+	ticksPerJump := int64(missionJumpTicks(shipSpeed(deps.Client)))
+	return pickTowTarget(sightings, ownTier, tierOf, jumps, st.CurrentTick, ticksPerJump)
+}
+
+// towDeliver flies the towed wreck to a salvage yard, docks, and scraps or
+// sells it. A failure keeps the tow and returns the error: the next trip
+// starts with the wreck still on the line and tries again.
+func towDeliver(ctx context.Context, deps TowDeps, store knowledge.WreckSightingStore, wreckID string) error {
+	out := deps.out()
+	st := deps.Client.GetState()
+	if st == nil {
+		return errors.New("tow: no cached state")
+	}
+	yards, err := store.SalvageYards(ctx)
+	if err != nil {
+		return fmt.Errorf("tow: salvage yards: %w", err)
+	}
+	systems := make([]string, 0, len(yards))
+	for _, y := range yards {
+		systems = append(systems, y.SystemID)
+	}
+	yard, ok := pickSalvageYard(yards, finditem.JumpsTo(ctx, deps.KB, towSystem(st), systems), deps.HomeBaseID)
+	if !ok {
+		return fmt.Errorf("tow: no reachable salvage yard from %s for %s", towSystem(st), wreckID)
+	}
+	fmt.Fprintf(out, "tow: delivering %s to %s (%s)\n", wreckID, cmp.Or(yard.BaseName, yard.BaseID), yard.SystemID) //nolint:errcheck
+	if err := deps.autopilot(ctx, yard.SystemID, yard.POIID); err != nil {
+		if towEscapeBattle(ctx, deps, store, wreckID, err) {
+			return fmt.Errorf("tow: %w", ErrFleeingBattle)
+		}
+		return fmt.Errorf("tow: transit to %s: %w", yard.POIID, err)
+	}
+	if towEscapeBattle(ctx, deps, store, wreckID, nil) {
+		return fmt.Errorf("tow: %w", ErrFleeingBattle)
+	}
+	if err := dockIdempotent(ctx, deps.Client); err != nil {
+		return fmt.Errorf("tow: dock at %s: %w", yard.POIID, err)
+	}
+	yc, ok := deps.Client.(towYardClient)
+	if !ok {
+		return errors.New("tow: client has no scrap_wreck/sell_wreck")
+	}
+	verb, act := "scrap_wreck", yc.ScrapWreck
+	if deps.Mode == towModeSell {
+		verb, act = "sell_wreck", yc.SellWreck
+	}
+	if err := act(ctx); err != nil {
+		return fmt.Errorf("tow: %s %s at %s: %w", verb, wreckID, yard.POIID, err)
+	}
+	fmt.Fprintf(out, "tow: %s %s at %s\n", verb, wreckID, cmp.Or(yard.BaseName, yard.BaseID)) //nolint:errcheck
+	towMark(ctx, deps, store, wreckID, "taken")
+	if deps.HomeBaseID != "" && (yard.BaseID == deps.HomeBaseID || yard.POIID == deps.HomeBaseID) {
+		towDepositHome(ctx, deps)
+	}
+	return nil
+}
+
+// towDepositHome moves the hold's loot and scrap output into faction storage
+// at the home yard: cargo to personal storage, then the FactionDepositAll
+// sweep the haul-leftovers path relies on. Errors are logged; the trip itself
+// already succeeded.
+func towDepositHome(ctx context.Context, deps TowDeps) {
+	out := deps.out()
+	if err := deps.Client.GetCargo(ctx); err != nil {
+		fmt.Fprintf(out, "tow: deposit: get_cargo: %v; using cached hold\n", err) //nolint:errcheck
+	}
+	st := deps.Client.GetState()
+	if st == nil {
+		return
+	}
+	for _, c := range st.Ship.Cargo {
+		qty := int(c.Quantity)
+		if qty <= 0 || huntBankIsReserved(ctx, deps.KB, c.ItemID) {
+			continue
+		}
+		if err := deps.Client.DepositItemsPayload(ctx, map[string]any{
+			"item_id": c.ItemID, "quantity": qty, "source": "cargo", "target": "self",
+		}); err != nil {
+			fmt.Fprintf(out, "tow: deposit %s x%d: %v\n", c.ItemID, qty, err) //nolint:errcheck
+		}
+	}
+	n, err := FactionDepositAll(ctx, deps.Client, nil)
+	if err != nil {
+		fmt.Fprintf(out, "tow: %v\n", err) //nolint:errcheck
+	}
+	fmt.Fprintf(out, "tow: moved %d item type(s) to faction storage\n", n) //nolint:errcheck
+}
+
+// towSweepPOI loots the carcasses at the POI into the hold (never a fresh one,
+// left to its killer) and records every wreck it saw. keep is the wreck being
+// towed: it is never looted.
+func towSweepPOI(ctx context.Context, deps TowDeps, wrecks []serverapi.Wreck, keep string) {
+	out := deps.out()
+	store, ok := deps.KB.(knowledge.WreckSightingStore)
+	if !ok || len(wrecks) == 0 {
+		return
+	}
+	now := deps.now()
+	known := map[string]knowledge.WreckSighting{}
+	if rows, err := store.OpenWreckSightings(ctx); err == nil {
+		for _, r := range rows {
+			known[r.WreckID] = r
+		}
+	}
+	free := 0.0
+	if st := deps.Client.GetState(); st != nil {
+		free = st.Ship.CargoCapacity - st.Ship.CargoUsed
+	}
+	tick := towTick(deps)
+	rows := make([]knowledge.WreckSighting, 0, len(wrecks))
+	for _, w := range wrecks {
+		looted := map[string]float64{}
+		if w.ID != keep && w.Type == huntWreckTypeCreature && len(w.Cargo) > 0 {
+			seen := knowledge.WreckSighting{SeenAt: known[w.ID].SeenAt}
+			if seen.SeenAt.IsZero() {
+				if t, err := time.Parse(time.RFC3339, w.CreatedAt); err == nil {
+					seen.SeenAt = t
+				}
+			}
+			if !towCarcassFree(seen, now) {
+				fmt.Fprintf(out, "tow: carcass %s is fresh; leaving it to its killer\n", w.ID) //nolint:errcheck
+			} else {
+				for _, it := range w.Cargo {
+					qty := min(it.Quantity, free)
+					if qty <= 0 {
+						fmt.Fprintf(out, "tow: hold full; leaving %.0f %s on carcass %s\n", it.Quantity, it.ItemID, w.ID) //nolint:errcheck
+						break
+					}
+					if err := deps.Client.LootWreck(ctx, w.ID, it.ItemID, qty); err != nil {
+						fmt.Fprintf(out, "tow: loot %.0f %s from %s: %v\n", qty, it.ItemID, w.ID, err) //nolint:errcheck
+						continue
+					}
+					free -= qty
+					looted[it.ItemID] += qty
+					fmt.Fprintf(out, "tow: looted %.0f %s from carcass %s\n", qty, it.ItemID, w.ID) //nolint:errcheck
+				}
+			}
+		}
+		if len(looted) > 0 {
+			rest := make([]serverapi.CargoItem, 0, len(w.Cargo))
+			for _, it := range w.Cargo {
+				it.Quantity -= looted[it.ItemID]
+				if it.Quantity > 0 {
+					rest = append(rest, it)
+				}
+			}
+			w.Cargo = rest
+		}
+		row := knowledge.WreckSightingFromAPI(w, deps.AgentID, tick, now)
+		if prev, ok := known[w.ID]; ok && !prev.SeenAt.IsZero() {
+			// The first sighting's time is what the fresh-carcass guard reads.
+			row.SeenAt = prev.SeenAt
+		}
+		if w.Type == huntWreckTypeCreature && len(w.Cargo) == 0 {
+			row.Status = "taken"
+		}
+		rows = append(rows, row)
+	}
+	if err := store.UpsertWreckSightings(ctx, rows); err != nil {
+		fmt.Fprintf(out, "tow: record wreck sightings: %v\n", err) //nolint:errcheck
+	}
+}
+
+// towReadWrecks runs get_wrecks at the current POI and parses the reply.
+func towReadWrecks(ctx context.Context, deps TowDeps) ([]serverapi.Wreck, error) {
+	if err := deps.Client.GetWrecks(ctx); err != nil {
+		return nil, fmt.Errorf("get_wrecks: %w", err)
+	}
+	raw := deps.Client.GetRawJSON("wrecks")
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var resp serverapi.GetWrecksResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, fmt.Errorf("parse wrecks: %w", err)
+	}
+	return resp.Wrecks, nil
+}
+
+// towGoneErr reports whether a tow_wreck refusal means the wreck is no longer
+// there to take (despawned, salvaged, or on someone else's line).
+func towGoneErr(err error) bool {
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "not found") || strings.Contains(m, "no such") ||
+		strings.Contains(m, "already") || strings.Contains(m, "being towed")
+}
+
+func towTick(deps TowDeps) int64 {
+	if st := deps.Client.GetState(); st != nil {
+		return st.CurrentTick
+	}
+	return 0
+}
+
+func towMark(ctx context.Context, deps TowDeps, store knowledge.WreckSightingStore, wreckID, status string) {
+	if err := store.MarkWreckSighting(ctx, wreckID, status); err != nil {
+		fmt.Fprintf(deps.out(), "tow: mark %s %s: %v\n", wreckID, status, err) //nolint:errcheck
+	}
+}
+
+// towEscapeBattle sends the flee stance when the ship is in a battle (the
+// cached InBattle flag, or cause refused in_battle) and reports whether it
+// was. A flee refused because of the tow (the server's wording is unmeasured;
+// matched on "tow") drops the wreck -- release_tow, flee again -- and records
+// it open where it was dropped. towing is the wreck on the line, if known
+// (empty falls back to State.Player.TowingWreckID).
+func towEscapeBattle(ctx context.Context, deps TowDeps, store knowledge.WreckSightingStore, towing string, cause error) bool {
+	out := deps.out()
+	st := deps.Client.GetState()
+	if (st == nil || !st.InBattle) && !huntInBattleErr(cause) {
+		return false
+	}
+	where := "an unknown POI"
+	if st != nil {
+		where = nonEmpty(st.CurrentPOI, towSystem(st))
+		towing = cmp.Or(towing, st.Player.TowingWreckID)
+	}
+	flee := func() error {
+		return deps.Client.Battle(ctx, "stance", map[string]any{"stance": battleStanceFlee})
+	}
+	err := flee()
+	if err != nil && notInBattle(err) {
+		fmt.Fprintf(out, "tow: in-battle flag was stale (%v)\n", err) //nolint:errcheck
+		return false
+	}
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "tow") {
+		fmt.Fprintf(out, "tow: flee refused while towing (%v); releasing the tow\n", err) //nolint:errcheck
+		yc, _ := deps.Client.(towYardClient)
+		if yc == nil {
+			fmt.Fprintln(out, "tow: client cannot release_tow") //nolint:errcheck
+		} else if rerr := yc.ReleaseTow(ctx); rerr != nil {
+			fmt.Fprintf(out, "tow: release_tow: %v\n", rerr) //nolint:errcheck
+		} else if towing != "" {
+			towReopen(ctx, deps, store, towing)
+		}
+		err = flee()
+	}
+	if err != nil {
+		fmt.Fprintf(out, "tow: CAUGHT IN A BATTLE at %s; flee stance failed: %v\n", where, err) //nolint:errcheck
+		return true
+	}
+	fmt.Fprintf(out, "tow: CAUGHT IN A BATTLE at %s; fleeing\n", where) //nolint:errcheck
+	return true
+}
+
+// towReopen records a released wreck open, untowed, at the ship's position.
+func towReopen(ctx context.Context, deps TowDeps, store knowledge.WreckSightingStore, wreckID string) {
+	st := deps.Client.GetState()
+	if st == nil {
+		return
+	}
+	row := knowledge.WreckSighting{WreckID: wreckID}
+	if rows, err := store.OpenWreckSightings(ctx); err == nil {
+		if i := slices.IndexFunc(rows, func(r knowledge.WreckSighting) bool { return r.WreckID == wreckID }); i >= 0 {
+			row = rows[i]
+		}
+	}
+	row.POIID, row.SystemID, row.TowedBy, row.Status = st.CurrentPOI, towSystem(st), "", "open"
+	row.SeenTick, row.SeenAt, row.SeenBy = st.CurrentTick, deps.now(), deps.AgentID
+	if err := store.UpsertWreckSightings(ctx, []knowledge.WreckSighting{row}); err != nil {
+		fmt.Fprintf(deps.out(), "tow: reopen %s: %v\n", wreckID, err) //nolint:errcheck
+	}
+}
