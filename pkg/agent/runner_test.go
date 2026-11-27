@@ -603,6 +603,9 @@ func (m *mockGameClient) CommissionShip(ctx context.Context, shipClass string, p
 
 // Wrecks extras
 func (m *mockGameClient) TowWreck(ctx context.Context, wreckID string) error             { return nil }
+func (m *mockGameClient) ReleaseTow(ctx context.Context) error                           { return nil }
+func (m *mockGameClient) ScrapWreck(ctx context.Context) error                           { return nil }
+func (m *mockGameClient) SellWreck(ctx context.Context) error                            { return nil }
 func (m *mockGameClient) UseItem(ctx context.Context, itemID string, quantity int) error { return nil }
 
 // Data collection extras

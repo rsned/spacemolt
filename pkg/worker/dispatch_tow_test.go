@@ -2,10 +2,13 @@ package worker
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rsned/spacemolt/pkg/game/serverapi"
 )
 
 func TestDispatchTowRole(t *testing.T) {
@@ -77,5 +80,27 @@ func TestTowRoleFailingDoesNotSpin(t *testing.T) {
 	defer r.mu.Unlock()
 	if r.n == 0 || r.n > 6 {
 		t.Errorf("tow ran %d times in 150ms at a 50ms interval; want 1..6", r.n)
+	}
+}
+
+// Finding 1: in production every role worker's client is a
+// CreditRequestingClient wrapping the game client, which promotes only
+// game.GameClient methods. The tow role must still reach the yard verbs.
+func TestTowRoleThroughCreditRequestingClient(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	kb := towKBFixture(t)
+	kb.seed(t, towSighting("w1"))
+	f.wrecks["field_belt"] = []serverapi.Wreck{{ID: "w1", Type: "ship", ShipClass: "skiff", POIID: "field_belt", SystemID: "field", SalvageValue: 1000}}
+	var log strings.Builder
+	wrapped := &CreditRequestingClient{GameClient: f, AgentID: "looter-1", Out: &log}
+	d := NewWorkerDispatch(wrapped, kb, nil, &log)
+	d.AgentID = "looter-1"
+	d.AvoidSystemsPath = "/nonexistent/avoid.json"
+	if err := d.Run(context.Background(), []string{"tow"}); err != nil {
+		t.Fatalf("Run tow: %v\n%s", err, log.String())
+	}
+	if !slices.Contains(f.calls, "scrap_wreck") {
+		t.Errorf("calls = %v, want scrap_wreck\n%s", f.calls, log.String())
 	}
 }

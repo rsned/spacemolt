@@ -1524,6 +1524,21 @@ func (m *MCPGameClient) TowWreck(ctx context.Context, wreckID string) error {
 	return err
 }
 
+func (m *MCPGameClient) ReleaseTow(ctx context.Context) error {
+	_, err := m.callTool(ctx, "release_tow", nil)
+	return err
+}
+
+func (m *MCPGameClient) ScrapWreck(ctx context.Context) error {
+	_, err := m.callTool(ctx, "scrap_wreck", nil)
+	return err
+}
+
+func (m *MCPGameClient) SellWreck(ctx context.Context) error {
+	_, err := m.callTool(ctx, "sell_wreck", nil)
+	return err
+}
+
 func (m *MCPGameClient) UseItem(ctx context.Context, itemID string, quantity int) error {
 	payload := map[string]any{"item_id": itemID}
 	if quantity > 0 {

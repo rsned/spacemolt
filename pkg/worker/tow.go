@@ -26,16 +26,6 @@ const (
 // DefaultTowHomeBaseID is Cloverfield's base id, the tow role's default home.
 const DefaultTowHomeBaseID = "c976fa7df53c87f9616165d7d411b41a"
 
-// towYardClient is the tow-line verbs game.GameClient does not carry;
-// *game.Client implements them (client_commands.go).
-type towYardClient interface {
-	ReleaseTow(ctx context.Context) error
-	ScrapWreck(ctx context.Context) error
-	SellWreck(ctx context.Context) error
-}
-
-var _ towYardClient = (*game.Client)(nil)
-
 // TowDeps wires one tow trip.
 type TowDeps struct {
 	Client game.GameClient
@@ -91,9 +81,6 @@ func TowTrip(ctx context.Context, deps TowDeps) error {
 	store, ok := deps.KB.(knowledge.WreckSightingStore)
 	if !ok {
 		return errors.New("tow: knowledge base has no wreck sighting store")
-	}
-	if _, isYard := deps.Client.(towYardClient); !isYard {
-		return errors.New("tow: client has no release_tow/scrap_wreck/sell_wreck")
 	}
 	// The cached towing_wreck_id is only as fresh as the last player
 	// payload; re-read it before trusting it either way.
@@ -268,13 +255,9 @@ func towDeliver(ctx context.Context, deps TowDeps, store knowledge.WreckSighting
 	if err := dockIdempotent(ctx, deps.Client); err != nil {
 		return fmt.Errorf("tow: dock at %s: %w", yard.POIID, err)
 	}
-	yc, ok := deps.Client.(towYardClient)
-	if !ok {
-		return errors.New("tow: client has no scrap_wreck/sell_wreck")
-	}
-	verb, act := "scrap_wreck", yc.ScrapWreck
+	verb, act := "scrap_wreck", deps.Client.ScrapWreck
 	if deps.Mode == towModeSell {
-		verb, act = "sell_wreck", yc.SellWreck
+		verb, act = "sell_wreck", deps.Client.SellWreck
 	}
 	if err := act(ctx); err != nil {
 		if towNotTowingErr(err) {
@@ -539,10 +522,7 @@ func towEscapeBattle(ctx context.Context, deps TowDeps, store knowledge.WreckSig
 	}
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "tow") {
 		fmt.Fprintf(out, "tow: flee refused while towing (%v); releasing the tow\n", err) //nolint:errcheck
-		yc, _ := deps.Client.(towYardClient)
-		if yc == nil {
-			fmt.Fprintln(out, "tow: client cannot release_tow") //nolint:errcheck
-		} else if rerr := yc.ReleaseTow(ctx); rerr != nil {
+		if rerr := deps.Client.ReleaseTow(ctx); rerr != nil {
 			fmt.Fprintf(out, "tow: release_tow: %v\n", rerr) //nolint:errcheck
 		} else if towing != "" {
 			towReopen(ctx, deps, store, towing)
