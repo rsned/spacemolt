@@ -41,6 +41,10 @@ func (k *towKB) MarkWreckSighting(ctx context.Context, id, status string) error 
 	return k.real.MarkWreckSighting(ctx, id, status)
 }
 
+func (k *towKB) RecordWreckTowFailure(ctx context.Context, id string) (int, error) {
+	return k.real.RecordWreckTowFailure(ctx, id)
+}
+
 func (k *towKB) SalvageYards(context.Context) ([]knowledge.SalvageYard, error) {
 	return k.yards, nil
 }
@@ -762,5 +766,47 @@ func TestTowDeliverRetriesNextYardOnRefusedRoute(t *testing.T) {
 	}
 	if slices.Contains(f.calls, "release_tow") {
 		t.Errorf("released the tow: %v", f.calls)
+	}
+}
+
+// Finding 3a: a tow_wreck refusal that reads transient ("out of range",
+// "power", ...) keeps the wreck open for a retry, but not forever: the third
+// consecutive failure marks it skip.
+func TestTowTripRepeatedTowFailuresSkip(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	f.towErr = &game.ServerError{Code: "insufficient_power", Message: "Not enough power to tow"}
+	kb := towKBFixture(t)
+	kb.seed(t, towSighting("w1"))
+	f.wrecks["field_belt"] = []serverapi.Wreck{{ID: "w1", Type: "ship", ShipClass: "skiff", POIID: "field_belt", SystemID: "field"}}
+	var log strings.Builder
+	for trip := 1; trip <= 3; trip++ {
+		_ = TowTrip(context.Background(), towTestDeps(f, kb, &log))
+		want := "open"
+		if trip == 3 {
+			want = towStatusSkip
+		}
+		if s := kb.status(t, "w1"); s != want {
+			t.Fatalf("after trip %d: status = %q, want %q\n%s", trip, s, want, log.String())
+		}
+	}
+}
+
+// Finding 3b: a skipped wreck seen again by the sweep (or a hunter) is not
+// reopened, so the next trip does not fly for it again.
+func TestTowTripSkipSurvivesResighting(t *testing.T) {
+	t.Parallel()
+	f := newTowFake(t)
+	f.towErr = &game.ServerError{Code: "wreck_too_large", Message: "Your ship cannot tow a wreck of this class"}
+	kb := towKBFixture(t)
+	kb.seed(t, towSighting("w1"))
+	f.wrecks["field_belt"] = []serverapi.Wreck{{ID: "w1", Type: "ship", ShipClass: "skiff", POIID: "field_belt", SystemID: "field"}}
+	var log strings.Builder
+	_ = TowTrip(context.Background(), towTestDeps(f, kb, &log))
+	kb.seed(t, towSighting("w1")) // a hunter sights it again
+	f.calls = nil
+	_ = TowTrip(context.Background(), towTestDeps(f, kb, &log))
+	if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "tow_wreck") }) {
+		t.Errorf("flew for a skipped wreck again: %v\n%s", f.calls, log.String())
 	}
 }

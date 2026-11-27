@@ -175,7 +175,9 @@ func TowTrip(ctx context.Context, deps TowDeps) error {
 			return nil
 		case !towSkippableRefusal(ctx, err):
 			// Transport, context, battle, position or fuel trouble: the
-			// target is fine, so keep it open and let the next trip retry.
+			// target may be fine, so keep it open and let the next trip
+			// retry -- up to towMaxTowFailures in a row, then skip it.
+			towCountFailure(ctx, deps, store, s.WreckID)
 			if towEscapeBattle(ctx, deps, store, "", err) {
 				return fmt.Errorf("tow: %w", ErrFleeingBattle)
 			}
@@ -424,8 +426,31 @@ func towReadWrecks(ctx context.Context, deps TowDeps) ([]serverapi.Wreck, error)
 }
 
 // towStatusSkip takes a wreck out of the open set after a tow_wreck refusal
-// that is neither "gone" nor about our own line. A later sighting reopens it.
+// that is neither "gone" nor about our own line, an unflyable route, or
+// towMaxTowFailures failed attempts. It is sticky: a later sighting does not
+// reopen it (UpsertWreckSightings).
 const towStatusSkip = "skip"
+
+// towMaxTowFailures is how many consecutive tow_wreck failures of any kind a
+// wreck gets before it is marked skip.
+const towMaxTowFailures = 3
+
+// towCountFailure records a failed tow_wreck and marks the wreck skip once it
+// reaches towMaxTowFailures. A canceled trip does not count.
+func towCountFailure(ctx context.Context, deps TowDeps, store knowledge.WreckSightingStore, wreckID string) {
+	if ctx.Err() != nil {
+		return
+	}
+	n, err := store.RecordWreckTowFailure(ctx, wreckID)
+	if err != nil {
+		fmt.Fprintf(deps.out(), "tow: count tow failure on %s: %v\n", wreckID, err) //nolint:errcheck
+		return
+	}
+	if n >= towMaxTowFailures {
+		fmt.Fprintf(deps.out(), "tow: tow_wreck %s failed %d times in a row; marked %s\n", wreckID, n, towStatusSkip) //nolint:errcheck
+		towMark(ctx, deps, store, wreckID, towStatusSkip)
+	}
+}
 
 // towGoneErr reports whether a tow_wreck refusal means the wreck is no longer
 // there to take (despawned, salvaged, or on someone else's line). The server

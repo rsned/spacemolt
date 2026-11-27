@@ -137,3 +137,51 @@ func TestWreckSightingFromAPI(t *testing.T) {
 		t.Fatalf("modules json %q %v", s.ModulesJSON, err)
 	}
 }
+
+// Finding 3b: a skipped wreck stays skipped when it is sighted again, like a
+// taken one; otherwise every hunter re-sighting reopens an untowable wreck.
+func TestWreckSightingSkipStaysSkipped(t *testing.T) {
+	kb := newTestKB(t)
+	ctx := context.Background()
+	w := wreckFixture("w1")
+	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{w}); err != nil {
+		t.Fatal(err)
+	}
+	if err := kb.MarkWreckSighting(ctx, "w1", "skip"); err != nil {
+		t.Fatal(err)
+	}
+	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{w}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := kb.OpenWreckSightings(ctx); len(got) != 0 {
+		t.Fatalf("skipped wreck reopened: %+v", got)
+	}
+}
+
+// Finding 3a: tow_wreck failures are counted per wreck and survive a
+// re-sighting; a tow (towed_by set) clears the count.
+func TestWreckSightingTowFailuresCount(t *testing.T) {
+	kb := newTestKB(t)
+	ctx := context.Background()
+	w := wreckFixture("w1")
+	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{w}); err != nil {
+		t.Fatal(err)
+	}
+	for want := 1; want <= 3; want++ {
+		n, err := kb.RecordWreckTowFailure(ctx, "w1")
+		if err != nil || n != want {
+			t.Fatalf("failure %d: got %d, %v", want, n, err)
+		}
+		if err := kb.UpsertWreckSightings(ctx, []WreckSighting{w}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	towed := w
+	towed.TowedBy = "someone"
+	if err := kb.UpsertWreckSightings(ctx, []WreckSighting{towed}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := kb.RecordWreckTowFailure(ctx, "w1"); err != nil || n != 1 {
+		t.Fatalf("after a tow: got %d, %v; want the count restarted at 1", n, err)
+	}
+}

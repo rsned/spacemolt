@@ -29,6 +29,10 @@ func (k *huntSightKB) MarkWreckSighting(ctx context.Context, id, status string) 
 	return k.real.MarkWreckSighting(ctx, id, status)
 }
 
+func (k *huntSightKB) RecordWreckTowFailure(ctx context.Context, id string) (int, error) {
+	return k.real.RecordWreckTowFailure(ctx, id)
+}
+
 func (k *huntSightKB) SalvageYards(ctx context.Context) ([]knowledge.SalvageYard, error) {
 	return k.real.SalvageYards(ctx)
 }

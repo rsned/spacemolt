@@ -763,6 +763,17 @@ func migrations() []Migration {
 				CREATE INDEX IF NOT EXISTS idx_wreck_sightings_status ON wreck_sightings(status);
 			`,
 		},
+		{
+			version: 80,
+			name:    "wreck_sightings_tow_failures",
+			// Consecutive tow_wreck failures per wreck (cleared when anyone
+			// tows it). The tow worker marks a wreck 'skip' after three, and
+			// status 'skip' joins 'taken' as sticky across re-sightings.
+			// status: open | taken | gone | skip.
+			fn: func(tx *sql.Tx) error {
+				return ensureColumn(tx, "wreck_sightings", "tow_failures", "INTEGER NOT NULL DEFAULT 0")
+			},
+		},
 	}
 }
 

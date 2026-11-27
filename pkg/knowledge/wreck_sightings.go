@@ -2,15 +2,21 @@ package knowledge
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
 )
 
-// WreckSighting is one wreck a worker has seen. Status is "open", "taken" or
-// "gone".
+// WreckSighting is one wreck a worker has seen. Status is "open", "taken",
+// "gone" or "skip" (the tow worker gave up on it: a refusal about the wreck,
+// an unflyable route, or three failed tow_wreck attempts). Taken and skip are
+// sticky across re-sightings; gone reopens when the wreck is seen untowed.
+// The table also counts consecutive tow_wreck failures (tow_failures,
+// migration 80), cleared when anyone tows the wreck.
 type WreckSighting struct {
 	WreckID, Type, ShipClass, POIID, SystemID, VictimName, KillerName string
 	ModulesJSON, CargoJSON, InsurancePolicyID, TowedBy                string
@@ -28,6 +34,7 @@ type WreckSightingStore interface {
 	UpsertWreckSightings(ctx context.Context, rows []WreckSighting) error
 	OpenWreckSightings(ctx context.Context) ([]WreckSighting, error)
 	MarkWreckSighting(ctx context.Context, wreckID, status string) error
+	RecordWreckTowFailure(ctx context.Context, wreckID string) (int, error)
 	SalvageYards(ctx context.Context) ([]SalvageYard, error)
 }
 
@@ -54,8 +61,9 @@ func WreckSightingFromAPI(w serverapi.Wreck, seenBy string, seenTick int64, seen
 	}
 }
 
-// UpsertWreckSightings inserts or overwrites sightings. A taken wreck stays
-// taken; a gone wreck seen again without a tower is open again.
+// UpsertWreckSightings inserts or overwrites sightings. A taken or skipped
+// wreck keeps its status; a gone wreck seen again without a tower is open
+// again. A sighting with a tower clears the tow failure count.
 func (kb *SQLiteKB) UpsertWreckSightings(ctx context.Context, rows []WreckSighting) error {
 	tx, err := kb.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -77,8 +85,9 @@ func (kb *SQLiteKB) UpsertWreckSightings(ctx context.Context, rows []WreckSighti
 				cargo_json=excluded.cargo_json, insurance_policy_id=excluded.insurance_policy_id, towed_by=excluded.towed_by,
 				salvage_value=excluded.salvage_value, expire_tick=excluded.expire_tick, seen_tick=excluded.seen_tick,
 				seen_at=excluded.seen_at, seen_by=excluded.seen_by,
+				tow_failures = CASE WHEN excluded.towed_by != '' THEN 0 ELSE wreck_sightings.tow_failures END,
 				status = CASE
-					WHEN wreck_sightings.status = 'taken' THEN 'taken'
+					WHEN wreck_sightings.status IN ('taken', 'skip') THEN wreck_sightings.status
 					WHEN wreck_sightings.status = 'gone' AND excluded.towed_by != '' THEN 'gone'
 					ELSE excluded.status END`,
 			r.WreckID, r.Type, r.ShipClass, r.POIID, r.SystemID, r.VictimName, r.KillerName, r.ModulesJSON, r.CargoJSON,
@@ -119,7 +128,23 @@ func (kb *SQLiteKB) OpenWreckSightings(ctx context.Context) ([]WreckSighting, er
 	return out, rows.Err()
 }
 
-// MarkWreckSighting sets a sighting's status (open, taken or gone).
+// RecordWreckTowFailure counts one more failed tow_wreck on a sighting and
+// returns the consecutive count (0 when the wreck is unknown). Any sighting
+// with a tower clears the count.
+func (kb *SQLiteKB) RecordWreckTowFailure(ctx context.Context, wreckID string) (int, error) {
+	var n int
+	err := kb.db.QueryRowContext(ctx, `UPDATE wreck_sightings SET tow_failures = tow_failures + 1
+		WHERE wreck_id = ? RETURNING tow_failures`, wreckID).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("record tow failure %s: %w", wreckID, err)
+	}
+	return n, nil
+}
+
+// MarkWreckSighting sets a sighting's status (open, taken, gone or skip).
 func (kb *SQLiteKB) MarkWreckSighting(ctx context.Context, wreckID, status string) error {
 	if _, err := kb.db.ExecContext(ctx, `UPDATE wreck_sightings SET status = ? WHERE wreck_id = ?`, status, wreckID); err != nil {
 		return fmt.Errorf("mark wreck %s %s: %w", wreckID, status, err)

@@ -11,7 +11,7 @@
 --
 --   sqlite3 spacemolt-knowledge.db < scripts/sql/initialize_database.sql
 --
--- Migrations applied: 21
+-- Migrations applied: 22
 -- Last Regenerated: 2026-11-27
 
 -- ============================================================================
@@ -1320,7 +1320,7 @@ CREATE TABLE wreck_sightings (
 					seen_at             TEXT NOT NULL DEFAULT '',
 					seen_by             TEXT NOT NULL DEFAULT '',
 					status              TEXT NOT NULL DEFAULT 'open'
-				);
+				, tow_failures INTEGER NOT NULL DEFAULT 0);
 
 
 CREATE TABLE xp_observations (
@@ -1585,4 +1585,5 @@ INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (76, dateti
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (77, datetime('now'));
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (78, datetime('now'));
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (79, datetime('now'));
+INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (80, datetime('now'));
 
