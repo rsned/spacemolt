@@ -60,7 +60,7 @@ func sightingByID(t *testing.T, kb *huntSightKB, id string) knowledge.WreckSight
 
 func TestHuntRecordsOtherWrecksAtPOI(t *testing.T) {
 	t.Parallel()
-	f := newHuntNeedFake(t, "gauntlet", huntFakeOpts{cargoCapacity: 10})
+	f := newHuntNeedFake(t, "gauntlet", huntFakeOpts{cargoCapacity: 4})
 	f.state.CurrentTick = 777
 	f.wrecks = []serverapi.Wreck{
 		{ID: "own", VictimID: "c1", Type: "creature", POIID: "pollux_outer_belt"},
@@ -119,4 +119,52 @@ func TestHuntRecordsWhenOwnCarcassMissing(t *testing.T) {
 		t.Fatal("carcass should not be found")
 	}
 	sightingByID(t, kb, "ship1")
+}
+
+func openHas(t *testing.T, kb *huntSightKB, id string) bool {
+	t.Helper()
+	rows, err := kb.OpenWreckSightings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.WreckID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHuntFullyLootedCarcassNotOpen(t *testing.T) {
+	t.Parallel()
+	f := newHuntNeedFake(t, "gauntlet", huntFakeOpts{cargoCapacity: 50})
+	f.wrecks = []serverapi.Wreck{
+		{ID: "own", VictimID: "c1", Type: "creature"},
+		{ID: "ship1", Type: "ship", ShipClass: "gauntlet"},
+	}
+	kb := huntSightKBFixture(t)
+	var log strings.Builder
+	huntLootCarcass(context.Background(), huntNeedDeps(f, kb, &log), &log, serverapi.NearbyCreature{CreatureID: "c1"}, 3, nil)
+	if openHas(t, kb, "own") {
+		t.Errorf("fully looted carcass is still open\n%s", log.String())
+	}
+	if !openHas(t, kb, "ship1") {
+		t.Error("ship wreck must stay open")
+	}
+}
+
+func TestHuntSalvagedCarcassNotOpen(t *testing.T) {
+	t.Parallel()
+	f := newHuntNeedFake(t, "gauntlet", huntFakeOpts{cargoCapacity: 5})
+	f.state.Ship.CargoUsed = f.state.Ship.CargoCapacity
+	f.wrecks = []serverapi.Wreck{{ID: "own", VictimID: "c1", Type: "creature", SalvageValue: 50}}
+	kb := huntSightKBFixture(t)
+	var log strings.Builder
+	huntLootCarcass(context.Background(), huntNeedDeps(f, kb, &log), &log, serverapi.NearbyCreature{CreatureID: "c1"}, 3, nil)
+	if len(f.salvageCalls) != 1 {
+		t.Fatalf("salvage not exercised: %v\n%s", f.salvageCalls, log.String())
+	}
+	if openHas(t, kb, "own") {
+		t.Error("salvaged carcass is still open")
+	}
 }

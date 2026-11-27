@@ -2304,7 +2304,7 @@ func huntLootCarcass(ctx context.Context, deps HuntDeps, out io.Writer, c server
 	huntRecordWrecks(ctx, deps, out, resp.Wrecks, w.ID, lootedByItem)
 	if salvaged {
 		// Salvage consumes the wreck: nobody can tow it afterwards.
-		if store, ok := deps.KB.(knowledge.WreckSightingStore); ok {
+		if store := huntWreckStore(deps); store != nil {
 			if err := store.MarkWreckSighting(ctx, w.ID, "taken"); err != nil {
 				fmt.Fprintf(out, "hunt: mark wreck %s taken: %v\n", w.ID, err) //nolint:errcheck
 			}
@@ -2313,14 +2313,20 @@ func huntLootCarcass(ctx context.Context, deps HuntDeps, out io.Writer, c server
 	return true
 }
 
+// huntWreckStore is the KB's wreck sighting store, or nil when it has none.
+func huntWreckStore(deps HuntDeps) knowledge.WreckSightingStore {
+	store, _ := deps.KB.(knowledge.WreckSightingStore)
+	return store
+}
+
 // huntRecordWrecks writes every wreck a get_wrecks read showed into the KB's
 // wreck sightings so a looter can find them later. own is the carcass this
 // pass just worked (empty if none was found): what was looted from it is
 // subtracted so the row shows what is still on it. A KB without a sighting
 // store records nothing; a store error is logged, never returned.
 func huntRecordWrecks(ctx context.Context, deps HuntDeps, out io.Writer, wrecks []serverapi.Wreck, own string, looted map[string]float64) {
-	store, ok := deps.KB.(knowledge.WreckSightingStore)
-	if !ok || len(wrecks) == 0 {
+	store := huntWreckStore(deps)
+	if store == nil || len(wrecks) == 0 {
 		return
 	}
 	var tick int64
@@ -2340,7 +2346,13 @@ func huntRecordWrecks(ctx context.Context, deps HuntDeps, out io.Writer, wrecks 
 			}
 			w.Cargo = rest
 		}
-		rows = append(rows, knowledge.WreckSightingFromAPI(w, deps.AgentID, tick, now))
+		row := knowledge.WreckSightingFromAPI(w, deps.AgentID, tick, now)
+		// A carcass with nothing left on it is not worth a trip; ship wrecks
+		// are towed for the hull and stay open regardless of cargo.
+		if len(w.Cargo) == 0 && (w.ID == own || w.Type == huntWreckTypeCreature) {
+			row.Status = "taken"
+		}
+		rows = append(rows, row)
 	}
 	if err := store.UpsertWreckSightings(ctx, rows); err != nil {
 		fmt.Fprintf(out, "hunt: record wreck sightings: %v\n", err) //nolint:errcheck
