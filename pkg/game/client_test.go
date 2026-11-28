@@ -1094,3 +1094,35 @@ func TestStoreRawJSON_CompletedMissionsByAction(t *testing.T) {
 		t.Error(`GetRawJSON("completed_missions") empty for an action-keyed reply`)
 	}
 }
+
+// TestFleet_PlainOKTerminates: "fleet status" replies with a plain,
+// non-pending OK (action "status", observed 2026-11-28), never an
+// action_result. Under terminateOnAction that OK was routed as a pending ack,
+// which stretched the deadline to SleepJumpMaxWait and hung play_as ~5 min.
+func TestFleet_PlainOKTerminates(t *testing.T) {
+	c, sendCh := newSubmitTestClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- c.Fleet(ctx, "status", "") }()
+
+	sent := <-sendCh
+	if sent.Type != "fleet" {
+		t.Fatalf("sent type = %q, want %q", sent.Type, "fleet")
+	}
+	c.router.dispatch(protocol.Response{
+		Type:      protocol.TypeOK,
+		RequestID: sent.RequestID,
+		Payload:   map[string]any{"action": "status", "fleet_id": "f1", "in_fleet": true, "max_size": 6},
+	})
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("Fleet returned error: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Fleet did not return: plain OK was not treated as terminal")
+	}
+}

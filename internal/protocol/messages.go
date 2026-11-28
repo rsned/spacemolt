@@ -81,6 +81,10 @@ const (
 	TypeDroneDestroyed = "drone_destroyed"
 	TypeDroneAdrift    = "drone_adrift"
 
+	// TypeFleet is a fleet push from another player, e.g. action "fleet_invite"
+	// (observed 2026-11-28). Replies to our own fleet command arrive as "ok".
+	TypeFleet = "fleet"
+
 	// Base building and raiding events
 	TypeBaseRaidUpdate = "base_raid_update"
 	TypeBaseDestroyed  = "base_destroyed"

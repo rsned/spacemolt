@@ -197,6 +197,20 @@ func TestPushEventLines(t *testing.T) {
 			want: []string{"💥 Base To Somewhere (alpha) destroyed by Stalwart"},
 		},
 		{
+			name: "fleet invite says who invited and how to answer",
+			resp: push(t, protocol.TypeFleet, `{
+				"action":"fleet_invite","arena_only":false,"fleet_id":"f1",
+				"leader_id":"l1","leader_name":"Arthur 'Artificer' Artis",
+				"message":"Arthur 'Artificer' Artis invited you to their fleet."}`),
+			want: []string{"🚩 Arthur 'Artificer' Artis invited you to their fleet. (fleet f1)"},
+		},
+		{
+			name: "fleet member joined names the newcomer",
+			resp: push(t, protocol.TypeFleet, `{
+				"action":"fleet_member_joined","player_id":"p1","player_name":"Defender 'Duel' Dawson"}`),
+			want: []string{"🚩 Defender 'Duel' Dawson joined the fleet"},
+		},
+		{
 			name:    "chat_message is already surfaced by the chat handler",
 			resp:    push(t, protocol.TypeChatMessage, `{"message":"hi"}`),
 			wantNil: true,

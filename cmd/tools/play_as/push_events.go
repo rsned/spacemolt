@@ -52,6 +52,8 @@ func pushEventLines(resp protocol.Response, selfID string) []string {
 		return shipCapturedLines(resp.Payload)
 	case protocol.TypeBaseDestroyed:
 		return baseDestroyedLines(resp.Payload)
+	case protocol.TypeFleet:
+		return fleetEventLines(resp.Payload)
 	case protocol.TypePirateWarning:
 		return pirateWarningLines(resp.Payload)
 	case protocol.TypePirateDestroyed:
@@ -344,6 +346,21 @@ func shipCapturedLines(payload map[string]any) []string {
 	owner := firstNonEmpty(ev.FormerOwnerUsername, ev.FormerOwnerID)
 	hull := firstNonEmpty(ev.ShipClass, ev.ShipID)
 	return []string{fmt.Sprintf("🏴 %s captured %s from %s", captor, hull, owner)}
+}
+
+func fleetEventLines(payload map[string]any) []string {
+	var ev serverapi.FleetEvent
+	if !decodePush(payload, &ev) {
+		return nil
+	}
+	if ev.Action == "fleet_member_joined" && ev.Message == "" {
+		return []string{"🚩 " + firstNonEmpty(ev.PlayerName, ev.PlayerID) + " joined the fleet"}
+	}
+	msg := firstNonEmpty(ev.Message, ev.Action+" from "+firstNonEmpty(ev.LeaderName, ev.LeaderID))
+	if ev.FleetID != "" {
+		msg += " (fleet " + ev.FleetID + ")"
+	}
+	return []string{"🚩 " + msg}
 }
 
 func baseDestroyedLines(payload map[string]any) []string {

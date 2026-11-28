@@ -426,6 +426,22 @@ type BaseRaidUpdate struct {
 	Message       string `json:"message"`
 }
 
+// FleetEvent is a fleet push sent to us by another player.
+// Server event type: fleet
+// Observed 2026-11-28 with action "fleet_invite": action, arena_only,
+// fleet_id, leader_id, leader_name, message.
+type FleetEvent struct {
+	Action     string `json:"action"`
+	ArenaOnly  bool   `json:"arena_only"`
+	FleetID    string `json:"fleet_id"`
+	LeaderID   string `json:"leader_id"`
+	LeaderName string `json:"leader_name"`
+	Message    string `json:"message"`
+	// fleet_member_joined (observed 2026-11-28)
+	PlayerID   string `json:"player_id,omitempty"`
+	PlayerName string `json:"player_name,omitempty"`
+}
+
 // BaseDestroyed is sent when a base is destroyed.
 // Server event type: base_destroyed
 // Fields observed 2026-11-27 (a gate site's outpost): attacker_id,

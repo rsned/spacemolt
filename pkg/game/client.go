@@ -2375,7 +2375,11 @@ func (c *Client) Fleet(ctx context.Context, action string, playerID string) erro
 		Payload:   payload,
 		Timestamp: time.Now().UnixMilli(),
 	}
-	h, err := c.Submit(ctx, msg, WithTimeout(SleepTick*3))
+	// "fleet status" replies with a plain non-pending OK, never an
+	// action_result. Without the OK terminator that reply counts as a pending
+	// ack and stretches the deadline to SleepJumpMaxWait (observed 2026-11-28:
+	// play_as hung ~5 min). A pending:true OK still waits for its action_result.
+	h, err := c.Submit(ctx, msg, WithTerminator(terminateOnActionOrOK), WithTimeout(SleepTick*3))
 	if err == nil {
 		_, err = c.await(ctx, h)
 	}
@@ -3077,6 +3081,16 @@ func (c *Client) handleResponse(resp protocol.Response) {
 
 	case protocol.TypePoliceCombat:
 		c.debugLogger.Printf("⚔️  POLICE COMBAT: %v", resp.Payload)
+
+	case protocol.TypeFleet:
+		// A fleet push from another player (an invite so far). Informational:
+		// joining is the operator's call, so nothing is accepted here.
+		var ev serverapi.FleetEvent
+		if data, err := json.Marshal(resp.Payload); err == nil {
+			_ = json.Unmarshal(data, &ev)
+		}
+		c.debugLogger.Printf("🚩 FLEET %s: %s (fleet %s, leader %s %s, arena_only=%v)",
+			ev.Action, ev.Message, ev.FleetID, ev.LeaderName, ev.LeaderID, ev.ArenaOnly)
 
 	case protocol.TypeBaseDestroyed:
 		// A base we can see (ours or our faction's) was destroyed. Informational:

@@ -314,6 +314,7 @@ var actionResponseTypes = map[string]reflect.Type{
 	"faction_list_missions": reflect.TypeOf(serverapi.FactionListMissionsResponse{}),
 	"faction_rooms":         reflect.TypeOf(serverapi.FactionRoomsResponse{}),
 	"fleet":                 reflect.TypeOf(serverapi.FleetResponse{}),
+	"status":                reflect.TypeOf(serverapi.FleetResponse{}), // fleet status (observed 2026-11-28)
 	"login":                 reflect.TypeOf(serverapi.LoginResponse{}),
 	"register":              reflect.TypeOf(serverapi.RegisterResponse{}),
 	// Message-only / empty-result actions reuse MessageResponse
@@ -563,6 +564,16 @@ var eventExpectedFields = map[string]map[string]bool{
 		"your_hull":   true,
 		"your_shield": true,
 		"message":     true,
+	},
+	protocol.TypeFleet: {
+		"action":      true,
+		"arena_only":  true,
+		"fleet_id":    true,
+		"leader_id":   true,
+		"leader_name": true,
+		"message":     true,
+		"player_id":   true,
+		"player_name": true,
 	},
 	protocol.TypeBaseDestroyed: {
 		"attacker_id":   true,

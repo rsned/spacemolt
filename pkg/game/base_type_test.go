@@ -70,3 +70,20 @@ func TestFitPreviewIsTypedAndImplemented(t *testing.T) {
 		t.Fatalf("decoded %+v", resp)
 	}
 }
+
+// TestFleetStatusActionIsTyped pins the reply to "fleet status": an OK frame
+// with action "status" (observed 2026-11-28) whose fields FleetResponse holds.
+func TestFleetStatusActionIsTyped(t *testing.T) {
+	if got, want := actionResponseTypes["status"], reflect.TypeOf(serverapi.FleetResponse{}); got != want {
+		t.Fatalf("actionResponseTypes[status] = %v, want %v", got, want)
+	}
+	fields, ok := expectedFieldsForAction("status")
+	if !ok {
+		t.Fatal("expectedFieldsForAction(status) not known")
+	}
+	for _, f := range []string{"action", "fleet_id", "in_fleet", "is_leader", "leader", "max_size", "members", "poi_id", "system_id"} {
+		if !fields[f] {
+			t.Errorf("fleet status field %q not expected", f)
+		}
+	}
+}
