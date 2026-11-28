@@ -94,3 +94,44 @@ func TestFormatBase_NoFacilityListOmitsLayers(t *testing.T) {
 		t.Fatalf("layer count shown without a facility list:\n%s", got)
 	}
 }
+
+// A gate site after an attack (2026-11-28): base.wrecked plus a repairs block.
+const wreckedBaseReply = `{"base":{"armor":8,"hull":2280,"id":"b1","max_hull":12000,"name":"Gate Site",
+"type":"outpost","wrecked":true},"condition":{"condition":"thriving","satisfaction_pct":100},
+"repairs":{"damaged_count":2,"hull_current":2280,"hull_missing":3720,"hull_required":6000,"wrecked":true,
+"facilities":[
+ {"definition_id":"faction_lockbox","instance_id":"i1","name":"Faction Lockbox","status":"waiting_for_materials",
+  "materials":[{"item_id":"steel_plate","name":"Steel Plate","quantity_required":60,"quantity_in_storage":0,"quantity_missing":60},
+               {"item_id":"circuit_board","name":"Circuit Board","quantity_required":15,"quantity_in_storage":15,"quantity_missing":0}]},
+ {"definition_id":"x","instance_id":"i2","name":"Workshop","status":"repairing","ticks_until_complete":12}]}}`
+
+func TestFormatBase_WreckedShowsRepairs(t *testing.T) {
+	got := formatBase([]byte(wreckedBaseReply), nil)
+	for _, want := range []string{
+		"WRECKED", "hull 2,280 / 6,000 to repair",
+		"Repair    Faction Lockbox: waiting for 60 Steel Plate",
+		"Repair    Workshop: repairing, 12 ticks left",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "Circuit Board") {
+		t.Errorf("a fully stocked material should not be listed as waiting:\n%s", got)
+	}
+}
+
+func TestFormatBase_ReadyRepair(t *testing.T) {
+	raw := strings.Replace(wreckedBaseReply, `"status":"waiting_for_materials"`, `"status":"ready_to_start"`, 1)
+	got := formatBase([]byte(raw), nil)
+	if !strings.Contains(got, "Faction Lockbox: ready to start") {
+		t.Errorf("missing ready line in:\n%s", got)
+	}
+}
+
+func TestFormatBase_HealthyBaseHasNoRepairLines(t *testing.T) {
+	got := formatBase([]byte(cjBaseReply), nil)
+	if strings.Contains(got, "WRECKED") || strings.Contains(got, "Repair ") {
+		t.Errorf("healthy base shows wreck/repair lines:\n%s", got)
+	}
+}

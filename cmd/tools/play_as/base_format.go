@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/rsned/spacemolt/pkg/game/serverapi"
 	"strings"
 	"time"
 
@@ -72,8 +73,10 @@ func formatBase(raw, facilityRaw []byte) string {
 	}
 	var named struct {
 		Base struct {
-			Name string `json:"name"`
+			Name    string `json:"name"`
+			Wrecked bool   `json:"wrecked"`
 		} `json:"base"`
+		Repairs *serverapi.StationRepairResponse `json:"repairs"`
 	}
 	_ = json.Unmarshal(unwrapActionResult(raw), &named)
 	name := named.Base.Name
@@ -120,6 +123,19 @@ func formatBase(raw, facilityRaw []byte) string {
 	}
 	fmt.Fprintf(&b, "%s — %s (satisfaction %d%%)        %s\n", name, cond, snap.SatisfactionPct,
 		colorize(st.Word, severityColor(st.Overall)))
+
+	if named.Base.Wrecked || (named.Repairs != nil && named.Repairs.Wrecked) {
+		line := "  WRECKED"
+		if r := named.Repairs; r != nil && r.HullRequired > 0 {
+			line += fmt.Sprintf("   hull %s / %s to repair", commaInt(int64(r.HullCurrent)), commaInt(int64(r.HullRequired)))
+		}
+		fmt.Fprintln(&b, colorize(line, "red"))
+	}
+	if named.Repairs != nil {
+		for _, f := range named.Repairs.Facilities {
+			fmt.Fprintf(&b, "  Repair    %s: %s\n", firstNonEmpty(f.Name, f.DefinitionID), repairStatusText(f))
+		}
+	}
 
 	def := zones[stationstate.Defense]
 	fmt.Fprintf(&b, "  Hull      %s %s / %s   armor %d%s\n", barOf(st.Bars, "hull", subSev(stationstate.Defense, "hull")),
@@ -182,4 +198,30 @@ func formatBase(raw, facilityRaw []byte) string {
 		}
 	}
 	return b.String()
+}
+
+// repairStatusText says where one facility repair stands: what it still waits
+// for, that it is ready, or how long until it is done.
+func repairStatusText(f serverapi.StationRepairEntry) string {
+	switch f.Status {
+	case "waiting_for_materials":
+		var missing []string
+		for _, m := range f.Materials {
+			if m.QuantityMissing > 0 {
+				missing = append(missing, fmt.Sprintf("%d %s", m.QuantityMissing, firstNonEmpty(m.Name, m.ItemID)))
+			}
+		}
+		if len(missing) == 0 {
+			return "waiting for materials"
+		}
+		return "waiting for " + strings.Join(missing, ", ")
+	case "repairing":
+		if f.TicksUntilComplete > 0 {
+			return fmt.Sprintf("repairing, %d ticks left", f.TicksUntilComplete)
+		}
+		return "repairing"
+	case "":
+		return "damaged"
+	}
+	return strings.ReplaceAll(f.Status, "_", " ")
 }
