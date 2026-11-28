@@ -58,3 +58,4 @@ storage AT the site; repair starts next station repair cycle. base_destroyed == 
 Wrecked-hull regen MEASURED: 2280 @ 02:29:39 → 5520 @ 10:31:11 (11-28) = +3240 in 8h01m ≈ 404/h.
 3240 = 27 × 120 (1% of max 12000) — hypothesis: +1% max hull per station cycle (27 cycles seen vs ~29 expected; unconfirmed).
 Repair materials (60 steel_plate + 15 circuit_board) deposited by 10:28; Lockbox ready_to_start.
+Next reading: 5640 (+120 exactly) with Lockbox "repairing", ticks_until_complete 61 — supports +1% max hull per 100-tick station cycle (~17.8 min/step at observed tick pace). Still open: does wrecked clear at 6000 and does regen continue to 12000.
