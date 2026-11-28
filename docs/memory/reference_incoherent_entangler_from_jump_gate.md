@@ -52,3 +52,6 @@ base_name, owner_id, system_id).
 - P4 (name unknown): 20 fold_lattice, 10 gate_regulator, 1 lane_anchor, 60 quantum_control_core, 1 quantum_entangler (200 cyc, 18k)
 Per gate: 900 seam glass, 240 echo cells, 20 mirror facets, 2 fold knots for the parts.
 Public guide credits this only as "another builder's site" (hints-only: no player names).
+get_base after attack: wrecked:true, hull 2280/12000, armor 8; repairs block: hull_required 6000
+(half max), Faction Lockbox damaged → needs 60 steel_plate + 15 circuit_board in CRFT faction
+storage AT the site; repair starts next station repair cycle. base_destroyed == wrecked, repairable.
