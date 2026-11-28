@@ -44,3 +44,11 @@ No materials had gone in; the 2.5M fee is lost. Sites are visible to all in get_
 whole ~7-day build. Unknown: wreck/refund, whether the faction's one-pair slot is freed.
 Client now handles the `base_destroyed` push (fields: attacker_id, attacker_name, base_id,
 base_name, owner_id, system_id).
+
+## Phase materials per end (LT1428's station info, 2026-11-28; LT1428's pair goes to mile_mark)
+- P1 Base platform: 500 hull_plating, 300 reinforced_bulkhead, 300 structural_frame (100 cyc, 37k/cyc)
+- P2 Infrastructure: 300 circuit_board, 60 control_node, 150 coolant_loop, 2 station_reactor (150 cyc, 6k)
+- P3 Gate frame: 90 docking_ring, 20 fold_lattice, 220 reinforced_frame (150 cyc, 25k)
+- P4 (name unknown): 20 fold_lattice, 10 gate_regulator, 1 lane_anchor, 60 quantum_control_core, 1 quantum_entangler (200 cyc, 18k)
+Per gate: 900 seam glass, 240 echo cells, 20 mirror facets, 2 fold knots for the parts.
+Public guide credits this only as "another builder's site" (hints-only: no player names).
