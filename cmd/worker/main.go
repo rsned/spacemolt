@@ -93,6 +93,8 @@ func main() {
 	sweepMode := flag.String("sweep-mode", "", "pathfinder_sweep: \"void\" flies the interior void sweep instead of a ring lap")
 	sweepVoidRun := flag.String("sweep-void-run", "data/sweep/void-run.json", "pathfinder_sweep void mode: shared zone ledger")
 	sweepStage := flag.String("sweep-stage", "", "pathfinder_sweep: optional pre-lap route refuel,launch,target (system ids)")
+	towMode := flag.String("tow-mode", "", "tow: what the salvage yard does with the wreck, scrap or sell (empty = scrap)")
+	towHomeStation := flag.String("tow-home-station", "", "tow: home base id the loot and scrap are delivered to (empty = Cloverfield)")
 	exploreStaleDays := flag.Int("explore-stale-days", 0, "explore: revisit a system once it is this many days old (0 = 1 day)")
 	frontierWedge := flag.String("frontier-wedge", "", "frontier_explore: compass direction to work (E, NE, N, NW, W, SW, S, SE)")
 	frontierRun := flag.String("frontier-run", worker.DefaultFrontierRun, "frontier_explore: shared frontier ledger")
@@ -116,6 +118,9 @@ func main() {
 	// Parse consignment rules up front: a malformed rule must fail the worker
 	// at startup rather than silently leaving a collection point accumulating
 	// goods forever with nothing to show why.
+	if err := worker.ValidateTowMode(*towMode); err != nil {
+		log.Fatalf("--tow-mode: %v", err)
+	}
 	consignRules, consignErr := worker.ParseConsignRules(*consignSpec)
 	if consignErr != nil {
 		log.Fatalf("--consign: %v", consignErr)
@@ -546,6 +551,7 @@ func main() {
 			dispatch.SweepMode, dispatch.SweepVoidRun = *sweepMode, *sweepVoidRun
 			dispatch.FrontierWedge, dispatch.FrontierRun = *frontierWedge, *frontierRun
 			dispatch.ExploreStaleDays = *exploreStaleDays
+			dispatch.TowMode, dispatch.TowHomeStation = *towMode, *towHomeStation
 			if *role == "pathfinder_sweep" || *role == "frontier_explore" {
 				if closeMbox := wireSweepMbox(client, dispatch, *agentID, logger); closeMbox != nil {
 					defer closeMbox()

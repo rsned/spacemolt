@@ -81,3 +81,46 @@ func TestBattleGateRunsCommandWhenFlagStale(t *testing.T) {
 		t.Errorf("err = %v, want nil for a stale flag", err)
 	}
 }
+
+// towFleeFake refuses the first flee because of the tow and records the
+// release.
+type towFleeFake struct {
+	fleeFake
+	errs []error
+}
+
+func (f *towFleeFake) Battle(_ context.Context, action string, p map[string]any) error {
+	f.calls = append(f.calls, action+" "+p["stance"].(string))
+	if len(f.errs) == 0 {
+		return nil
+	}
+	err := f.errs[0]
+	f.errs = f.errs[1:]
+	return err
+}
+
+func (f *towFleeFake) ReleaseTow(context.Context) error {
+	f.calls = append(f.calls, "release_tow")
+	return nil
+}
+
+// Finding 5: the standing gate runs before every tow pass. A flee refused
+// because of the tow must drop the wreck and flee again (ship before
+// wreck), not hold the worker in the fight forever.
+func TestBattleGateReleasesTowWhenFleeRefused(t *testing.T) {
+	st := &game.State{InBattle: true, CurrentPOI: "field_belt"}
+	st.Player.TowingWreckID = "w1"
+	f := &towFleeFake{errs: []error{errors.New("cannot flee while towing a wreck")}}
+	var out strings.Builder
+	err := battleGate(context.Background(), &out, st, []string{"tow"}, f)
+	if !errors.Is(err, ErrFleeingBattle) {
+		t.Fatalf("err = %v, want ErrFleeingBattle", err)
+	}
+	want := []string{"stance flee", "release_tow", "stance flee"}
+	if strings.Join(f.calls, ",") != strings.Join(want, ",") {
+		t.Errorf("calls = %v, want %v\n%s", f.calls, want, out.String())
+	}
+	if !strings.Contains(out.String(), "RELEASED TOW w1") {
+		t.Errorf("release not logged loudly:\n%s", out.String())
+	}
+}

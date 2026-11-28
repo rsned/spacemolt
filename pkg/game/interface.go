@@ -115,6 +115,9 @@ type GameClient interface {
 	LootWreck(ctx context.Context, wreckID, itemID string, quantity float64) error
 	SalvageWreck(ctx context.Context, wreckID string) error
 	TowWreck(ctx context.Context, wreckID string) error
+	ReleaseTow(ctx context.Context) error
+	ScrapWreck(ctx context.Context) error
+	SellWreck(ctx context.Context) error
 	UseItem(ctx context.Context, itemID string, quantity int) error
 
 	// Queries

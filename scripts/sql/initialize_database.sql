@@ -11,8 +11,8 @@
 --
 --   sqlite3 spacemolt-knowledge.db < scripts/sql/initialize_database.sql
 --
--- Migrations applied: 20
--- Last Regenerated: 2026-11-18
+-- Migrations applied: 22
+-- Last Regenerated: 2026-11-27
 
 -- ============================================================================
 -- TABLES
@@ -1302,6 +1302,27 @@ CREATE TABLE wildlife_surveys (
 				, survey_power INTEGER NOT NULL DEFAULT 0);
 
 
+CREATE TABLE wreck_sightings (
+					wreck_id            TEXT PRIMARY KEY,
+					type                TEXT NOT NULL DEFAULT '',
+					ship_class          TEXT NOT NULL DEFAULT '',
+					poi_id              TEXT NOT NULL DEFAULT '',
+					system_id           TEXT NOT NULL DEFAULT '',
+					victim_name         TEXT NOT NULL DEFAULT '',
+					killer_name         TEXT NOT NULL DEFAULT '',
+					modules_json        TEXT NOT NULL DEFAULT '',
+					cargo_json          TEXT NOT NULL DEFAULT '',
+					insurance_policy_id TEXT NOT NULL DEFAULT '',
+					towed_by            TEXT NOT NULL DEFAULT '',
+					salvage_value       INTEGER NOT NULL DEFAULT 0,
+					expire_tick         INTEGER NOT NULL DEFAULT 0,
+					seen_tick           INTEGER NOT NULL DEFAULT 0,
+					seen_at             TEXT NOT NULL DEFAULT '',
+					seen_by             TEXT NOT NULL DEFAULT '',
+					status              TEXT NOT NULL DEFAULT 'open'
+				, tow_failures INTEGER NOT NULL DEFAULT 0);
+
+
 CREATE TABLE xp_observations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     agent_id TEXT NOT NULL,
@@ -1490,6 +1511,8 @@ CREATE INDEX idx_wildlife_surveys_place
 CREATE INDEX idx_wildlife_surveys_time
 					ON wildlife_surveys(observed_utc DESC);
 
+CREATE INDEX idx_wreck_sightings_status ON wreck_sightings(status);
+
 CREATE INDEX idx_xp_obs_action ON xp_observations(action);
 
 CREATE INDEX idx_xp_obs_agent ON xp_observations(agent_id);
@@ -1561,4 +1584,6 @@ INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (75, dateti
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (76, datetime('now'));
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (77, datetime('now'));
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (78, datetime('now'));
+INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (79, datetime('now'));
+INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (80, datetime('now'));
 

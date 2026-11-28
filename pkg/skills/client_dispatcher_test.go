@@ -464,7 +464,7 @@ func (m *mockGameClient) ScanTarget(ctx context.Context, targetID string) error 
 func (m *mockGameClient) Attack(ctx context.Context, targetID string) error               { return nil }
 func (m *mockGameClient) Hunt(ctx context.Context, creatureID string) error               { return nil }
 func (m *mockGameClient) Cloak(ctx context.Context, enable bool) error                    { return nil }
-func (m *mockGameClient) FitPreview(ctx context.Context, modules []string) error { return nil }
+func (m *mockGameClient) FitPreview(ctx context.Context, modules []string) error          { return nil }
 func (m *mockGameClient) Generator(ctx context.Context, disconnect bool) error            { return nil }
 func (m *mockGameClient) Sell(ctx context.Context, itemID string, quantity float64) error { return nil }
 func (m *mockGameClient) SellAllBulk(ctx context.Context, reservedItems []string) error   { return nil }
@@ -665,7 +665,7 @@ func (m *mockGameClient) BuyListedShip(ctx context.Context, listingID string) er
 func (m *mockGameClient) ListShipForSale(ctx context.Context, shipID string, price float64) error {
 	return nil
 }
-func (m *mockGameClient) CommissionQuote(ctx context.Context, shipClass string) error     { return nil }
+func (m *mockGameClient) CommissionQuote(ctx context.Context, shipClass string) error { return nil }
 func (m *mockGameClient) CommissionQuotePayload(ctx context.Context, payload map[string]any) error {
 	return nil
 }
@@ -685,6 +685,9 @@ func (m *mockGameClient) CommissionShip(ctx context.Context, shipClass string, p
 
 // Wrecks extras
 func (m *mockGameClient) TowWreck(ctx context.Context, wreckID string) error             { return nil }
+func (m *mockGameClient) ReleaseTow(ctx context.Context) error                           { return nil }
+func (m *mockGameClient) ScrapWreck(ctx context.Context) error                           { return nil }
+func (m *mockGameClient) SellWreck(ctx context.Context) error                            { return nil }
 func (m *mockGameClient) UseItem(ctx context.Context, itemID string, quantity int) error { return nil }
 
 // Data collection extras

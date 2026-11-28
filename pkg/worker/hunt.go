@@ -2226,6 +2226,7 @@ func huntLootCarcass(ctx context.Context, deps HuntDeps, out io.Writer, c server
 		// unread so it stays out of the drop denominator instead of being
 		// counted as a species that dropped nothing.
 		huntCaptureKill(ctx, deps, out, nil, c, fightTicks)
+		huntRecordWrecks(ctx, deps, out, resp.Wrecks, "", nil)
 		return false
 	}
 	w := resp.Wrecks[idx]
@@ -2262,6 +2263,7 @@ func huntLootCarcass(ctx context.Context, deps HuntDeps, out io.Writer, c server
 		}
 	}
 	looted := 0.0
+	lootedByItem := map[string]float64{}
 	for _, item := range items {
 		room := free - looted
 		if need != nil && item.ItemID != need.ItemID {
@@ -2281,6 +2283,7 @@ func huntLootCarcass(ctx context.Context, deps HuntDeps, out io.Writer, c server
 			continue
 		}
 		looted += qty
+		lootedByItem[item.ItemID] += qty
 		if need != nil && item.ItemID == need.ItemID {
 			reserve = max(0, reserve-qty)
 		}
@@ -2289,14 +2292,71 @@ func huntLootCarcass(ctx context.Context, deps HuntDeps, out io.Writer, c server
 	// Salvage is the fallback for cargo the hold cannot take, and it consumes
 	// the wreck — so only ever after the loot attempt, and only when nothing
 	// came out.
+	salvaged := false
 	if looted == 0 && len(w.Cargo) > 0 && w.SalvageValue > 0 {
 		if err := deps.Client.SalvageWreck(ctx, w.ID); err != nil {
 			fmt.Fprintf(out, "hunt: salvage %s: %v\n", w.ID, err) //nolint:errcheck
 		} else {
+			salvaged = true
 			fmt.Fprintf(out, "hunt: salvaged carcass %s for %d\n", w.ID, w.SalvageValue) //nolint:errcheck
 		}
 	}
+	huntRecordWrecks(ctx, deps, out, resp.Wrecks, w.ID, lootedByItem)
+	if salvaged {
+		// Salvage consumes the wreck: nobody can tow it afterwards.
+		if store := huntWreckStore(deps); store != nil {
+			if err := store.MarkWreckSighting(ctx, w.ID, "taken"); err != nil {
+				fmt.Fprintf(out, "hunt: mark wreck %s taken: %v\n", w.ID, err) //nolint:errcheck
+			}
+		}
+	}
 	return true
+}
+
+// huntWreckStore is the KB's wreck sighting store, or nil when it has none.
+func huntWreckStore(deps HuntDeps) knowledge.WreckSightingStore {
+	store, _ := deps.KB.(knowledge.WreckSightingStore)
+	return store
+}
+
+// huntRecordWrecks writes every wreck a get_wrecks read showed into the KB's
+// wreck sightings so a looter can find them later. own is the carcass this
+// pass just worked (empty if none was found): what was looted from it is
+// subtracted so the row shows what is still on it. A KB without a sighting
+// store records nothing; a store error is logged, never returned.
+func huntRecordWrecks(ctx context.Context, deps HuntDeps, out io.Writer, wrecks []serverapi.Wreck, own string, looted map[string]float64) {
+	store := huntWreckStore(deps)
+	if store == nil || len(wrecks) == 0 {
+		return
+	}
+	var tick int64
+	if st := deps.Client.GetState(); st != nil {
+		tick = st.CurrentTick
+	}
+	now := time.Now()
+	rows := make([]knowledge.WreckSighting, 0, len(wrecks))
+	for _, w := range wrecks {
+		if own != "" && w.ID == own && len(looted) > 0 {
+			rest := make([]serverapi.CargoItem, 0, len(w.Cargo))
+			for _, it := range w.Cargo {
+				it.Quantity -= looted[it.ItemID]
+				if it.Quantity > 0 {
+					rest = append(rest, it)
+				}
+			}
+			w.Cargo = rest
+		}
+		row := knowledge.WreckSightingFromAPI(w, deps.AgentID, tick, now)
+		// A carcass with nothing left on it is not worth a trip; ship wrecks
+		// are towed for the hull and stay open regardless of cargo.
+		if len(w.Cargo) == 0 && (w.ID == own || w.Type == huntWreckTypeCreature) {
+			row.Status = "taken"
+		}
+		rows = append(rows, row)
+	}
+	if err := store.UpsertWreckSightings(ctx, rows); err != nil {
+		fmt.Fprintf(out, "hunt: record wreck sightings: %v\n", err) //nolint:errcheck
+	}
 }
 
 // huntTravelToWildlifePOI moves the pass from the station board out to a POI
