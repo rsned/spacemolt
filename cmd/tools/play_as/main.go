@@ -8892,19 +8892,12 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 		}, ctx, 2*time.Second, cmd, format)
 
 	case "fleet":
-		if len(parts) < 2 {
-			return fmt.Errorf("usage: fleet <action> [--player_id <id>]")
-		}
-		playerID := ""
-		fleetFlags, err := parseFlagArgs(parts[2:], "player_id")
+		action, playerID, err := parseFleetArgs(parts)
 		if err != nil {
 			return err
 		}
-		if v, ok := fleetFlags["player_id"]; ok {
-			playerID, _ = flagString(v)
-		}
 		return simpleCommand(client, func(ctx context.Context) error {
-			return client.Fleet(ctx, parts[1], playerID)
+			return client.Fleet(ctx, action, playerID)
 		}, ctx, 2*time.Second, cmd, format)
 
 	case "set_home_base":
