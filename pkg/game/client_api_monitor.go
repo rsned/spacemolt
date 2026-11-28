@@ -588,6 +588,11 @@ var eventExpectedFields = map[string]map[string]bool{
 		"wreck_id":      true,
 		"message":       true,
 	},
+	protocol.TypeStationRepaired: {
+		"base_id":   true,
+		"base_name": true,
+		"system_id": true,
+	},
 	protocol.TypePirateDestroyed: {
 		"pirate_name": true,
 		"pirate_tier": true,

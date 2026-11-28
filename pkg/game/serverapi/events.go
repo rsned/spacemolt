@@ -459,6 +459,15 @@ type BaseDestroyed struct {
 	Message      string `json:"message,omitempty"`
 }
 
+// StationRepaired is sent when a wrecked base finishes its repairs and comes
+// back online. Server event type: station_repaired
+// Fields observed 2026-11-28 (a gate site outpost): base_id, base_name, system_id.
+type StationRepaired struct {
+	BaseID   string `json:"base_id"`
+	BaseName string `json:"base_name"`
+	SystemID string `json:"system_id"`
+}
+
 // SkillLevelUp is sent when you level up a skill through passive training.
 // Server event type: skill_level_up
 type SkillLevelUp struct {

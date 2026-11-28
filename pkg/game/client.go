@@ -3102,6 +3102,15 @@ func (c *Client) handleResponse(resp protocol.Response) {
 		c.debugLogger.Printf("💥 BASE DESTROYED: %s (%s) in %s by %s (%s), owner %s",
 			ev.BaseName, ev.BaseID, ev.SystemID, ev.AttackerName, ev.AttackerID, ev.OwnerID)
 
+	case protocol.TypeStationRepaired:
+		// A wrecked base we can see finished its repairs. Informational, like
+		// base_destroyed: nothing in State tracks bases.
+		var ev serverapi.StationRepaired
+		if data, err := json.Marshal(resp.Payload); err == nil {
+			_ = json.Unmarshal(data, &ev)
+		}
+		c.debugLogger.Printf("🛠️ STATION REPAIRED: %s (%s) in %s", ev.BaseName, ev.BaseID, ev.SystemID)
+
 	case protocol.TypePirateDestroyed:
 		c.debugLogger.Printf("💀 PIRATE DESTROYED: %v", resp.Payload)
 		c.mu.Lock()

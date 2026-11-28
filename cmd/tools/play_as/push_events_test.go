@@ -197,6 +197,12 @@ func TestPushEventLines(t *testing.T) {
 			want: []string{"💥 Base To Somewhere (alpha) destroyed by Stalwart"},
 		},
 		{
+			name: "station_repaired says the base is back online",
+			resp: push(t, protocol.TypeStationRepaired, `{
+				"base_id":"b1","base_name":"To Somewhere","system_id":"alpha"}`),
+			want: []string{"🛠️ Base To Somewhere (alpha) repaired and back online"},
+		},
+		{
 			name: "fleet invite says who invited and how to answer",
 			resp: push(t, protocol.TypeFleet, `{
 				"action":"fleet_invite","arena_only":false,"fleet_id":"f1",
@@ -280,6 +286,7 @@ func TestPushEventColor(t *testing.T) {
 		{protocol.TypePirateWarning, ansiMagenta},
 		{protocol.TypePoliceWarning, ansiMagenta},
 		{protocol.TypeSkillLevelUp, ansiGreen},
+		{protocol.TypeStationRepaired, ansiGreen},
 		{protocol.TypeServerRestartWarning, ansiBrightYellow},
 		{protocol.TypeTick, ansiYellow}, // default
 	}

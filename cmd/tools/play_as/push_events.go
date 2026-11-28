@@ -52,6 +52,8 @@ func pushEventLines(resp protocol.Response, selfID string) []string {
 		return shipCapturedLines(resp.Payload)
 	case protocol.TypeBaseDestroyed:
 		return baseDestroyedLines(resp.Payload)
+	case protocol.TypeStationRepaired:
+		return stationRepairedLines(resp.Payload)
 	case protocol.TypeFleet:
 		return fleetEventLines(resp.Payload)
 	case protocol.TypePirateWarning:
@@ -373,6 +375,15 @@ func baseDestroyedLines(payload map[string]any) []string {
 	return []string{fmt.Sprintf("💥 Base %s (%s) destroyed by %s", base, ev.SystemID, attacker)}
 }
 
+func stationRepairedLines(payload map[string]any) []string {
+	var ev serverapi.StationRepaired
+	if !decodePush(payload, &ev) {
+		return nil
+	}
+	base := firstNonEmpty(ev.BaseName, ev.BaseID)
+	return []string{fmt.Sprintf("🛠️ Base %s (%s) repaired and back online", base, ev.SystemID)}
+}
+
 func pirateWarningLines(payload map[string]any) []string {
 	var ev serverapi.PirateWarning
 	if !decodePush(payload, &ev) {
@@ -486,7 +497,7 @@ func pushEventColor(typ string) string {
 		return ansiBrightRed
 	case protocol.TypePirateWarning, protocol.TypePirateDestroyed, protocol.TypePoliceWarning:
 		return ansiMagenta
-	case protocol.TypeSkillLevelUp:
+	case protocol.TypeSkillLevelUp, protocol.TypeStationRepaired:
 		return ansiGreen
 	case protocol.TypeServerRestartWarning:
 		return ansiBrightYellow

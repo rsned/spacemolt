@@ -88,6 +88,9 @@ const (
 	// Base building and raiding events
 	TypeBaseRaidUpdate = "base_raid_update"
 	TypeBaseDestroyed  = "base_destroyed"
+	// TypeStationRepaired is sent when a wrecked base finishes its repairs and
+	// comes back online (observed 2026-11-28, a gate site outpost).
+	TypeStationRepaired = "station_repaired"
 
 	// Facility events
 	TypeFacilityRentWarning = "facility_rent_warning"
