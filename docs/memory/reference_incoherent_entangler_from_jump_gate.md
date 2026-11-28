@@ -55,3 +55,6 @@ Public guide credits this only as "another builder's site" (hints-only: no playe
 get_base after attack: wrecked:true, hull 2280/12000, armor 8; repairs block: hull_required 6000
 (half max), Faction Lockbox damaged → needs 60 steel_plate + 15 circuit_board in CRFT faction
 storage AT the site; repair starts next station repair cycle. base_destroyed == wrecked, repairable.
+Wrecked-hull regen MEASURED: 2280 @ 02:29:39 → 5520 @ 10:31:11 (11-28) = +3240 in 8h01m ≈ 404/h.
+3240 = 27 × 120 (1% of max 12000) — hypothesis: +1% max hull per station cycle (27 cycles seen vs ~29 expected; unconfirmed).
+Repair materials (60 steel_plate + 15 circuit_board) deposited by 10:28; Lockbox ready_to_start.
