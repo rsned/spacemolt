@@ -564,6 +564,17 @@ var eventExpectedFields = map[string]map[string]bool{
 		"your_shield": true,
 		"message":     true,
 	},
+	protocol.TypeBaseDestroyed: {
+		"attacker_id":   true,
+		"attacker_name": true,
+		"base_id":       true,
+		"base_name":     true,
+		"owner_id":      true,
+		"owner_name":    true,
+		"system_id":     true,
+		"wreck_id":      true,
+		"message":       true,
+	},
 	protocol.TypePirateDestroyed: {
 		"pirate_name": true,
 		"pirate_tier": true,

@@ -428,13 +428,19 @@ type BaseRaidUpdate struct {
 
 // BaseDestroyed is sent when a base is destroyed.
 // Server event type: base_destroyed
+// Fields observed 2026-11-27 (a gate site's outpost): attacker_id,
+// attacker_name, base_id, base_name, owner_id, system_id. OwnerName,
+// WreckID and Message are older documented fields not seen on the wire.
 type BaseDestroyed struct {
-	BaseID    string `json:"base_id"`
-	BaseName  string `json:"base_name"`
-	OwnerID   string `json:"owner_id"`
-	OwnerName string `json:"owner_name"`
-	WreckID   string `json:"wreck_id"`
-	Message   string `json:"message"`
+	AttackerID   string `json:"attacker_id"`
+	AttackerName string `json:"attacker_name"`
+	BaseID       string `json:"base_id"`
+	BaseName     string `json:"base_name"`
+	OwnerID      string `json:"owner_id"`
+	OwnerName    string `json:"owner_name,omitempty"`
+	SystemID     string `json:"system_id"`
+	WreckID      string `json:"wreck_id,omitempty"`
+	Message      string `json:"message,omitempty"`
 }
 
 // SkillLevelUp is sent when you level up a skill through passive training.

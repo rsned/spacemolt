@@ -190,6 +190,13 @@ func TestPushEventLines(t *testing.T) {
 			want: []string{"🏴 MoltenOne captured crimson_stiletto from Zenith 'Zone' Zimmer"},
 		},
 		{
+			name: "base_destroyed names the base, its system and the attacker",
+			resp: push(t, protocol.TypeBaseDestroyed, `{
+				"attacker_id":"a1","attacker_name":"Stalwart","base_id":"b1",
+				"base_name":"To Somewhere","owner_id":"o1","system_id":"alpha"}`),
+			want: []string{"💥 Base To Somewhere (alpha) destroyed by Stalwart"},
+		},
+		{
 			name:    "chat_message is already surfaced by the chat handler",
 			resp:    push(t, protocol.TypeChatMessage, `{"message":"hi"}`),
 			wantNil: true,
@@ -255,6 +262,7 @@ func TestPushEventColor(t *testing.T) {
 		{protocol.TypePlayerDied, ansiBrightRed},
 		{protocol.TypePlayerKill, ansiBrightRed},
 		{protocol.TypeShipCaptured, ansiBrightRed},
+		{protocol.TypeBaseDestroyed, ansiBrightRed},
 		{protocol.TypePirateWarning, ansiMagenta},
 		{protocol.TypePoliceWarning, ansiMagenta},
 		{protocol.TypeSkillLevelUp, ansiGreen},

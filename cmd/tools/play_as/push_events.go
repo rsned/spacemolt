@@ -50,6 +50,8 @@ func pushEventLines(resp protocol.Response, selfID string) []string {
 		return playerKillLines(resp.Payload)
 	case protocol.TypeShipCaptured:
 		return shipCapturedLines(resp.Payload)
+	case protocol.TypeBaseDestroyed:
+		return baseDestroyedLines(resp.Payload)
 	case protocol.TypePirateWarning:
 		return pirateWarningLines(resp.Payload)
 	case protocol.TypePirateDestroyed:
@@ -344,6 +346,16 @@ func shipCapturedLines(payload map[string]any) []string {
 	return []string{fmt.Sprintf("🏴 %s captured %s from %s", captor, hull, owner)}
 }
 
+func baseDestroyedLines(payload map[string]any) []string {
+	var ev serverapi.BaseDestroyed
+	if !decodePush(payload, &ev) {
+		return nil
+	}
+	base := firstNonEmpty(ev.BaseName, ev.BaseID)
+	attacker := firstNonEmpty(ev.AttackerName, ev.AttackerID, "unknown attacker")
+	return []string{fmt.Sprintf("💥 Base %s (%s) destroyed by %s", base, ev.SystemID, attacker)}
+}
+
 func pirateWarningLines(payload map[string]any) []string {
 	var ev serverapi.PirateWarning
 	if !decodePush(payload, &ev) {
@@ -453,7 +465,7 @@ func joinMessageDetail(message string, detail []string) string {
 // scroll past looking like another damage tick.
 func pushEventColor(typ string) string {
 	switch typ {
-	case protocol.TypePlayerDied, protocol.TypePlayerKill, protocol.TypeShipCaptured:
+	case protocol.TypePlayerDied, protocol.TypePlayerKill, protocol.TypeShipCaptured, protocol.TypeBaseDestroyed:
 		return ansiBrightRed
 	case protocol.TypePirateWarning, protocol.TypePirateDestroyed, protocol.TypePoliceWarning:
 		return ansiMagenta

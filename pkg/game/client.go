@@ -3078,6 +3078,16 @@ func (c *Client) handleResponse(resp protocol.Response) {
 	case protocol.TypePoliceCombat:
 		c.debugLogger.Printf("⚔️  POLICE COMBAT: %v", resp.Payload)
 
+	case protocol.TypeBaseDestroyed:
+		// A base we can see (ours or our faction's) was destroyed. Informational:
+		// nothing in State tracks bases, so log it loudly and move on.
+		var ev serverapi.BaseDestroyed
+		if data, err := json.Marshal(resp.Payload); err == nil {
+			_ = json.Unmarshal(data, &ev)
+		}
+		c.debugLogger.Printf("💥 BASE DESTROYED: %s (%s) in %s by %s (%s), owner %s",
+			ev.BaseName, ev.BaseID, ev.SystemID, ev.AttackerName, ev.AttackerID, ev.OwnerID)
+
 	case protocol.TypePirateDestroyed:
 		c.debugLogger.Printf("💀 PIRATE DESTROYED: %v", resp.Payload)
 		c.mu.Lock()
