@@ -59,3 +59,5 @@ Wrecked-hull regen MEASURED: 2280 @ 02:29:39 → 5520 @ 10:31:11 (11-28) = +3240
 3240 = 27 × 120 (1% of max 12000) — hypothesis: +1% max hull per station cycle (27 cycles seen vs ~29 expected; unconfirmed).
 Repair materials (60 steel_plate + 15 circuit_board) deposited by 10:28; Lockbox ready_to_start.
 Next reading: 5640 (+120 exactly) with Lockbox "repairing", ticks_until_complete 61 — supports +1% max hull per 100-tick station cycle (~17.8 min/step at observed tick pace). Still open: does wrecked clear at 6000 and does regen continue to 12000.
+
+**11-28 11:45:53 get_base:** hull 6000/12000 (repair target reached), repairing_count 0, waiting 0 — Lockbox repair DONE. Still `wrecked: true`; remediation: "Facility and hull repair requirements are satisfied. The station will return online on the next station repair cycle." Open: when wrecked clears, and whether hull keeps regenerating to 12000 after.
