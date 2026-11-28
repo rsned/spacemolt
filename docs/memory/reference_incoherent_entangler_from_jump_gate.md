@@ -36,10 +36,10 @@ Storage lookups: use data/assets.db (agent_storage_items, faction_storage_items,
 **Phase labor (player-reported 11-27):** p2 6k, p3 25k, p4 18k cr/cycle; if 100 cycles each, ~8.6M/end, ~17M/gate labor.
 **Phase cycles (player-reported 11-27):** 100/150/150/200 → labor 3.7M+0.9M+3.75M+3.6M = ~11.95M per end, ~23.9M per gate, ~7 days per end at 86.4 cycles/day.
 
-## Our site DESTROYED (2026-11-27 21:15:33 PT)
+## Our site ATTACKED (2026-11-27 21:15:33 PT) — survived
 "To Luminous Frame" (alhena end, base 52a487de…) was destroyed by player **Stalwart**
 (attacker_id 10bbdee6c6fd7f63f9ff66a63f9fc235) 1 h 48 min after founding (19:27:51).
-No materials had gone in; the 2.5M fee is lost. Sites are visible to all in get_system,
+No materials had gone in. CORRECTION (11-28): station info AFTER the attack still shows the site, phase 1, gate block intact — the site was NOT lost; base_destroyed ≠ site gone. Unknown: hull/storage/services state after it. Sites are visible to all in get_system,
 12k hull / 0 shield / no weapons, Lawless: found ONLY with an escort on station for the
 whole ~7-day build. Unknown: wreck/refund, whether the faction's one-pair slot is freed.
 Client now handles the `base_destroyed` push (fields: attacker_id, attacker_name, base_id,
