@@ -87,3 +87,17 @@ func TestFleetStatusActionIsTyped(t *testing.T) {
 		}
 	}
 }
+
+// TestFleetTravelActionIsTyped pins the OK reply to a fleet leader's travel
+// (action "fleet_travel", observed 2026-11-28).
+func TestFleetTravelActionIsTyped(t *testing.T) {
+	if got, want := actionResponseTypes["fleet_travel"], reflect.TypeOf(serverapi.FleetTravelResponse{}); got != want {
+		t.Fatalf("actionResponseTypes[fleet_travel] = %v, want %v", got, want)
+	}
+	fields, _ := expectedFieldsForAction("fleet_travel")
+	for _, f := range []string{"action", "arrival_tick", "destination", "destination_name", "message"} {
+		if !fields[f] {
+			t.Errorf("fleet_travel field %q not expected", f)
+		}
+	}
+}

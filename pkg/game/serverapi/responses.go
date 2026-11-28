@@ -3045,6 +3045,16 @@ type FleetResponse struct {
 	Message       string           `json:"message"`
 }
 
+// FleetTravelResponse is the OK reply when a fleet leader travels and the
+// fleet moves with them (action "fleet_travel", observed 2026-11-28).
+type FleetTravelResponse struct {
+	Action          string `json:"action"`
+	ArrivalTick     int64  `json:"arrival_tick"`
+	Destination     string `json:"destination"`
+	DestinationName string `json:"destination_name"`
+	Message         string `json:"message"`
+}
+
 // DistressSignalResponse wraps the response from distress_signal command.
 // v0.240: now accepts distress_type parameter.
 type DistressSignalResponse struct {

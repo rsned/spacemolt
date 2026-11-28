@@ -315,6 +315,7 @@ var actionResponseTypes = map[string]reflect.Type{
 	"faction_rooms":         reflect.TypeOf(serverapi.FactionRoomsResponse{}),
 	"fleet":                 reflect.TypeOf(serverapi.FleetResponse{}),
 	"status":                reflect.TypeOf(serverapi.FleetResponse{}), // fleet status (observed 2026-11-28)
+	"fleet_travel":          reflect.TypeOf(serverapi.FleetTravelResponse{}),
 	"login":                 reflect.TypeOf(serverapi.LoginResponse{}),
 	"register":              reflect.TypeOf(serverapi.RegisterResponse{}),
 	// Message-only / empty-result actions reuse MessageResponse
