@@ -101,3 +101,17 @@ func TestFleetTravelActionIsTyped(t *testing.T) {
 		}
 	}
 }
+
+// TestFleetJumpActionIsTyped pins the member notice when the fleet leader
+// jumps (action "fleet_jump", observed 2026-11-28 on a Pathfinder launch).
+func TestFleetJumpActionIsTyped(t *testing.T) {
+	if got, want := actionResponseTypes["fleet_jump"], reflect.TypeOf(serverapi.FleetJumpResponse{}); got != want {
+		t.Fatalf("actionResponseTypes[fleet_jump] = %v, want %v", got, want)
+	}
+	fields, _ := expectedFieldsForAction("fleet_jump")
+	for _, f := range []string{"action", "bearing", "destination", "destination_name", "message"} {
+		if !fields[f] {
+			t.Errorf("fleet_jump field %q not expected", f)
+		}
+	}
+}
