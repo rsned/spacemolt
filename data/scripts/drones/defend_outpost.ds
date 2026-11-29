@@ -1,0 +1,32 @@
+// Outpost defense test (2026-11-29): combat drone holding the gate-site POI.
+// Drones have NO automatic base defense (drones guide); they act only on this
+// script. The outpost's attackers are NPC pirates (operator, 2026-11-29), so
+// pirate_nearby() is the main trigger; enemy_nearby() also covers a hostile
+// player. Owner faction is CRFT, so our own pilots are never targets -- but ANY
+// non-allied undocked player at the POI is, passers-by too.
+// ATTACK "nearest" picks a non-allied player first, else the first pirate, and
+// joins a battle already running (guide), so re-issuing it in battle is safe.
+// Pattern follows the guide's "combat patrol with hull retreat" example.
+IF traveling()
+  WAIT
+ELSE IF in_battle()
+  IF hull_pct() < 30
+    RETREAT
+  ELSE IF enemy_nearby()
+    ATTACK "nearest"
+  ELSE IF pirate_nearby()
+    ATTACK "nearest"
+  ELSE
+    STANCE "fire"
+  END
+ELSE IF at("2423d5ca868f0f415c0c16eefee87a5d")
+  IF pirate_nearby()
+    ATTACK "nearest"
+  ELSE IF enemy_nearby()
+    ATTACK "nearest"
+  ELSE
+    WAIT
+  END
+ELSE
+  MOVE "2423d5ca868f0f415c0c16eefee87a5d"
+END
