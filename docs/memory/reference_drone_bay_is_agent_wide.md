@@ -63,3 +63,5 @@ Ore must travel to a mill. The conversion set lives on the `craftsman` role at
 hub stations, so the flow is: drone bots and miners produce ore in place ->
 haulers move ore INWARD to a hub -> craftsmen convert -> components move out.
 See [[project_ore_to_component_conversion]].
+
+**No skill needed (operator, 2026-11-29):** fitting and using an `advanced_drone_bay` requires no skill; `drone_control` is trained BY drone use, not a gate. Any CRFT agent can run the outpost drone test. Stock 11-29: 20 advanced bays in personal storage (craftsman-1 11, fighter-4 2 — CRFT; marketbot_sol 3, _sirius 2, _014 1, _home2 1 — not CRFT), none in faction storage.
