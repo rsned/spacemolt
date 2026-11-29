@@ -1,0 +1,27 @@
+// Probe (2026-11-29): does ATTACK accept an NPC pirate's NAME? Fly to the Voss
+// Redoubt station POI, where the stronghold fleet gathers before raiding the
+// outpost, and attack "Ironhold" ONLY -- no "nearest" fallback, so a silent
+// failure shows up as a drone that never enters battle. Breadcrumbs in memory
+// (read with get_drone): step = moving / waiting / attacking / battle / retreat.
+IF traveling()
+  WAIT
+ELSE IF in_battle()
+  IF hull_pct() < 30
+    SET_MEM "step" "retreat"
+    RETREAT
+  ELSE
+    SET_MEM "step" "battle"
+    ATTACK "Ironhold"
+  END
+ELSE IF at("voss_redoubt_station")
+  IF pirate_nearby()
+    SET_MEM "step" "attacking"
+    ATTACK "Ironhold"
+  ELSE
+    SET_MEM "step" "waiting"
+    WAIT
+  END
+ELSE
+  SET_MEM "step" "moving"
+  MOVE "voss_redoubt_station"
+END

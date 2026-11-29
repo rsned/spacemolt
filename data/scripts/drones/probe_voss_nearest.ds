@@ -1,0 +1,27 @@
+// Probe (2026-11-29): control group: ATTACK "nearest" against the same fleet. Fly to the Voss
+// Redoubt station POI, where the stronghold fleet gathers before raiding the
+// outpost, and attack "nearest" (first non-allied player, else first pirate). Compare
+// kill speed and target with probe_voss_named.ds. Breadcrumbs in memory
+// (read with get_drone): step = moving / waiting / attacking / battle / retreat.
+IF traveling()
+  WAIT
+ELSE IF in_battle()
+  IF hull_pct() < 30
+    SET_MEM "step" "retreat"
+    RETREAT
+  ELSE
+    SET_MEM "step" "battle"
+    ATTACK "nearest"
+  END
+ELSE IF at("voss_redoubt_station")
+  IF pirate_nearby()
+    SET_MEM "step" "attacking"
+    ATTACK "nearest"
+  ELSE
+    SET_MEM "step" "waiting"
+    WAIT
+  END
+ELSE
+  SET_MEM "step" "moving"
+  MOVE "voss_redoubt_station"
+END
