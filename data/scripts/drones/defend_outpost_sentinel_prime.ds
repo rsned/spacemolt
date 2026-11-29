@@ -1,0 +1,32 @@
+// Outpost defense, focus fire on "Sentinel-Prime" (2026-11-29). Variant of defend_outpost.ds.
+// The Voss Redoubt fleet that wrecks the outpost has a fixed roster (battle
+// cc56fd0b...); killing Ironhold, Sentinel-Prime, Decimator and Fortress first
+// removes ~2/3 of its damage for 1,920 hull+shield. No condition can tell whether
+// a named pirate is present, and ATTACK on a missing target fails silently, so in
+// battle the named attack alternates with ATTACK "nearest" by tick parity.
+// Unverified: that ATTACK accepts an NPC name (guide says "player").
+IF traveling()
+  WAIT
+ELSE IF in_battle()
+  IF hull_pct() < 30
+    RETREAT
+  ELSE IF tick() % 2 == 0
+    ATTACK "Sentinel-Prime"
+  ELSE IF pirate_nearby()
+    ATTACK "nearest"
+  ELSE IF enemy_nearby()
+    ATTACK "nearest"
+  ELSE
+    STANCE "fire"
+  END
+ELSE IF at("2423d5ca868f0f415c0c16eefee87a5d")
+  IF pirate_nearby()
+    ATTACK "Sentinel-Prime"
+  ELSE IF enemy_nearby()
+    ATTACK "nearest"
+  ELSE
+    WAIT
+  END
+ELSE
+  MOVE "2423d5ca868f0f415c0c16eefee87a5d"
+END
