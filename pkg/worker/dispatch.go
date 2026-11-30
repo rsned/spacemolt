@@ -1052,15 +1052,26 @@ func (d *WorkerDispatch) ensureHomeOnce(ctx context.Context) error {
 	if st != nil && st.CurrentPOI == home && st.Doc {
 		return nil // already parked and docked at home
 	}
+	system := ""
 	route, err := d.Client.FindRoute(ctx, home)
 	if err != nil {
-		fmt.Fprintf(d.Out, "ensure_home: find_route %s: %v\n", home, err) //nolint:errcheck
-		return fmt.Errorf("ensure_home: find_route %s: %w", home, err)
+		// find_route rejects some POI ids outright -- a faction outpost's
+		// ("Target system not found", CRFT Alhena gate site 2026-11-30). The KB
+		// still knows which system the POI is in, so route by that instead.
+		kbSys, _, kerr := resolveBase(ctx, d.KB, home)
+		if kerr != nil || kbSys == "" {
+			fmt.Fprintf(d.Out, "ensure_home: find_route %s: %v\n", home, err) //nolint:errcheck
+			return fmt.Errorf("ensure_home: find_route %s: %w", home, err)
+		}
+		fmt.Fprintf(d.Out, "ensure_home: find_route %s: %v; using KB system %s\n", home, err, kbSys) //nolint:errcheck
+		system = kbSys
+		route = nil
 	}
-	system := ""
-	if len(route) > 0 {
+	switch {
+	case system != "": // resolved from the KB above
+	case len(route) > 0:
 		system = route[len(route)-1].SystemID
-	} else if st != nil {
+	case st != nil:
 		system = st.System.ID
 	}
 	if system == "" {

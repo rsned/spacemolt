@@ -754,6 +754,34 @@ func TestEnsureHomeFindRouteErrorIsBestEffort(t *testing.T) {
 	}
 }
 
+// TestEnsureHomeFallsBackToKBWhenFindRouteCannotResolvePOI: the server's
+// find_route does not accept a faction outpost's POI id ("Target system not
+// found", the CRFT Alhena gate-site outpost 2026-11-30), but the KB knows the
+// POI's system, so ensure_home navigates there and docks instead of stalling.
+func TestEnsureHomeFallsBackToKBWhenFindRouteCannotResolvePOI(t *testing.T) {
+	kb := newBuyDirectedTestKB(t)
+	c := &fakeClient{
+		state:    &game.State{CurrentPOI: "treasure_cache_trading_post", Doc: true},
+		routeErr: errors.New("Target system not found"),
+	}
+	d := NewWorkerDispatch(c, kb, nil, io.Discard)
+	d.Station = "station_poi"
+	var gotSystem, gotPOI string
+	d.ensureHomeNav = func(ctx context.Context, system, poi string) error {
+		gotSystem, gotPOI = system, poi
+		return nil
+	}
+	if err := d.Run(context.Background(), []string{"ensure_home"}); err != nil {
+		t.Fatalf("ensure_home: %v", err)
+	}
+	if gotSystem != "station_sys" || gotPOI != "station_poi" {
+		t.Errorf("navigated to %q/%q, want station_sys/station_poi", gotSystem, gotPOI)
+	}
+	if !slices.Contains(c.calls, "dock") {
+		t.Errorf("dock not called; calls=%v", c.calls)
+	}
+}
+
 func TestEnsureHomeToleratesAlreadyDockedError(t *testing.T) {
 	c := &fakeClient{
 		state:   &game.State{CurrentPOI: "market_prime_belt", Doc: false, System: game.SystemData{ID: "market_prime"}},
