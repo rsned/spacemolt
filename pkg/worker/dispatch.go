@@ -470,6 +470,12 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 			return err
 		}
 		return d.Release(ctx, item, station, recipient, keep)
+	case "release_at":
+		item, station, recipient, keep, err := parseReleaseArgs(args)
+		if err != nil {
+			return fmt.Errorf("release_at: %w", err)
+		}
+		return d.ReleaseAt(ctx, item, station, recipient, keep)
 	case "faction_accept_invite":
 		// Joins a faction from a scheduled task, so a running worker joins
 		// without a play_as login that would kick its session.

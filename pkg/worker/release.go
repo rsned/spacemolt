@@ -20,6 +20,31 @@ func (d *WorkerDispatch) Release(ctx context.Context, itemID, station, recipient
 	if st == nil || !st.IsDocked() || (st.Player.DockedAtBase != station && st.CurrentPOI != station) {
 		return nil
 	}
+	return d.releaseHere(ctx, itemID, station, recipient, keep)
+}
+
+// ReleaseAt flies to and docks at station, then releases like Release: one
+// send_gift source=storage of the stock above keep. For an owner away from its
+// stock (2026-11-30: craftsman-2's 16,329 neodymium_ore at Sable Port), where
+// deliver would move it in cargo-sized chunks.
+func (d *WorkerDispatch) ReleaseAt(ctx context.Context, itemID, station, recipient string, keep int) error {
+	// Resolve the recipient before travelling so a bad one fails at once.
+	if _, err := resolveRecipientUsername(d, recipient); err != nil {
+		return fmt.Errorf("release_at: %w", err)
+	}
+	sys, poi, err := resolveBase(ctx, d.KB, station)
+	if err != nil {
+		return fmt.Errorf("release_at: resolve station %q: %w", station, err)
+	}
+	if err := d.autopilotAndDock(ctx, sys, poi); err != nil {
+		return fmt.Errorf("release_at: travel to %q: %w", station, err)
+	}
+	return d.releaseHere(ctx, itemID, station, recipient, keep)
+}
+
+// releaseHere gifts the stock above keep from storage at the station the agent
+// is docked at.
+func (d *WorkerDispatch) releaseHere(ctx context.Context, itemID, station, recipient string, keep int) error {
 	username, err := resolveRecipientUsername(d, recipient)
 	if err != nil {
 		return fmt.Errorf("release: %w", err)

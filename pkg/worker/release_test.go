@@ -96,3 +96,35 @@ func TestReleaseBadArgs(t *testing.T) {
 		}
 	}
 }
+
+// release_at flies to and docks at STATION first, then gifts the stock from
+// storage in one send_gift: an owner away from its stock (craftsman-2's
+// 16,329 neodymium_ore at Sable Port, 2026-11-30) hands it over in one pass
+// instead of cargo-sized deliver chunks.
+func TestReleaseAtTravelsThenGiftsFromStorageInOnePass(t *testing.T) {
+	kb := newBuyDirectedTestKB(t)
+	agentsDir := t.TempDir()
+	writeDeliverCreds(t, agentsDir, "marketbot_barnard_44", "marketbot_barnard_44")
+	client := &deliverFakeClient{fakeClient: &fakeClient{
+		state: &game.State{Ship: game.Ship{CargoCapacity: 379}},
+		raw:   map[string][]byte{"storage": []byte(`{"items":[{"item_id":"neodymium_ore","quantity":16329}]}`)},
+	}, storageStock: map[string]float64{"neodymium_ore": 16329}}
+	var out bytes.Buffer
+	d := NewWorkerDispatch(client, kb, nil, &out)
+	d.AgentID = "craftsman-2"
+	d.AgentsDir = agentsDir
+
+	if err := d.Run(context.Background(), []string{"release_at", "neodymium_ore", "station_base", "marketbot_barnard_44"}); err != nil {
+		t.Fatalf("release_at: %v", err)
+	}
+	if !slices.Contains(client.calls, "dock") {
+		t.Errorf("calls %v: want a dock at the station before the gift", client.calls)
+	}
+	if len(client.giftCalls) != 1 {
+		t.Fatalf("gifts %+v: want exactly one storage gift", client.giftCalls)
+	}
+	g := client.giftCalls[0]
+	if g["item_id"] != "neodymium_ore" || g["quantity"] != float64(16329) || g["source"] != "storage" || g["recipient"] != "marketbot_barnard_44" {
+		t.Fatalf("gift %+v: want 16329 neodymium_ore from storage to marketbot_barnard_44", g)
+	}
+}
