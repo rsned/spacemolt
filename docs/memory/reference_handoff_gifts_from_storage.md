@@ -26,3 +26,7 @@ view_storage -> one storage gift of min(remaining, held). Until alhena runs
 it, queue handoffs in pieces that fit the hold (40 x size 2 into 82 free).
 
 Related: [[project_consignment_haul_relay]] [[reference_send_gift_and_play_as_mechanics]]
+
+**Worker verbs (11-30):** `release ITEM STATION RECIPIENT [KEEP]` = one storage gift, no-op unless already
+docked at STATION. `release_at` (same args, commit 3a54ba1b) autopilots+docks first, then the same one-pass
+storage gift — use it to move an owner's remote stock instead of `deliver` (cargo-sized chunks).
