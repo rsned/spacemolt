@@ -2289,27 +2289,10 @@ func huntLootCarcass(ctx context.Context, deps HuntDeps, out io.Writer, c server
 		}
 		fmt.Fprintf(out, "hunt: looted %.0f %s from carcass %s\n", qty, item.ItemID, w.ID) //nolint:errcheck
 	}
-	// Salvage is the fallback for cargo the hold cannot take, and it consumes
-	// the wreck — so only ever after the loot attempt, and only when nothing
-	// came out.
-	salvaged := false
-	if looted == 0 && len(w.Cargo) > 0 && w.SalvageValue > 0 {
-		if err := deps.Client.SalvageWreck(ctx, w.ID); err != nil {
-			fmt.Fprintf(out, "hunt: salvage %s: %v\n", w.ID, err) //nolint:errcheck
-		} else {
-			salvaged = true
-			fmt.Fprintf(out, "hunt: salvaged carcass %s for %d\n", w.ID, w.SalvageValue) //nolint:errcheck
-		}
-	}
+	// A carcass the hold cannot empty is left where it lies: the server has no
+	// salvage_wreck command, and sell_wreck and scrap_wreck need a tow to a
+	// salvage yard.
 	huntRecordWrecks(ctx, deps, out, resp.Wrecks, w.ID, lootedByItem)
-	if salvaged {
-		// Salvage consumes the wreck: nobody can tow it afterwards.
-		if store := huntWreckStore(deps); store != nil {
-			if err := store.MarkWreckSighting(ctx, w.ID, "taken"); err != nil {
-				fmt.Fprintf(out, "hunt: mark wreck %s taken: %v\n", w.ID, err) //nolint:errcheck
-			}
-		}
-	}
 	return true
 }
 

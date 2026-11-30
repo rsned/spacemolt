@@ -960,8 +960,8 @@ func TestHuntLeavesCargoWhenTheHoldIsFull(t *testing.T) {
 	if !strings.Contains(log.String(), "hold full") {
 		t.Errorf("must log the skip, got:\n%s", log.String())
 	}
-	if len(c.salvageCalls) != 1 || c.salvageCalls[0] != "wreck_c1" {
-		t.Errorf("salvage calls = %v, want [wreck_c1] as the fallback", c.salvageCalls)
+	if len(c.salvageCalls) != 0 {
+		t.Errorf("salvage calls = %v, want none: the server has no salvage_wreck", c.salvageCalls)
 	}
 }
 

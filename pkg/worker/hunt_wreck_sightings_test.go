@@ -157,7 +157,9 @@ func TestHuntFullyLootedCarcassNotOpen(t *testing.T) {
 	}
 }
 
-func TestHuntSalvagedCarcassNotOpen(t *testing.T) {
+// A carcass the hold cannot empty is left for a tow: the server has no
+// salvage_wreck command.
+func TestHuntUnlootedCarcassIsLeftOpen(t *testing.T) {
 	t.Parallel()
 	f := newHuntNeedFake(t, "gauntlet", huntFakeOpts{cargoCapacity: 5})
 	f.state.Ship.CargoUsed = f.state.Ship.CargoCapacity
@@ -165,10 +167,10 @@ func TestHuntSalvagedCarcassNotOpen(t *testing.T) {
 	kb := huntSightKBFixture(t)
 	var log strings.Builder
 	huntLootCarcass(context.Background(), huntNeedDeps(f, kb, &log), &log, serverapi.NearbyCreature{CreatureID: "c1"}, 3, nil)
-	if len(f.salvageCalls) != 1 {
-		t.Fatalf("salvage not exercised: %v\n%s", f.salvageCalls, log.String())
+	if len(f.salvageCalls) != 0 {
+		t.Fatalf("hunter called salvage_wreck: %v\n%s", f.salvageCalls, log.String())
 	}
-	if openHas(t, kb, "own") {
-		t.Error("salvaged carcass is still open")
+	if !openHas(t, kb, "own") {
+		t.Error("a carcass left with cargo must stay open")
 	}
 }
