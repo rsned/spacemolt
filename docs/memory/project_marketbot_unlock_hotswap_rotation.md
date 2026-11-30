@@ -61,3 +61,8 @@ mobile_capital, market_prime, node_beta, the_telescope → unknown_edge_waystati
 went live in the same restart.
 [[project_pirate_reputation_unlock_campaign]] · [[project_player_sightings_timeline]]
 · [[reference_outer_rim_mobile_capital_and_marketbot_homes]]
+
+**Rotations so far:**
+- **#1** marketbot_008 (The Zero Point Nexus, kornephoros): seconded 2026-10-08, graduated 10-29 (all nine pirate_* at 10). Back in mb as resident. ramens_rest then sat doubled at Kornephoros for a month, unnoticed. Check graduation sooner next time.
+- **#2** marketbot_009 (Ghost Runner Terminal, thuban, POI 6b710aa9…): started 2026-11-30 08:54Z. ramens_rest re-pinned to Thuban; 009 is in mb-overrides `removed` and has a permanent unlock-fleet.yaml line. **On graduation:** drop 009 from mb-overrides `removed`, add it to unlock-overrides `removed`, SIGHUP both.
+- SIGHUP on both overminds at once was safe: mb's 009 exited within ~2s, before unlock's copy logged in (no session contention).
