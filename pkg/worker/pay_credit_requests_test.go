@@ -484,11 +484,51 @@ func TestPay_ReleasesExpiredPaidHolds(t *testing.T) {
 	if _, ok := e.record(t, "b"); !ok {
 		t.Error("hold b inside its window was released")
 	}
-	if _, ok := e.record(t, "c"); !ok {
-		t.Error("daily-cap hold c was released")
+	if _, ok := e.record(t, "c"); ok {
+		t.Error("daily-cap hold c from before today's UTC midnight was not released")
 	}
-	if countEvents(e.history(t), creditreq.EventReleased) != 1 {
-		t.Error("want one released history entry")
+	if countEvents(e.history(t), creditreq.EventReleased) != 2 {
+		t.Error("want two released history entries")
+	}
+}
+
+// A "daily cap" hold is for that UTC day's cap only. Once the day turns over it
+// is released (dropped, so a still-broke agent files afresh); a hold placed
+// since today's midnight stays. Before this, a daily-cap hold was terminal:
+// 46 agents sat held from 2026-11-13 and trucker-108 stranded broke for a week.
+func TestPay_ReleasesDailyCapHoldsAfterMidnight(t *testing.T) {
+	e := newPayEnv(t)
+	midnight := time.Date(payNow.Year(), payNow.Month(), payNow.Day(), 0, 0, 0, 0, time.UTC)
+	for _, id := range []string{"a", "b", "c"} {
+		e.file(t, id, midnight.Add(-20*time.Hour))
+		if _, err := e.d.Queue.Update(id, func(r *creditreq.Record) { r.Status, r.HeldReason = creditreq.StatusHeld, "daily cap" }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := func(id string, at time.Time) {
+		if err := e.d.History.Append(creditreq.Entry{At: at, AgentID: id, Event: creditreq.EventHeld, Detail: "daily cap"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held("a", midnight.Add(-19*time.Hour)) // yesterday: release
+	held("b", midnight.Add(2*time.Hour))   // today: keep
+	// c has no held entry at all (hold predates the history): release
+
+	paid, _, err := PayCreditRequests(t.Context(), e.d)
+	if err != nil || paid != 0 || len(e.gifts.payloads) != 0 {
+		t.Fatalf("paid=%d gifts=%d err=%v; a released hold must not be paid", paid, len(e.gifts.payloads), err)
+	}
+	if _, ok := e.record(t, "a"); ok {
+		t.Error("yesterday's daily-cap hold a was not released")
+	}
+	if r, ok := e.record(t, "b"); !ok || r.HeldReason != "daily cap" {
+		t.Errorf("today's daily-cap hold b = %+v, %v; want kept", r, ok)
+	}
+	if _, ok := e.record(t, "c"); ok {
+		t.Error("daily-cap hold c with no held entry was not released")
+	}
+	if n := countEvents(e.history(t), creditreq.EventReleased); n != 2 {
+		t.Errorf("released entries = %d, want 2", n)
 	}
 }
 

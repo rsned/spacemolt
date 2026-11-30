@@ -158,7 +158,7 @@ func PayCreditRequests(ctx context.Context, d PayDeps) (paid, held int, err erro
 			continue
 		}
 		if creditreq.TotalPaidSince(entries, midnight)+amount > creditDailyCap {
-			if err := hold(r, username, "daily cap"); err != nil {
+			if err := hold(r, username, heldDailyCap); err != nil {
 				return paid, held, err
 			}
 			continue
@@ -297,27 +297,62 @@ func (d PayDeps) writeHaltFile(logf func(string, ...any), agentID, username stri
 // already").
 const heldPaidPrefix = "paid "
 
+// heldDailyCap is the HeldReason the fleet daily cap writes.
+const heldDailyCap = "daily cap"
+
 // releaseExpiredHolds drops "paid … already" holds whose 24 h window has
 // passed. Such a hold was terminal: trucker-07 and 13 others sat held from
 // 2026-11-10 with no way to be paid again. The stale record is removed, not
 // re-paid -- it describes the agent a day ago -- so an agent still broke files
 // a fresh request from where it is now, and only that one is paid.
+//
+// "daily cap" holds are released the same way once the UTC day that held them
+// has ended: the cap is per day, so the hold is too. A hold with a "daily cap"
+// held entry since today's midnight stays; any other (including one older than
+// the history) goes. Before this the hold was terminal -- 46 agents sat held
+// from 2026-11-13 and trucker-108 stranded broke for a week.
 func releaseExpiredHolds(d PayDeps, recs []creditreq.Record) error {
 	now := d.Now().UTC()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	var heldToday map[string]bool // agents held for the daily cap since midnight; read lazily
 	for _, r := range recs {
-		if r.Status != creditreq.StatusHeld || !strings.HasPrefix(r.HeldReason, heldPaidPrefix) {
+		if r.Status != creditreq.StatusHeld {
 			continue
 		}
-		ts := strings.TrimSuffix(strings.TrimPrefix(r.HeldReason, heldPaidPrefix), " already")
-		paidAt, err := time.Parse(time.RFC3339, ts)
-		if err != nil || now.Sub(paidAt) < creditPerAgentSpan {
+		var why string
+		switch {
+		case strings.HasPrefix(r.HeldReason, heldPaidPrefix):
+			ts := strings.TrimSuffix(strings.TrimPrefix(r.HeldReason, heldPaidPrefix), " already")
+			paidAt, err := time.Parse(time.RFC3339, ts)
+			if err != nil || now.Sub(paidAt) < creditPerAgentSpan {
+				continue
+			}
+			why = fmt.Sprintf("last paid %s, over 24h ago", ts)
+		case r.HeldReason == heldDailyCap:
+			if heldToday == nil {
+				entries, err := d.History.Since(midnight)
+				if err != nil {
+					return err
+				}
+				heldToday = map[string]bool{}
+				for _, e := range entries {
+					if e.Event == creditreq.EventHeld && e.Detail == heldDailyCap {
+						heldToday[e.AgentID] = true
+					}
+				}
+			}
+			if heldToday[r.AgentID] {
+				continue
+			}
+			why = "daily cap from an earlier UTC day"
+		default:
 			continue
 		}
 		if err := d.Queue.Remove(r.AgentID); err != nil {
 			return err
 		}
 		if d.Out != nil {
-			fmt.Fprintf(d.Out, "pay_credit_requests: released %s's hold (last paid %s, over 24h ago); it may file again\n", r.AgentID, ts) //nolint:errcheck
+			fmt.Fprintf(d.Out, "pay_credit_requests: released %s's hold (%s); it may file again\n", r.AgentID, why) //nolint:errcheck
 		}
 		if err := d.History.Append(creditreq.Entry{At: now, AgentID: r.AgentID, Username: r.Username,
 			Event: creditreq.EventReleased, Detail: r.HeldReason}); err != nil {
