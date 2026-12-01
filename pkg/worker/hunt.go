@@ -1171,11 +1171,30 @@ func huntNoMissionServices(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "does not offer mission services")
 }
 
+// huntNotDocked reports whether err is the server refusing a command because
+// the ship is not docked.
+func huntNotDocked(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "must be docked")
+}
+
 // huntReadBoard reads and parses the station's mission board, once per pass:
 // the kill-mission and Station Need stages both choose from it.
 func huntReadBoard(ctx context.Context, deps HuntDeps, out io.Writer) (serverapi.GetMissionsResponse, bool) {
 	var board serverapi.GetMissionsResponse
-	if err := deps.Client.GetMissions(ctx); err != nil {
+	err := deps.Client.GetMissions(ctx)
+	// The client can believe it is docked when the server says it is not:
+	// pirate-10 sat at Alpha Centauri Colonial Station for two days from
+	// 2026-11-29 asking for a board it was refused, because a pass only docks
+	// a ship it thinks is undocked. Dock and ask once more.
+	if huntNotDocked(err) {
+		fmt.Fprintf(out, "hunt: get_missions: %v; docking and reading again\n", err) //nolint:errcheck
+		if derr := dockIdempotent(ctx, deps.Client); derr != nil {
+			fmt.Fprintf(out, "hunt: dock to read the board: %v\n", derr) //nolint:errcheck
+			return board, false
+		}
+		err = deps.Client.GetMissions(ctx)
+	}
+	if err != nil {
 		// A base with no mission services (a pirate hive) is a dry board, not
 		// a failed read: reporting it unread parked pirate-5 at Hive Sulafat
 		// for eight hours on 2026-11-23, because only a dry board roams.

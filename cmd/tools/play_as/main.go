@@ -8607,6 +8607,7 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 				return err
 			}
 			captureCarcasses(ctx, client, globalKB, globalAgentID, capturedCarcasses, os.Stdout)
+			recordWreckSightings(ctx, client, globalKB, globalAgentID, os.Stdout)
 			return nil
 		}, ctx, 2*time.Second, cmd, format)
 

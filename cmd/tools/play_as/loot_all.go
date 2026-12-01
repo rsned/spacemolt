@@ -129,6 +129,7 @@ func runLootAll(ctx context.Context, client game.GameClient, onlyWreck string) e
 	}
 
 	captureCarcasses(ctx, client, globalKB, globalAgentID, capturedCarcasses, os.Stdout)
+	recordWreckSightings(ctx, client, globalKB, globalAgentID, os.Stdout)
 
 	selfID := ""
 	if st := client.GetState(); st != nil {
@@ -205,6 +206,7 @@ func runLootAll(ctx context.Context, client game.GameClient, onlyWreck string) e
 			}
 			if wreckEmpty {
 				emptied[task.WreckID] = true
+				markEmptiedWreckTaken(ctx, globalKB, resp, task.WreckID, os.Stdout)
 			}
 		}
 	}

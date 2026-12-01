@@ -15,7 +15,10 @@ import (
 // wreckTypeCreature is the get_wrecks type of a wildlife carcass. A creature
 // wreck carries victim_name but an EMPTY ship_class, so it cannot name its own
 // species (pkg/worker/hunt.go documents the same shape).
-const wreckTypeCreature = "creature"
+const (
+	wreckTypeCreature = "creature"
+	wreckTypeShip     = "ship"
+)
 
 // capturedCarcasses remembers the wreck ids already recorded this session so
 // that re-running `wrecks` before `loot` does not count one kill twice.
