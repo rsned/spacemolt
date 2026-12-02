@@ -22,6 +22,7 @@ const usage = `arbitrage-scanner — detect and manage cross-station arbitrage o
 Usage:
   arbitrage-scanner scan     [flags]   detect spreads and write opportunities (default)
   arbitrage-scanner watch    [flags]   scan on a recurring, boundary-aligned schedule
+  arbitrage-scanner spikes   [--json]  run one spike pass (alerts to stdout) and list active spikes
   arbitrage-scanner list     [flags]   list opportunities
   arbitrage-scanner claim    --id N --agent X
   arbitrage-scanner complete --id N --agent X
@@ -35,6 +36,14 @@ Scan flags:
   --items a,b,c            item allowlist (default: all traded items)
   --limit N                cap on inserted rows (default 500)
   --json                   machine-readable output (scan only)
+
+Spike flags (scan, watch, spikes):
+  --assets-db-path PATH    assets SQLite DB for holdings (default data/assets.db)
+  --spike-ratio FLOAT      bid / 7-day baseline ratio (default 5)
+  --spike-min-price FLOAT  minimum bid price (default 1000)
+  --spike-min-value FLOAT  gross floor for consigned spike routes (default 500000)
+  --spike-alert-log PATH   alert log, appended (default data/spike-alerts.log; spikes prints to stdout)
+  --no-spikes              skip the spike pass and spike route floor
 
 Watch flags (in addition to the scan flags above):
   --interval DURATION      scan cadence, aligned to UTC boundaries (default 30m → :00/:30)
@@ -61,6 +70,8 @@ func run(args []string) error {
 		return runScan(cfg)
 	case "watch":
 		return runWatch(args[1:])
+	case "spikes":
+		return runSpikes(args[1:])
 	case "list":
 		return runList(args[1:])
 	case "claim":
@@ -78,8 +89,18 @@ func run(args []string) error {
 			}
 			return runScan(cfg)
 		}
-		return fmt.Errorf("unknown subcommand %q (want scan|watch|list|claim|complete)", args[0])
+		return fmt.Errorf("unknown subcommand %q (want scan|watch|spikes|list|claim|complete)", args[0])
 	}
+}
+
+// addSpikeFlags registers the spike-watch flags shared by scan, watch and spikes.
+func addSpikeFlags(fs *flag.FlagSet, cfg *scanConfig) {
+	fs.StringVar(&cfg.assetsPath, "assets-db-path", cfg.assetsPath, "path to assets SQLite database (spike holdings)")
+	fs.Float64Var(&cfg.spike.Ratio, "spike-ratio", cfg.spike.Ratio, "spike: bid / 7-day baseline ratio")
+	fs.Float64Var(&cfg.spike.MinPrice, "spike-min-price", cfg.spike.MinPrice, "spike: minimum bid price")
+	fs.Float64Var(&cfg.spike.MinValue, "spike-min-value", cfg.spike.MinValue, "spike: gross floor for consigned spike routes")
+	fs.StringVar(&cfg.alertLog, "spike-alert-log", cfg.alertLog, "spike alert log file (appended)")
+	fs.BoolVar(&cfg.noSpikes, "no-spikes", false, "disable the spike pass and spike route floor")
 }
 
 // splitItems parses a comma-separated item allowlist, dropping blanks.
@@ -95,14 +116,21 @@ func splitItems(items string) []string {
 
 // scanConfig holds parsed scan flags.
 type scanConfig struct {
-	dbPath string
-	opts   market.ScanOptions
-	asJSON bool
+	dbPath     string
+	opts       market.ScanOptions
+	asJSON     bool
+	assetsPath string
+	alertLog   string
+	noSpikes   bool
+	spike      market.SpikeOptions
 }
 
 func defaultScanArgs() scanConfig {
 	return scanConfig{
-		dbPath: "data/market.db",
+		dbPath:     "data/market.db",
+		assetsPath: "data/assets.db",
+		alertLog:   "data/spike-alerts.log",
+		spike:      market.DefaultSpikeOptions(),
 		opts: market.ScanOptions{
 			MinProfit: 5000, MinPrice: 10, MinQuantity: 1,
 			ExpiresIn: 6 * time.Hour, Limit: 500,
@@ -122,6 +150,7 @@ func parseScanArgs(args []string) (scanConfig, error) {
 	fs.StringVar(&items, "items", "", "comma-separated item allowlist (default: all traded items)")
 	fs.IntVar(&cfg.opts.Limit, "limit", cfg.opts.Limit, "cap on inserted rows")
 	fs.BoolVar(&cfg.asJSON, "json", false, "machine-readable output")
+	addSpikeFlags(fs, &cfg)
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}

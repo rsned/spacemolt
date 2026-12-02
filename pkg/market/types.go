@@ -313,6 +313,8 @@ type ScanOptions struct {
 	ExpiresIn   time.Duration `json:"expires_in"`   // opportunity TTL (default 6h)
 	Items       []string      `json:"items"`        // allowlist; empty = all traded items
 	Limit       int           `json:"limit"`        // cap rows inserted (default 500)
+
+	SpikeMinValue map[string]float64 `json:"spike_min_value"` // item → gross floor for consigned routes of that item
 }
 
 // ScanResult reports what a ScanArbitrage run did.

@@ -62,3 +62,30 @@ func TestParseIDAgentRequiresFlags(t *testing.T) {
 		t.Errorf("id=%d agent=%q", id, agent)
 	}
 }
+
+func TestParseScanArgsSpikeFlags(t *testing.T) {
+	cfg, err := parseScanArgs(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.assetsPath != "data/assets.db" || cfg.alertLog != "data/spike-alerts.log" || cfg.noSpikes ||
+		cfg.spike.Ratio != 5 || cfg.spike.MinPrice != 1000 || cfg.spike.MinValue != 500000 {
+		t.Errorf("defaults wrong: %+v", cfg)
+	}
+	cfg, err = parseScanArgs([]string{"--assets-db-path", "/a.db", "--spike-ratio", "3", "--spike-min-price", "50",
+		"--spike-min-value", "7", "--spike-alert-log", "/l.log", "--no-spikes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.assetsPath != "/a.db" || cfg.alertLog != "/l.log" || !cfg.noSpikes ||
+		cfg.spike.Ratio != 3 || cfg.spike.MinPrice != 50 || cfg.spike.MinValue != 7 {
+		t.Errorf("overrides wrong: %+v", cfg)
+	}
+	w, err := parseWatchArgs([]string{"--no-spikes", "--spike-ratio", "9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.scan.noSpikes || w.scan.spike.Ratio != 9 {
+		t.Errorf("watch flags wrong: %+v", w.scan)
+	}
+}

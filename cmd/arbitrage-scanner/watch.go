@@ -30,6 +30,7 @@ func parseWatchArgs(args []string) (watchConfig, error) {
 	fs.DurationVar(&cfg.scan.opts.ExpiresIn, "expires", cfg.scan.opts.ExpiresIn, "opportunity TTL")
 	fs.StringVar(&items, "items", "", "comma-separated item allowlist (default: all traded items)")
 	fs.IntVar(&cfg.scan.opts.Limit, "limit", cfg.scan.opts.Limit, "cap on inserted rows")
+	addSpikeFlags(fs, &cfg.scan)
 	fs.DurationVar(&cfg.interval, "interval", cfg.interval, "scan cadence; aligns to UTC boundaries (e.g. 30m → :00/:30)")
 	fs.DurationVar(&cfg.offset, "offset", cfg.offset, "delay past each boundary so the marketbot capture has settled")
 	if err := fs.Parse(args); err != nil {
@@ -76,6 +77,17 @@ func runWatch(args []string) error {
 	}
 	defer func() { _ = c.Close() }()
 
+	var pass *market.SpikePass
+	if !cfg.scan.noSpikes {
+		pass = &market.SpikePass{AssetsPath: cfg.scan.assetsPath, Opts: cfg.scan.spike}
+		f, err := os.OpenFile(cfg.scan.alertLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			return fmt.Errorf("open alert log %s: %w", cfg.scan.alertLog, err)
+		}
+		defer func() { _ = f.Close() }()
+		pass.AlertLog = f
+	}
+
 	fmt.Printf("arbitrage-scanner watch: every %s at boundary+%s (db=%s)\n", cfg.interval, cfg.offset, cfg.scan.dbPath)
 	for {
 		target := nextScanAt(time.Now(), cfg.interval, cfg.offset)
@@ -84,7 +96,18 @@ func runWatch(args []string) error {
 			fmt.Println("watch: shutting down")
 			return nil
 		}
-		res, err := c.ScanArbitrage(ctx, cfg.scan.opts)
+		opts := cfg.scan.opts
+		if pass != nil {
+			if _, err := pass.Run(ctx, c); err != nil {
+				fmt.Fprintf(os.Stderr, "spike pass error: %v\n", err)
+			}
+			if items, err := c.ActiveSpikeItems(ctx, time.Now()); err != nil {
+				fmt.Fprintf(os.Stderr, "active spike items: %v\n", err)
+			} else {
+				opts.SpikeMinValue = items
+			}
+		}
+		res, err := c.ScanArbitrage(ctx, opts)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "scan error: %v (will retry at next boundary)\n", err)
 			continue

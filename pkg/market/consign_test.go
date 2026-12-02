@@ -252,3 +252,30 @@ func TestScanArbitrageSkipsConsignOnPreConsignTable(t *testing.T) {
 		t.Fatalf("consigned rows on old table: %+v", rows)
 	}
 }
+
+// A spike item's consigned route must clear the spike floor, not MinProfit.
+func TestConsignedSpikeRouteUsesSpikeFloor(t *testing.T) {
+	ctx := context.Background()
+	run := func(opts ScanOptions) int {
+		c := openArbDB(t)
+		seedConsignBook(t, c, "X", Order{PriceEach: 10000, Quantity: 30})
+		st := alhenaStock(30, time.Now().UTC())
+		st.ItemID = "X"
+		if err := c.UpsertConsignStock(ctx, st); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.ScanArbitrage(ctx, opts); err != nil {
+			t.Fatal(err)
+		}
+		return len(consignedRows(t, c))
+	}
+	base := ScanOptions{MinProfit: 5000, MinPrice: 1, MinQuantity: 1, ExpiresIn: time.Hour}
+	spike := base
+	spike.SpikeMinValue = map[string]float64{"X": 500000}
+	if n := run(spike); n != 0 {
+		t.Fatalf("with spike floor: %d routes, want 0", n)
+	}
+	if n := run(base); n != 1 {
+		t.Fatalf("without spike floor: %d routes, want 1", n)
+	}
+}

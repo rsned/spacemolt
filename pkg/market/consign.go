@@ -132,6 +132,10 @@ func (c *Collector) consignCandidates(ctx context.Context, opts ScanOptions, now
 
 	var out []arbCandidate
 	for _, o := range offers {
+		floor := opts.MinProfit
+		if v, ok := opts.SpikeMinValue[o.item]; ok {
+			floor = v
+		}
 		prices, err := c.GetItemStationPrices(ctx, o.item)
 		if err != nil {
 			return nil, fmt.Errorf("consign prices %s: %w", o.item, err)
@@ -146,7 +150,7 @@ func (c *Collector) consignCandidates(ctx context.Context, opts ScanOptions, now
 				return nil, fmt.Errorf("consign bid ladder %s@%s: %w", o.item, dst.StationID, err)
 			}
 			qty, _, revenue, gross := OptimalArbitrage(stock, bids)
-			if qty < opts.MinQuantity || gross < opts.MinProfit {
+			if qty < opts.MinQuantity || gross < floor {
 				continue
 			}
 			out = append(out, arbCandidate{
