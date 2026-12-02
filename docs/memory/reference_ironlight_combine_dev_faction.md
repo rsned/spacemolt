@@ -37,3 +37,10 @@ fix the four fuel-dead stronghold bots need. Do not assume Ironbelt Range
 name is not evidence.
 
 See [[reference_player_station_access]] for how open/denied is learned.
+
+**Fingerprint in market.db (operator, 2026-12-02):** identical buy orders at
+nearly every station are most likely IRLC's. Example: seam_glass 1,200 × 333 at
+~45 stations, captured within minutes of each other. Their `source` is blank,
+not 'station', so they are player orders, not Station Manager demand. The
+spike watch ([[project_market_spike_watch]]) filters `source='station'` and
+ignores them by design. Don't read a uniform galaxy-wide bid as a shortage.
