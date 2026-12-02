@@ -20,15 +20,18 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/credentials"
@@ -89,7 +92,14 @@ func main() {
 	byID := map[int]serverapi.ActionLogEntry{}
 	maxStoredID := 0
 	if !*noStore {
-		var err error
+		dropped, err := repairStoreTail(resolvedStore)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error repairing store %s: %v\n", resolvedStore, err)
+			os.Exit(1)
+		}
+		if dropped > 0 {
+			fmt.Fprintf(os.Stderr, "Store %s: dropped a torn final line (%d bytes) from an interrupted run; --full re-fetches it\n", resolvedStore, dropped)
+		}
 		byID, maxStoredID, err = loadStore(resolvedStore)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error loading store %s: %v\n", resolvedStore, err)
@@ -106,7 +116,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Note: incremental stop disabled with a category/event-type filter; paging the full filtered result.")
 	}
 
-	ctx := context.Background()
+	// SIGINT/SIGTERM (e.g. `timeout`) cancel ctx so the page loop stops and
+	// the store is flushed instead of torn mid-line.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	logger := log.New(os.Stderr, fmt.Sprintf("[%s] ", *agentID), log.LstdFlags)
 
 	client, wsClient, err := connectClient(ctx, *transport, *agentID, logger, *debug)
@@ -194,7 +207,15 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error before page %d: %v\n", page, err)
 			os.Exit(1)
 		}
+		if ctx.Err() != nil {
+			fmt.Fprintf(os.Stderr, "Interrupted before page %d; store flushed.\n", page)
+			break
+		}
 		if err := client.GetActionLog(ctx, payload); err != nil {
+			if ctx.Err() != nil {
+				fmt.Fprintf(os.Stderr, "Interrupted during page %d; store flushed.\n", page)
+				break
+			}
 			// A mid-call disconnect surfaces here; reconnect and retry once.
 			if wsClient != nil {
 				logger.Printf("Page %d fetch failed (%v), reconnecting and retrying once", page, err)
@@ -256,6 +277,15 @@ func main() {
 				page, len(resp.Entries), pageNew, len(byID))
 		}
 
+		// Flush every page so a kill or an os.Exit error path loses at most
+		// the page in flight, never already-fetched pages.
+		if storeW != nil {
+			if err := storeW.Flush(); err != nil {
+				fmt.Fprintf(os.Stderr, "Error flushing store: %v\n", err)
+				os.Exit(1)
+			}
+		}
+
 		if caughtUp || !resp.HasMore || len(resp.Entries) == 0 {
 			break
 		}
@@ -291,6 +321,58 @@ func defaultStorePath(agentID, factionID string) string {
 		name = "action_log." + factionID + ".jsonl"
 	}
 	return filepath.Join("data", "agents", agentID, name)
+}
+
+// maxStoreLine bounds how far back repairStoreTail looks for the last newline;
+// it matches the loadStore scanner's max token size.
+const maxStoreLine = 4 * 1024 * 1024
+
+// repairStoreTail fixes a store whose last line was torn by a kill mid-write
+// (the store is append-only, so only the final line can be partial). A final
+// line without a trailing newline is kept (newline added) when it is complete
+// JSON and truncated away otherwise; a later --full run re-fetches it. It
+// returns the number of bytes dropped. A missing or clean file is a no-op.
+func repairStoreTail(path string) (int, error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+
+	st, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	size := st.Size()
+	if size == 0 {
+		return 0, nil
+	}
+	window := min(size, int64(maxStoreLine))
+	buf := make([]byte, window)
+	if _, err := f.ReadAt(buf, size-window); err != nil {
+		return 0, fmt.Errorf("read tail: %w", err)
+	}
+	if buf[len(buf)-1] == '\n' {
+		return 0, nil
+	}
+	nl := bytes.LastIndexByte(buf, '\n')
+	if nl < 0 && window < size {
+		return 0, fmt.Errorf("last line exceeds %d bytes", maxStoreLine)
+	}
+	tail := buf[nl+1:]
+	if json.Valid(tail) {
+		if _, err := f.WriteAt([]byte{'\n'}, size); err != nil {
+			return 0, fmt.Errorf("terminate last line: %w", err)
+		}
+		return 0, nil
+	}
+	if err := f.Truncate(size - int64(len(tail))); err != nil {
+		return 0, fmt.Errorf("truncate torn line: %w", err)
+	}
+	return len(tail), nil
 }
 
 // loadStore reads a JSONL entry store into a map keyed by id and returns the
