@@ -86,3 +86,12 @@ func TestBelowMinPriceNeverSpikes(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestDetectDepthThreeSingleStationIsShortage(t *testing.T) {
+	h := []DailyMax{{"2026-11-28", 23}, {"2026-11-29", 23}, {"2026-11-30", 23}}
+	bids := []StationBid{{"heavy_mass_driver", "blood_forge_smelting_works", 637079, 3}}
+	got := DetectSpikes(bids, map[string][]DailyMax{"heavy_mass_driver": h}, "2026-12-01", DefaultSpikeOptions())
+	if len(got) != 1 || got[0].Kind != "shortage" {
+		t.Fatalf("got %+v", got)
+	}
+}

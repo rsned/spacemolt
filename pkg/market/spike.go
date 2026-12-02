@@ -12,7 +12,7 @@ const OperatorAgent = "craftsman-1"
 const (
 	spikeDayLayout     = "2006-01-02"
 	blockerRatio       = 50.0
-	blockerMaxDepth    = 5.0
+	blockerMaxDepth    = 2.0
 	noBaselineMultiple = 10.0
 	rampSteps          = 4
 	rampMinRises       = 3
@@ -109,7 +109,7 @@ func DetectSpikes(bids []StationBid, history map[string][]DailyMax, today string
 			switch {
 			case ramp:
 				s.Kind = "ramp"
-			case (base == 0 || s.Ratio >= blockerRatio) && s.Depth <= blockerMaxDepth:
+			case len(qual) == 1 && (base == 0 || s.Ratio >= blockerRatio) && s.Depth <= blockerMaxDepth:
 				s.Kind = "blocker"
 			default:
 				s.Kind = "shortage"
