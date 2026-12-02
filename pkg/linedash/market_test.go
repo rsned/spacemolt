@@ -229,3 +229,70 @@ func TestOurListingsLatestCaptureOnly(t *testing.T) {
 		t.Errorf("OurListings = %+v, want only st2 (st1's newest capture has no ask of ours)", got)
 	}
 }
+
+func seedSpikes(t *testing.T, path string, stmts ...string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck
+	for _, s := range stmts {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("seed %q: %v", s, err)
+		}
+	}
+}
+
+const spikeInsert = `INSERT INTO market_spikes(item_id,station_id,kind,bid,depth,baseline,ratio,peak_bid,operator_units,fleet_units,operator_locs,fleet_locs,consignable,status,first_seen,last_seen) VALUES `
+
+func TestMarketSpikesActiveOnly(t *testing.T) {
+	path := seedMarket(t, nil)
+	seedSpikes(t, path,
+		spikeInsert+`('heavy_mass_driver','st1','ramp',637079,3,1000,637.4,637079,12,0,'12 @ Beid','',1,'active','2026-12-01T10:00:00Z','2026-12-01T11:00:00Z')`,
+		spikeInsert+`('old_thing','st2','shortage',9000,1,100,0,9000,0,5,'','5 @ CJ',0,'gone','2026-11-30T10:00:00Z','2026-11-30T11:00:00Z')`,
+		spikeInsert+`('newer_thing','st2','blocker',70000,1,100,700,70000,0,0,'','',0,'active','2026-12-01T12:00:00Z','2026-12-01T12:30:00Z')`,
+	)
+	m, err := OpenMarket(context.Background(), path, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	got, err := m.Spikes(context.Background())
+	if err != nil {
+		t.Fatalf("Spikes: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d spikes, want 2 active: %+v", len(got), got)
+	}
+	if got[0].Item != "newer_thing" || got[1].Item != "heavy_mass_driver" {
+		t.Errorf("order = %s, %s; want newest first_seen first", got[0].Item, got[1].Item)
+	}
+	h := got[1]
+	if h.Station != "Station One" || h.Kind != "ramp" || h.Bid != 637079 || h.Depth != 3 || !h.Consignable {
+		t.Errorf("heavy_mass_driver = %+v", h)
+	}
+	if h.Operator != "12 @ Beid" || h.Fleet != "—" {
+		t.Errorf("holds = %q / %q", h.Operator, h.Fleet)
+	}
+	if want := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC); !h.FirstSeen.Equal(want) {
+		t.Errorf("FirstSeen = %v", h.FirstSeen)
+	}
+	if got[0].Station != "st2" && got[0].Station != "Station Two" {
+		t.Errorf("station = %q", got[0].Station)
+	}
+}
+
+func TestMarketSpikesMissingTableIsEmpty(t *testing.T) {
+	path := seedMarket(t, nil)
+	seedSpikes(t, path, `DROP TABLE market_spikes`)
+	m, err := OpenMarket(context.Background(), path, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	got, err := m.Spikes(context.Background())
+	if err != nil || len(got) != 0 {
+		t.Fatalf("Spikes = %v, %v; want empty, nil", got, err)
+	}
+}

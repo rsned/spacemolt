@@ -5,8 +5,10 @@ import (
 	_ "embed" // page.gohtml
 	"fmt"
 	"html/template"
+	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -103,7 +105,47 @@ type boardData struct {
 	Refresh   int
 	Generated string
 	Warnings  []string
+	Spikes    []spikeRow
 	Stations  []boardStation
+}
+
+// spikeRow is one active Station Manager bid spike, preformatted for the page.
+type spikeRow struct {
+	Kind, Item, Station, Bid, Ratio, Depth, Operator, Fleet, Consign, Since string
+}
+
+// commas renders n rounded to an integer with thousands separators.
+func commas(n float64) string {
+	v := int64(math.Round(n))
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	s := strconv.FormatInt(v, 10)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	if neg {
+		s = "-" + s
+	}
+
+	return s
+}
+
+func spikeRowOf(now time.Time, v SpikeView) spikeRow {
+	ratio := "new"
+	if v.Ratio > 0 {
+		ratio = commas(v.Ratio) + "×"
+	}
+	consign := "no"
+	if v.Consignable {
+		consign = "yes"
+	}
+
+	return spikeRow{
+		Kind: v.Kind, Item: v.Item, Station: v.Station, Bid: commas(v.Bid), Ratio: ratio, Depth: commas(v.Depth),
+		Operator: v.Operator, Fleet: v.Fleet, Consign: consign, Since: ago(now, v.FirstSeen),
+	}
 }
 
 // unassignedStation heads lines that carry no station (an unreadable config).
@@ -170,9 +212,14 @@ func boardRowOf(r LineReport) boardRow {
 
 // RenderBoard renders the top board ("/"): lines grouped by station, then by
 // category, worst state first within a category. warnings are shown under
-// the header (override and capture-cadence problems).
-func RenderBoard(reports []LineReport, warnings []string, refreshSec int) ([]byte, error) {
+// the header (override and capture-cadence problems). spikes, when non-empty,
+// get their own section above the lines.
+func RenderBoard(reports []LineReport, warnings []string, spikes []SpikeView, refreshSec int) ([]byte, error) {
 	d := boardData{Refresh: refreshSec, Generated: "never", Warnings: warnings}
+	now := time.Now()
+	for _, sp := range spikes {
+		d.Spikes = append(d.Spikes, spikeRowOf(now, sp))
+	}
 	if len(reports) > 0 {
 		d.Generated = fmtStamp(reports[0].GeneratedAt)
 	}
