@@ -27,6 +27,12 @@ type ConsignStock struct {
 	ItemID    string
 	Units     float64
 	UpdatedAt time.Time
+	// Spike marks a report the worker makes only because the item has an
+	// active spike (--spike-consign), not because it is an explicit
+	// consign_offer. The scanner routes such stock only to stations whose
+	// spike is still active, and only at the spike floor; a zero report that
+	// withdraws a spike offer keeps the mark.
+	Spike bool
 }
 
 // UpsertConsignStock records the collector's current offer, replacing any
@@ -36,11 +42,12 @@ type ConsignStock struct {
 func (c *Collector) UpsertConsignStock(ctx context.Context, s ConsignStock) error {
 	return c.writeRetry(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO consign_stock (holder, station_id, base_id, item_id, units, updated_at)
-			VALUES (?,?,?,?,?,?)
+			INSERT INTO consign_stock (holder, station_id, base_id, item_id, units, updated_at, spike)
+			VALUES (?,?,?,?,?,?,?)
 			ON CONFLICT(holder, station_id, item_id) DO UPDATE SET
-			  base_id=excluded.base_id, units=excluded.units, updated_at=excluded.updated_at`,
-			s.Holder, s.StationID, s.BaseID, s.ItemID, s.Units, s.UpdatedAt.UTC().Format(time.RFC3339)); err != nil {
+			  base_id=excluded.base_id, units=excluded.units, updated_at=excluded.updated_at,
+			  spike=excluded.spike`,
+			s.Holder, s.StationID, s.BaseID, s.ItemID, s.Units, s.UpdatedAt.UTC().Format(time.RFC3339), s.Spike); err != nil {
 			return fmt.Errorf("upsert consign stock: %w", err)
 		}
 		return nil

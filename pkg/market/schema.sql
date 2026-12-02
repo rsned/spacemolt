@@ -118,6 +118,9 @@ CREATE TABLE IF NOT EXISTS consign_stock (
     item_id     TEXT NOT NULL,
     units       REAL NOT NULL,
     updated_at  TEXT NOT NULL,
+    -- 1 = reported only because the item has an active spike (--spike-consign);
+    -- routed only to active spike stations at the spike floor. 0 = explicit offer.
+    spike       INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (holder, station_id, item_id)
 );
 
