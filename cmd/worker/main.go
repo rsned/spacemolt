@@ -106,6 +106,8 @@ func main() {
 	huntExploreSpec := flag.String("hunt-explore", "", "Hunt decision exploration rates, comma-separated kind=epsilon with kind provision or return, epsilon 0 to 1 (e.g. provision=0.15,return=0.05). Empty leaves exploration off.")
 	pipelineSpec := flag.String("pipeline", "", "Pinned pipeline route item,system,poi,to,recipient — the pipeline_miner role mines item at poi in system and hands the whole item line plus any other line the trip grew (never energy_crystal or fuel_cell) to recipient at to on each idle pass.")
 	consignOfferSpec := flag.String("consign-offer", "", "Consignment offers, comma-separated item[:keep] — advertise allow-listed goods in this station's personal storage to the hauler fleet as consigned routes; the claiming hauler is gifted them via the handoff queue (needs --handoff-queue). Explicit allow-list only: gifting is irreversible.")
+	spikeConsign := flag.Bool("spike-consign", false, "Also offer each item with an active market spike (read from the market DB each idle pass) as a consign offer, and with --faction-pull also pull it from faction storage; faction deposits leave active spike items in personal storage. Never energy_crystal or a --shopkeep item; --consign-offer/--faction-pull entries win. Needs --handoff-queue and a market DB.")
+	spikeKeepSpec := flag.String("spike-keep", "", "Units of a spike item kept back when --spike-consign adds it, comma-separated item:keep (unlisted items keep 0)")
 	factionPullSpec := flag.String("faction-pull", "", "Items, comma-separated item[:keep] — each idle pass, move these from faction storage, leaving keep units there, into personal storage (bounded by free hold) so consign/shopkeep can see them. Explicit ids only; energy_crystal is refused.")
 	shopkeepSpec := flag.String("shopkeep", "", "Shop rules, comma-separated item:start[:floor] — keep one ask open per allow-listed item in this station's personal storage, stepping the price up after a fill and down (never below floor, default max(1, start/2), floor >= 1) when stale. Explicit allow-list only: a sale is irreversible; energy_crystal is refused, and an item may not also be in --consign or --consign-offer.")
 	freightBootstrap := flag.Bool("freight-bootstrap", true, "Enable the probationary loss-leader freight floor for the missions role (default on when --enable-freight; set =false to keep freight on but disable bootstrapping)")
@@ -145,6 +147,20 @@ func main() {
 	// the source, so refuse the combination outright.
 	if len(consignOffers) > 0 && *handoffQueuePath == "" {
 		log.Fatalf("--consign-offer needs --handoff-queue: the gift to the claiming hauler travels through it")
+	}
+	spikeKeep, spikeKeepErr := worker.ParseSpikeKeep(*spikeKeepSpec)
+	if spikeKeepErr != nil {
+		log.Fatalf("--spike-keep: %v", spikeKeepErr)
+	}
+	if *spikeConsign && *handoffQueuePath == "" {
+		log.Fatalf("--spike-consign needs --handoff-queue: the gift to the claiming hauler travels through it")
+	}
+	if *spikeConsign && *marketDBPath == "" {
+		log.Fatalf("--spike-consign needs --market-db-path: active spike items are read from it")
+	}
+	// The operator's stock only ever alerts; it is never consigned or pulled.
+	if *spikeConsign && *agentID == market.OperatorAgent {
+		log.Fatalf("--spike-consign is refused for %s: operator stock is never consigned", market.OperatorAgent)
 	}
 	// The same storage units cannot be both escrowed on the exchange and
 	// advertised to haulers, so an item may be shopkept or consigned, not both.
@@ -524,6 +540,30 @@ func main() {
 			}
 			dispatch := worker.NewWorkerDispatch(wc, kb, mc, logOut)
 			dispatch.ConsignOffered = worker.DepositHeld(consignOffers, shopRules)
+			// spikeItems reads the active spike items once; a read error is no
+			// spike items this pass, never fatal. nil without --spike-consign.
+			var spikeItems func(c context.Context, what string) map[string]float64
+			if *spikeConsign {
+				if mc == nil {
+					logger.Printf("spike consign disabled: no market DB")
+				} else {
+					spikeItems = func(c context.Context, what string) map[string]float64 {
+						spike, serr := mc.ActiveSpikeItems(c, time.Now().UTC())
+						if serr != nil {
+							logger.Printf("%s: read active spike items: %v (none this pass)", what, serr)
+							return nil
+						}
+						return spike
+					}
+					dispatch.SpikeItems = func(c context.Context) map[string]bool {
+						set, serr := worker.SpikeItemSet(c, mc, shopRules)
+						if serr != nil {
+							logger.Printf("faction deposit: read active spike items: %v (none this pass)", serr)
+						}
+						return set
+					}
+				}
+			}
 			dispatch.AgentID = *agentID
 			dispatch.Station = *station
 			dispatch.GiftTo = *giftTo
@@ -665,11 +705,22 @@ func main() {
 						}
 					}
 				}
-				if len(consignOffers) > 0 && mc != nil {
+				if (len(consignOffers) > 0 || spikeItems != nil) && mc != nil {
+					var spikeTracker worker.SpikeConsignTracker
 					deps.ConsignOffer = func(c context.Context) {
 						st := client.GetState()
 						if st == nil {
 							return
+						}
+						offers := consignOffers
+						if spikeItems != nil {
+							offers = worker.MergeSpikeOffers(consignOffers, spikeItems(c, "consign offer"), spikeKeep, shopRules)
+							// A spike that ended withdraws its offer now,
+							// rather than leave the route up until it ages out.
+							if zerr := spikeTracker.ZeroEnded(c, wc, mc, *agentID,
+								worker.SpikeOnlyItems(consignOffers, offers)); zerr != nil {
+								logger.Printf("consign offer: %v", zerr)
+							}
 						}
 						owed, oerr := worker.HandoffOwed(handoffQueue, *agentID, st.Player.DockedAtBase)
 						if oerr != nil {
@@ -679,7 +730,7 @@ func main() {
 							logger.Printf("consign offer: read handoff queue: %v", oerr)
 							return
 						}
-						rerr := worker.ReportConsignStock(c, wc, mc, *agentID, consignOffers, owed)
+						rerr := worker.ReportConsignStock(c, wc, mc, *agentID, offers, owed)
 						outLog.Record("behaviour:consign_offer", "consign_offer", rerr, time.Now())
 						if rerr != nil {
 							logger.Printf("consign offer: %v", rerr)
@@ -688,7 +739,11 @@ func main() {
 				}
 				if len(factionPullItems) > 0 {
 					deps.FactionPull = func(c context.Context) {
-						_, perr := worker.FactionPull(c, wc, worker.SizeFactionPullRules(c, kb, factionPullItems), logOut)
+						rules := factionPullItems
+						if spikeItems != nil {
+							rules = worker.MergeSpikePulls(factionPullItems, spikeItems(c, "faction_pull"), spikeKeep, shopRules)
+						}
+						_, perr := worker.FactionPull(c, wc, worker.SizeFactionPullRules(c, kb, rules), logOut)
 						outLog.Record("behaviour:faction_pull", "faction_pull", perr, time.Now())
 						if perr != nil {
 							logger.Printf("faction_pull: %v", perr)

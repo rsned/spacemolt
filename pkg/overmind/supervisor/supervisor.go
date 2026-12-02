@@ -130,6 +130,12 @@ func SpawnWith(cfg SpawnConfig) SpawnFunc {
 		if len(spec.FactionPull) > 0 {
 			args = append(args, "--faction-pull", strings.Join(spec.FactionPull, ","))
 		}
+		if spec.SpikeConsign {
+			args = append(args, "--spike-consign")
+		}
+		if len(spec.SpikeKeep) > 0 {
+			args = append(args, "--spike-keep", strings.Join(spec.SpikeKeep, ","))
+		}
 		if spec.GiftTo != "" {
 			args = append(args, "--gift-to", spec.GiftTo)
 		}

@@ -86,6 +86,13 @@ type WorkerSpec struct {
 	// from faction storage to personal storage on the idle pass. Each entry is
 	// item[:keep]; keep units stay in faction storage.
 	FactionPull []string `yaml:"faction_pull,omitempty"`
+	// SpikeConsign forwards --spike-consign: also offer (and, with
+	// FactionPull, pull) the items with an active market spike, read from the
+	// market DB each idle pass. Needs a handoff queue, like ConsignOffer.
+	SpikeConsign bool `yaml:"spike_consign,omitempty"`
+	// SpikeKeep forwards --spike-keep: item:keep entries, the units of a
+	// spike item that stay behind when a spike adds it. Unlisted keep 0.
+	SpikeKeep []string `yaml:"spike_keep,omitempty"`
 	// GiftTo forwards --gift-to: the collector hauler's agent id a hunter
 	// gifts its banked creature parts to at its base station. Empty keeps
 	// the hunter banking only.
