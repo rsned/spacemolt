@@ -165,7 +165,11 @@ func runScan(cfg scanConfig) error {
 	}
 	defer func() { _ = c.Close() }()
 
-	res, err := c.ScanArbitrage(context.Background(), cfg.opts)
+	// Load the active spikes exactly as watch does, so spike-only consign
+	// stock is never routed at the ordinary floor by a one-shot scan.
+	opts := cfg.opts
+	opts.Spikes = loadSpikeRoutes(context.Background(), c, cfg.noSpikes, os.Stderr)
+	res, err := c.ScanArbitrage(context.Background(), opts)
 	if err != nil {
 		return fmt.Errorf("scan: %w", err)
 	}

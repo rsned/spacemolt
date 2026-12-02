@@ -340,3 +340,48 @@ func (c *Collector) ActiveSpikes(ctx context.Context) ([]SpikeRow, error) {
 	}
 	return out, rows.Err()
 }
+
+// ActiveConsignSpikes returns, per item, the active consignable spikes seen
+// within the last 30 minutes: the highest min route value in force and the
+// stations those spikes are at. Spike-marked consign stock routes only
+// through this set (ScanOptions.Spikes).
+func (c *Collector) ActiveConsignSpikes(ctx context.Context, now time.Time) (map[string]SpikeRoute, error) {
+	cutoff := now.UTC().Add(-spikeActiveWindow).Format(time.RFC3339)
+	rows, err := c.db.QueryContext(ctx, `
+		SELECT item_id, station_id, min_value FROM market_spikes
+		WHERE status = 'active' AND consignable = 1 AND last_seen >= ?`, cutoff)
+	if err != nil {
+		return nil, fmt.Errorf("query active consign spikes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]SpikeRoute{}
+	for rows.Next() {
+		var item, station string
+		var v float64
+		if err := rows.Scan(&item, &station, &v); err != nil {
+			return nil, fmt.Errorf("scan active consign spike: %w", err)
+		}
+		r := out[item]
+		if r.Stations == nil {
+			r.Stations = map[string]bool{}
+		}
+		r.Stations[station] = true
+		r.MinValue = math.Max(r.MinValue, v)
+		out[item] = r
+	}
+	return out, rows.Err()
+}
+
+// activeConsignSpikeAt reports whether item has an active consignable spike
+// at station seen within the last 30 minutes of now.
+func activeConsignSpikeAt(ctx context.Context, tx *sql.Tx, item, station string, now time.Time) (bool, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM market_spikes
+		WHERE item_id = ? AND station_id = ? AND status = 'active' AND consignable = 1 AND last_seen >= ?`,
+		item, station, now.UTC().Add(-spikeActiveWindow).Format(time.RFC3339)).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("read active spike %s@%s: %w", item, station, err)
+	}
+	return n > 0, nil
+}

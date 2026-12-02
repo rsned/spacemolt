@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -101,12 +102,8 @@ func runWatch(args []string) error {
 			if _, err := pass.Run(ctx, c); err != nil {
 				fmt.Fprintf(os.Stderr, "spike pass error: %v\n", err)
 			}
-			if items, err := c.ActiveSpikeItems(ctx, time.Now()); err != nil {
-				fmt.Fprintf(os.Stderr, "active spike items: %v\n", err)
-			} else {
-				opts.SpikeMinValue = items
-			}
 		}
+		opts.Spikes = loadSpikeRoutes(ctx, c, cfg.scan.noSpikes, os.Stderr)
 		res, err := c.ScanArbitrage(ctx, opts)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "scan error: %v (will retry at next boundary)\n", err)
@@ -115,6 +112,30 @@ func runWatch(args []string) error {
 		fmt.Printf("scan @ %s: expired %d available, inserted %d\n",
 			res.GeneratedAt.Format(time.RFC3339), res.Expired, res.Inserted)
 	}
+}
+
+// spikeRouteSource is the slice of *market.Collector loadSpikeRoutes reads.
+type spikeRouteSource interface {
+	ActiveConsignSpikes(ctx context.Context, now time.Time) (map[string]market.SpikeRoute, error)
+}
+
+// loadSpikeRoutes returns the active consignable spikes for this scan's
+// ScanOptions.Spikes. With --no-spikes, or when the read fails, it returns an
+// empty set: spike-marked consign stock is then not routed at all this cycle,
+// never routed at the ordinary floor. Never nil.
+func loadSpikeRoutes(ctx context.Context, src spikeRouteSource, noSpikes bool, errOut io.Writer) map[string]market.SpikeRoute {
+	if noSpikes {
+		return map[string]market.SpikeRoute{}
+	}
+	routes, err := src.ActiveConsignSpikes(ctx, time.Now())
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "active spikes: %v (spike-only consign stock not routed this cycle)\n", err)
+		return map[string]market.SpikeRoute{}
+	}
+	if routes == nil {
+		routes = map[string]market.SpikeRoute{}
+	}
+	return routes
 }
 
 // sleepUntil blocks until t, or returns ctx.Err() if the context ends first.

@@ -314,7 +314,18 @@ type ScanOptions struct {
 	Items       []string      `json:"items"`        // allowlist; empty = all traded items
 	Limit       int           `json:"limit"`        // cap rows inserted (default 500)
 
-	SpikeMinValue map[string]float64 `json:"spike_min_value"` // item → gross floor for consigned routes of that item
+	// Spikes holds the active consignable spikes by item. Spike-marked
+	// consign_stock rows route only through it; nil or a missing item means
+	// such stock is not routed at all. Explicit offers ignore it.
+	Spikes map[string]SpikeRoute `json:"spikes"`
+}
+
+// SpikeRoute is where and at what floor spike-marked consign stock of one
+// item may be routed: only to Stations (active, consignable spikes for the
+// item) and only when the route's gross clears MinValue.
+type SpikeRoute struct {
+	MinValue float64         `json:"min_value"`
+	Stations map[string]bool `json:"stations"`
 }
 
 // ScanResult reports what a ScanArbitrage run did.

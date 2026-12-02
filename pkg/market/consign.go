@@ -105,7 +105,7 @@ func (c *Collector) consignRoutesAccepted(ctx context.Context) (bool, error) {
 // reflected there and are not subtracted twice.
 func (c *Collector) consignCandidates(ctx context.Context, opts ScanOptions, now time.Time) ([]arbCandidate, error) {
 	rows, err := c.db.QueryContext(ctx, `
-		SELECT cs.holder, cs.station_id, cs.base_id, cs.item_id,
+		SELECT cs.holder, cs.station_id, cs.base_id, cs.item_id, cs.spike,
 		       cs.units - COALESCE((
 		         SELECT SUM(ao.quantity) FROM arbitrage_opportunities ao
 		         WHERE ao.action_type = ? AND ao.status = 'claimed'
@@ -120,12 +120,13 @@ func (c *Collector) consignCandidates(ctx context.Context, opts ScanOptions, now
 	}
 	type offer struct {
 		holder, station, base, item string
+		spike                       bool
 		units                       float64
 	}
 	var offers []offer
 	for rows.Next() {
 		var o offer
-		if err := rows.Scan(&o.holder, &o.station, &o.base, &o.item, &o.units); err != nil {
+		if err := rows.Scan(&o.holder, &o.station, &o.base, &o.item, &o.spike, &o.units); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("scan consign stock: %w", err)
 		}
@@ -139,9 +140,18 @@ func (c *Collector) consignCandidates(ctx context.Context, opts ScanOptions, now
 
 	var out []arbCandidate
 	for _, o := range offers {
+		// Spike-marked stock exists only because of a spike: it routes only
+		// to that item's active spike stations, at the spike floor, and not at
+		// all once the spike is gone (or the active set is unknown). Explicit
+		// offers keep the ordinary floor and every destination.
 		floor := opts.MinProfit
-		if v, ok := opts.SpikeMinValue[o.item]; ok {
-			floor = v
+		var allowed map[string]bool
+		if o.spike {
+			sr, ok := opts.Spikes[o.item]
+			if !ok || len(sr.Stations) == 0 {
+				continue
+			}
+			floor, allowed = sr.MinValue, sr.Stations
 		}
 		prices, err := c.GetItemStationPrices(ctx, o.item)
 		if err != nil {
@@ -150,6 +160,9 @@ func (c *Collector) consignCandidates(ctx context.Context, opts ScanOptions, now
 		stock := []AskLevel{{PriceEach: 0, Quantity: o.units}}
 		for _, dst := range prices {
 			if dst.StationID == o.station || !dst.HasBuy || dst.BestBid < opts.MinPrice || dst.BidQty < opts.MinQuantity {
+				continue
+			}
+			if allowed != nil && !allowed[dst.StationID] {
 				continue
 			}
 			bids, err := c.GetBidLadder(ctx, o.item, dst.StationID)
