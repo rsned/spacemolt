@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // database/sql driver for market.db
@@ -174,4 +175,62 @@ ORDER BY o.station_id, o.item_id`
 	}
 
 	return out, rows.Err()
+}
+
+// SpikeView is one active Station Manager bid spike from market_spikes.
+type SpikeView struct {
+	Item, Station, Kind string
+	Bid, Ratio, Depth   float64
+	Operator, Fleet     string // "<n> @ <loc>[, …]" as the scanner wrote it, or "—"
+	Consignable         bool
+	FirstSeen           time.Time
+}
+
+// Spikes lists the active rows of market_spikes, newest first_seen first. A
+// market.db the scanner has not yet upgraded has no such table: that is an
+// empty list, not an error. The table is read directly so this package does
+// not import pkg/market.
+func (m *Market) Spikes(ctx context.Context) ([]SpikeView, error) {
+	const q = `
+SELECT s.item_id, COALESCE(st.station_name, s.station_id), s.kind, s.bid, s.ratio, s.depth,
+       s.operator_units, s.operator_locs, s.fleet_units, s.fleet_locs, s.consignable, s.first_seen
+FROM market_spikes s LEFT JOIN stations st ON st.station_id = s.station_id
+WHERE s.status = 'active'
+ORDER BY s.first_seen DESC, s.item_id, s.station_id`
+	rows, err := m.db.QueryContext(ctx, q)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table: market_spikes") {
+			return nil, nil
+		}
+
+		return nil, fmt.Errorf("spikes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	holds := func(units float64, locs string) string {
+		if units > 0 && locs != "" {
+			return locs
+		}
+
+		return "—"
+	}
+	var out []SpikeView
+	for rows.Next() {
+		var v SpikeView
+		var opUnits, flUnits float64
+		var opLocs, flLocs, first string
+		var consign int
+		if err := rows.Scan(&v.Item, &v.Station, &v.Kind, &v.Bid, &v.Ratio, &v.Depth,
+			&opUnits, &opLocs, &flUnits, &flLocs, &consign, &first); err != nil {
+			return nil, fmt.Errorf("spikes: %w", err)
+		}
+		v.Operator, v.Fleet = holds(opUnits, opLocs), holds(flUnits, flLocs)
+		v.Consignable = consign != 0
+		v.FirstSeen = parseTime(first)
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("spikes: %w", err)
+	}
+
+	return out, nil
 }

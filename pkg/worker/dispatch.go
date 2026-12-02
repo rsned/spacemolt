@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -125,6 +126,11 @@ type WorkerDispatch struct {
 	// (DepositHeld): items faction deposits leave in personal storage. Offers are read
 	// from personal storage, so the faction_deposit sweeps leave these alone.
 	ConsignOffered map[string]bool
+	// SpikeItems, when set (--spike-consign), returns the items with an
+	// active market spike; faction deposits leave those in personal storage
+	// too, so pulled spike stock is not swept back before a hauler claims it.
+	// nil = none.
+	SpikeItems func(ctx context.Context) map[string]bool
 	// EnableFreight opts the missions role into the /shipping carrier path
 	// (freight evaluated co-equally with the mission board). Default false =
 	// the freight code is fully inert.
@@ -454,7 +460,7 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 		}
 		return err
 	case "faction_deposit_all":
-		n, err := FactionDepositAll(ctx, d.Client, d.ConsignOffered)
+		n, err := FactionDepositAll(ctx, d.Client, d.depositHeld(ctx))
 		if n > 0 {
 			fmt.Fprintf(d.Out, "faction_deposit_all: moved %d item type(s) to faction storage\n", n) //nolint:errcheck
 		}
@@ -505,7 +511,7 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 		if len(args) < 1 {
 			return fmt.Errorf("faction_deposit: want ITEM, got %v", args)
 		}
-		if d.ConsignOffered[args[0]] {
+		if d.depositHeld(ctx)[args[0]] {
 			return nil
 		}
 		return FactionDeposit(ctx, d.Client, args[0])
@@ -1131,4 +1137,21 @@ func (d *WorkerDispatch) stationAccess(ctx context.Context) *StationAccess {
 	})
 
 	return d.access
+}
+
+// depositHeld is the set of items faction deposits leave in personal storage:
+// ConsignOffered plus, with SpikeItems set, the active spike items. Without
+// SpikeItems it is ConsignOffered itself.
+func (d *WorkerDispatch) depositHeld(ctx context.Context) map[string]bool {
+	if d.SpikeItems == nil {
+		return d.ConsignOffered
+	}
+	spike := d.SpikeItems(ctx)
+	if len(spike) == 0 {
+		return d.ConsignOffered
+	}
+	held := make(map[string]bool, len(d.ConsignOffered)+len(spike))
+	maps.Copy(held, d.ConsignOffered)
+	maps.Copy(held, spike)
+	return held
 }

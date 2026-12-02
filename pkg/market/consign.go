@@ -27,6 +27,12 @@ type ConsignStock struct {
 	ItemID    string
 	Units     float64
 	UpdatedAt time.Time
+	// Spike marks a report the worker makes only because the item has an
+	// active spike (--spike-consign), not because it is an explicit
+	// consign_offer. The scanner routes such stock only to stations whose
+	// spike is still active, and only at the spike floor; a zero report that
+	// withdraws a spike offer keeps the mark.
+	Spike bool
 }
 
 // UpsertConsignStock records the collector's current offer, replacing any
@@ -36,11 +42,12 @@ type ConsignStock struct {
 func (c *Collector) UpsertConsignStock(ctx context.Context, s ConsignStock) error {
 	return c.writeRetry(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO consign_stock (holder, station_id, base_id, item_id, units, updated_at)
-			VALUES (?,?,?,?,?,?)
+			INSERT INTO consign_stock (holder, station_id, base_id, item_id, units, updated_at, spike)
+			VALUES (?,?,?,?,?,?,?)
 			ON CONFLICT(holder, station_id, item_id) DO UPDATE SET
-			  base_id=excluded.base_id, units=excluded.units, updated_at=excluded.updated_at`,
-			s.Holder, s.StationID, s.BaseID, s.ItemID, s.Units, s.UpdatedAt.UTC().Format(time.RFC3339)); err != nil {
+			  base_id=excluded.base_id, units=excluded.units, updated_at=excluded.updated_at,
+			  spike=excluded.spike`,
+			s.Holder, s.StationID, s.BaseID, s.ItemID, s.Units, s.UpdatedAt.UTC().Format(time.RFC3339), s.Spike); err != nil {
 			return fmt.Errorf("upsert consign stock: %w", err)
 		}
 		return nil
@@ -98,7 +105,7 @@ func (c *Collector) consignRoutesAccepted(ctx context.Context) (bool, error) {
 // reflected there and are not subtracted twice.
 func (c *Collector) consignCandidates(ctx context.Context, opts ScanOptions, now time.Time) ([]arbCandidate, error) {
 	rows, err := c.db.QueryContext(ctx, `
-		SELECT cs.holder, cs.station_id, cs.base_id, cs.item_id,
+		SELECT cs.holder, cs.station_id, cs.base_id, cs.item_id, cs.spike,
 		       cs.units - COALESCE((
 		         SELECT SUM(ao.quantity) FROM arbitrage_opportunities ao
 		         WHERE ao.action_type = ? AND ao.status = 'claimed'
@@ -113,12 +120,13 @@ func (c *Collector) consignCandidates(ctx context.Context, opts ScanOptions, now
 	}
 	type offer struct {
 		holder, station, base, item string
+		spike                       bool
 		units                       float64
 	}
 	var offers []offer
 	for rows.Next() {
 		var o offer
-		if err := rows.Scan(&o.holder, &o.station, &o.base, &o.item, &o.units); err != nil {
+		if err := rows.Scan(&o.holder, &o.station, &o.base, &o.item, &o.spike, &o.units); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("scan consign stock: %w", err)
 		}
@@ -132,6 +140,19 @@ func (c *Collector) consignCandidates(ctx context.Context, opts ScanOptions, now
 
 	var out []arbCandidate
 	for _, o := range offers {
+		// Spike-marked stock exists only because of a spike: it routes only
+		// to that item's active spike stations, at the spike floor, and not at
+		// all once the spike is gone (or the active set is unknown). Explicit
+		// offers keep the ordinary floor and every destination.
+		floor := opts.MinProfit
+		var allowed map[string]bool
+		if o.spike {
+			sr, ok := opts.Spikes[o.item]
+			if !ok || len(sr.Stations) == 0 {
+				continue
+			}
+			floor, allowed = sr.MinValue, sr.Stations
+		}
 		prices, err := c.GetItemStationPrices(ctx, o.item)
 		if err != nil {
 			return nil, fmt.Errorf("consign prices %s: %w", o.item, err)
@@ -141,12 +162,15 @@ func (c *Collector) consignCandidates(ctx context.Context, opts ScanOptions, now
 			if dst.StationID == o.station || !dst.HasBuy || dst.BestBid < opts.MinPrice || dst.BidQty < opts.MinQuantity {
 				continue
 			}
+			if allowed != nil && !allowed[dst.StationID] {
+				continue
+			}
 			bids, err := c.GetBidLadder(ctx, o.item, dst.StationID)
 			if err != nil {
 				return nil, fmt.Errorf("consign bid ladder %s@%s: %w", o.item, dst.StationID, err)
 			}
 			qty, _, revenue, gross := OptimalArbitrage(stock, bids)
-			if qty < opts.MinQuantity || gross < opts.MinProfit {
+			if qty < opts.MinQuantity || gross < floor {
 				continue
 			}
 			out = append(out, arbCandidate{

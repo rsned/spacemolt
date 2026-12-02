@@ -51,6 +51,7 @@ type server struct {
 	mu       sync.RWMutex
 	reports  []linedash.LineReport
 	warnings []string // board-level: overrides, capture cadence, derivation problems
+	spikes   []linedash.SpikeView
 	builtAt  time.Time
 }
 
@@ -122,11 +123,32 @@ func (s *server) current(ctx context.Context, force bool) []linedash.LineReport 
 	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), game.SleepLong)
 	defer cancel()
 	reports, warnings := s.build(bctx)
+	spikes, spikeWarn := s.readSpikes(bctx)
+	if spikeWarn != "" {
+		warnings = append(warnings, spikeWarn)
+	}
 	s.mu.Lock()
-	s.reports, s.warnings, s.builtAt = reports, warnings, time.Now()
+	s.reports, s.warnings, s.spikes, s.builtAt = reports, warnings, spikes, time.Now()
 	s.mu.Unlock()
 
 	return reports
+}
+
+// readSpikes reads the active market spikes. Callers hold buildMu. A read
+// error becomes a board warning; the board still renders without the section.
+func (s *server) readSpikes(ctx context.Context) ([]linedash.SpikeView, string) {
+	if s.market == nil {
+		return nil, ""
+	}
+	spikes, err := s.market.Spikes(ctx)
+	if err != nil {
+		msg := "market.db spikes: " + oneLine(err)
+		s.logger.Printf("%s", msg)
+
+		return nil, msg
+	}
+
+	return spikes, ""
 }
 
 // build derives every line and evaluates it. Callers hold buildMu; build
@@ -473,9 +495,9 @@ func (s *server) find(ctx context.Context, id string, force bool) (linedash.Line
 func (s *server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	reports := s.current(r.Context(), forced(r))
 	s.mu.RLock()
-	warnings := s.warnings
+	warnings, spikes := s.warnings, s.spikes
 	s.mu.RUnlock()
-	page, err := linedash.RenderBoard(reports, warnings, s.opt.refresh)
+	page, err := linedash.RenderBoard(reports, warnings, spikes, s.opt.refresh)
 	s.writeHTML(w, page, err)
 }
 

@@ -90,7 +90,7 @@ func TestRenderLineViewBoxFitsAllNodes(t *testing.T) {
 
 func TestRenderBoardWithMissingSources(t *testing.T) {
 	r := LineReport{ID: "moonshine", Name: "Pirate Moonshine", State: StateUnknown, StaleSources: []string{"assets.db"}}
-	b, err := RenderBoard([]LineReport{r}, nil, 60)
+	b, err := RenderBoard([]LineReport{r}, nil, nil, 60)
 	if err != nil {
 		t.Fatalf("RenderBoard: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestRenderBoardRowLinksToLine(t *testing.T) {
 		ProducedPerDay: 1234, SoldPerDay: 56,
 		Alerts: []Alert{AlertNoBotsLive, AlertHaulerStarved},
 	}
-	b, err := RenderBoard([]LineReport{r}, nil, 0)
+	b, err := RenderBoard([]LineReport{r}, nil, nil, 0)
 	if err != nil {
 		t.Fatalf("RenderBoard: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestAgo(t *testing.T) {
 // pages carry a Refresh link to ?refresh=1, and the auto-reload drops the
 // query so a forced rebuild is not repeated on every tick.
 func TestRenderHasManualRefreshLink(t *testing.T) {
-	board, err := RenderBoard(nil, nil, 60)
+	board, err := RenderBoard(nil, nil, nil, 60)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func boardReports() []LineReport {
 
 func renderBoard(t *testing.T, warnings []string) string {
 	t.Helper()
-	b, err := RenderBoard(boardReports(), warnings, 60)
+	b, err := RenderBoard(boardReports(), warnings, nil, 60)
 	if err != nil {
 		t.Fatalf("RenderBoard: %v", err)
 	}
@@ -256,5 +256,35 @@ func TestLineDedicatedTankPlain(t *testing.T) {
 	page := sharedReport(t, 1)
 	if strings.Contains(page, "shared ×") || strings.Contains(page, `class="node shared`) {
 		t.Error("a dedicated tank is marked shared")
+	}
+}
+
+func TestRenderBoardShowsSpikes(t *testing.T) {
+	spikes := []SpikeView{
+		{Kind: "ramp", Item: "heavy_mass_driver", Station: "Beid Station", Bid: 637079, Ratio: 637.4, Depth: 3,
+			Operator: "12 @ Beid", Fleet: "—", Consignable: true, FirstSeen: time.Now().Add(-3 * time.Hour)},
+		{Kind: "blocker", Item: "mystery_part", Station: "Beid Station", Bid: 70000, Ratio: 0, Depth: 1, Operator: "—", Fleet: "—"},
+	}
+	b, err := RenderBoard(nil, nil, spikes, 60)
+	if err != nil {
+		t.Fatalf("RenderBoard: %v", err)
+	}
+	page := string(b)
+	mustContain(t, page, "Spikes (Station Manager)")
+	mustContain(t, page, "heavy_mass_driver")
+	mustContain(t, page, "637,079")
+	mustContain(t, page, "637×")
+	mustContain(t, page, "new")
+	mustContain(t, page, "12 @ Beid")
+	mustContain(t, page, "3h")
+}
+
+func TestRenderBoardHidesEmptySpikes(t *testing.T) {
+	b, err := RenderBoard(nil, nil, nil, 60)
+	if err != nil {
+		t.Fatalf("RenderBoard: %v", err)
+	}
+	if strings.Contains(string(b), "Spikes (Station Manager)") {
+		t.Error("spikes section rendered for an empty list")
 	}
 }

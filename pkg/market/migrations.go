@@ -70,6 +70,12 @@ func runMigrations(db *sql.DB) error {
 	if err := ensureColumn(db, "mission_results", "expiry_budget_ticks", "INTEGER DEFAULT 0"); err != nil {
 		return err
 	}
+	// spike: 1 when a worker reported the stock only because the item has an
+	// active spike (--spike-consign). The scanner must not route such stock
+	// at the ordinary floor or to non-spike stations once the spike ends.
+	if err := ensureColumn(db, "consign_stock", "spike", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	// Station fuel-desk reserves measured from get_base (see schema.sql for
 	// the -1/0 semantics) plus the faction fuel bunker at the same base.
 	for _, col := range []struct{ name, typ string }{

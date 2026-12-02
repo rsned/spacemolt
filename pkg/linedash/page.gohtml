@@ -92,6 +92,7 @@ table.board tr.cat td { font-size: 13px; text-transform: uppercase; letter-spaci
 .tag-upkeep { color: #f0883e; border-color: #f0883e; }
 .tag-feeds { color: var(--muted); border-color: var(--muted); }
 .why { color: var(--choked); }
+h2.spikes { font-size: 21px; font-weight: 600; margin: 16px 0 8px; }
 </style>
 </head>
 <body data-refresh="{{.Refresh}}" data-paused="false">
@@ -136,6 +137,27 @@ table.board tr.cat td { font-size: 13px; text-transform: uppercase; letter-spaci
 <main>
   <nav class="tabs"><a class="tab on" href="/">Lines</a><span class="tab off" title="the Fleet view is a later project">Fleet</span></nav>
   {{if .Warnings}}<ul class="warnings">{{range .Warnings}}<li>{{.}}</li>{{end}}</ul>{{end}}
+  {{if .Spikes}}
+  <h2 class="spikes">Spikes (Station Manager)</h2>
+  <table class="board">
+    <thead><tr><th>Kind</th><th>Item</th><th>Bid</th><th>×normal</th><th>Depth</th><th>craftsman-1 holds</th><th>Fleet holds</th><th>Auto-consign</th><th>Since</th></tr></thead>
+    <tbody>
+      {{range .Spikes}}
+      <tr>
+        <td><span class="tag tag-hand">{{.Kind}}</span></td>
+        <td>{{.Item}}<div class="stalelist">{{.Station}}</div></td>
+        <td class="num">{{.Bid}}</td>
+        <td class="num">{{.Ratio}}</td>
+        <td class="num">{{.Depth}}</td>
+        <td>{{.Operator}}</td>
+        <td>{{.Fleet}}</td>
+        <td>{{.Consign}}</td>
+        <td class="num">{{.Since}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{end}}
   <table class="board">
     <thead><tr><th>Line</th><th>Kind</th><th>Depended on by</th><th>Why</th><th>Agents</th><th>/day</th></tr></thead>
     {{range .Stations}}

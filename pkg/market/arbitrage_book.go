@@ -110,7 +110,9 @@ const ConsignMinClaimValue = 5000
 // netting all read the true figure. Stock nets out the same way the scanner
 // nets it: only claims made after the holder's last report, since that report
 // already excludes earlier ones. Returns OK=false when nothing is left, or
-// when what is left is worth less than ConsignMinClaimValue.
+// when what is left is worth less than ConsignMinClaimValue. Spike-marked
+// stock is admitted only while the destination is still an active
+// consignable spike for the item: the route may predate the spike's end.
 func (c *Collector) AdmitConsignClaim(ctx context.Context, book BookKey, candidates []BookCandidate, agentID string, wantUnits float64, expiresIn time.Duration) (AdmitResult, error) {
 	var res AdmitResult
 	if wantUnits < 1 || len(candidates) == 0 {
@@ -144,8 +146,9 @@ func (c *Collector) AdmitConsignClaim(ctx context.Context, book BookKey, candida
 				continue
 			}
 			var stock float64
+			var spike bool
 			err = tx.QueryRowContext(ctx, `
-				SELECT cs.units - COALESCE((
+				SELECT cs.spike, cs.units - COALESCE((
 				  SELECT SUM(ao.quantity) FROM arbitrage_opportunities ao
 				  WHERE ao.action_type = ? AND ao.status = 'claimed'
 				    AND ao.from_station_id = cs.station_id AND ao.item_id = cs.item_id
@@ -154,12 +157,24 @@ func (c *Collector) AdmitConsignClaim(ctx context.Context, book BookKey, candida
 				FROM consign_stock cs
 				WHERE cs.holder = ? AND cs.station_id = ? AND cs.item_id = ?
 				  AND julianday(cs.updated_at) >= julianday(?)`,
-				ActionWithdrawThenSell, consignNotesPrefix, holder, book.FromStationID, book.ItemID, freshSince).Scan(&stock)
+				ActionWithdrawThenSell, consignNotesPrefix, holder, book.FromStationID, book.ItemID, freshSince).Scan(&spike, &stock)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
 			if err != nil {
 				return fmt.Errorf("read consign stock: %w", err)
+			}
+			if spike {
+				// Spike-only stock may go only into a spike that is still
+				// active and consignable at this destination; the route may
+				// have been scanned before it ended.
+				live, lerr := activeConsignSpikeAt(ctx, tx, book.ItemID, cand.ToStationID, now)
+				if lerr != nil {
+					return lerr
+				}
+				if !live {
+					continue
+				}
 			}
 			take := math.Floor(min(wantUnits, qty, stock))
 			if take < 1 || take*sell < ConsignMinClaimValue {
