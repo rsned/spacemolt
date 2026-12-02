@@ -23,13 +23,18 @@ var _ SpikeSource = (*market.Collector)(nil)
 
 // spikeRefused are items a spike never adds to offers or pulls: energy
 // crystals are reserved (ParseFactionPull refuses them too).
-func spikeRefused(item string, shop []ShopRule) bool {
+func spikeRefused(item string, shop []ShopRule, consign []ConsignRule) bool {
 	if item == "energy_crystal" {
 		return true
 	}
 	// An item both shopkept and consigned is a silent crash loop, and the
 	// same units cannot sit on the exchange and in a hauler's route.
-	return slices.ContainsFunc(shop, func(r ShopRule) bool { return r.Item == item })
+	if slices.ContainsFunc(shop, func(r ShopRule) bool { return r.Item == item }) {
+		return true
+	}
+	// A --consign item is already gifted to its named recipient each pass;
+	// advertising it too would send a claiming hauler for goods that leave.
+	return slices.ContainsFunc(consign, func(r ConsignRule) bool { return r.Item == item })
 }
 
 // ParseSpikeKeep decodes --spike-keep: comma-separated item:keep entries, the
@@ -55,25 +60,26 @@ func ParseSpikeKeep(spec string) (map[string]int, error) {
 }
 
 // MergeSpikeOffers returns explicit followed by one offer per active spike
-// item (sorted) that explicit does not already list. Explicit entries win; a
-// spike never adds energy_crystal or a shopkept item.
-func MergeSpikeOffers(explicit []ConsignOffer, spike map[string]float64, keep map[string]int, shop []ShopRule) []ConsignOffer {
+// item (sorted) that explicit does not already list, marked Spike. Explicit
+// entries win; a spike never adds energy_crystal, a shopkept item or a
+// --consign (standing gift) item.
+func MergeSpikeOffers(explicit []ConsignOffer, spike map[string]float64, keep map[string]int, shop []ShopRule, consign []ConsignRule) []ConsignOffer {
 	out := slices.Clone(explicit)
 	for _, item := range slices.Sorted(maps.Keys(spike)) {
-		if spikeRefused(item, shop) || slices.ContainsFunc(out, func(o ConsignOffer) bool { return o.Item == item }) {
+		if spikeRefused(item, shop, consign) || slices.ContainsFunc(out, func(o ConsignOffer) bool { return o.Item == item }) {
 			continue
 		}
-		out = append(out, ConsignOffer{Item: item, Keep: keep[item]})
+		out = append(out, ConsignOffer{Item: item, Keep: keep[item], Spike: true})
 	}
 	return out
 }
 
 // MergeSpikePulls is MergeSpikeOffers for --faction-pull rules. The result
 // still needs SizeFactionPullRules.
-func MergeSpikePulls(explicit []FactionPullRule, spike map[string]float64, keep map[string]int, shop []ShopRule) []FactionPullRule {
+func MergeSpikePulls(explicit []FactionPullRule, spike map[string]float64, keep map[string]int, shop []ShopRule, consign []ConsignRule) []FactionPullRule {
 	out := slices.Clone(explicit)
 	for _, item := range slices.Sorted(maps.Keys(spike)) {
-		if spikeRefused(item, shop) || slices.ContainsFunc(out, func(r FactionPullRule) bool { return r.Item == item }) {
+		if spikeRefused(item, shop, consign) || slices.ContainsFunc(out, func(r FactionPullRule) bool { return r.Item == item }) {
 			continue
 		}
 		out = append(out, FactionPullRule{Item: item, Keep: keep[item]})
@@ -95,14 +101,14 @@ func SpikeOnlyItems(explicit, merged []ConsignOffer) map[string]bool {
 
 // SpikeItemSet reads src's active spike items as a set, without the items a
 // spike never offers. A read error is no spike items this pass.
-func SpikeItemSet(ctx context.Context, src SpikeSource, shop []ShopRule) (map[string]bool, error) {
+func SpikeItemSet(ctx context.Context, src SpikeSource, shop []ShopRule, consign []ConsignRule) (map[string]bool, error) {
 	spike, err := src.ActiveSpikeItems(ctx, time.Now().UTC())
 	if err != nil {
 		return map[string]bool{}, err
 	}
 	out := make(map[string]bool, len(spike))
 	for item := range spike {
-		if !spikeRefused(item, shop) {
+		if !spikeRefused(item, shop, consign) {
 			out[item] = true
 		}
 	}
@@ -158,6 +164,7 @@ func (t *SpikeConsignTracker) ZeroEnded(ctx context.Context, client game.GameCli
 			ItemID:    item,
 			Units:     0,
 			UpdatedAt: now,
+			Spike:     true,
 		}); err != nil {
 			for _, left := range ended[i:] {
 				next[left] = true

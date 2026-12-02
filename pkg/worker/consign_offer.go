@@ -23,6 +23,9 @@ import (
 type ConsignOffer struct {
 	Item string
 	Keep int
+	// Spike marks an offer added only because the item has an active spike
+	// (MergeSpikeOffers); its report is spike-marked in consign_stock.
+	Spike bool
 }
 
 // ConsignOfferItems is the set of items offers advertises.
@@ -141,6 +144,7 @@ func ReportConsignStock(ctx context.Context, client game.GameClient, store Consi
 			ItemID:    o.Item,
 			Units:     float64(units),
 			UpdatedAt: now,
+			Spike:     o.Spike,
 		}); err != nil {
 			return fmt.Errorf("report consign stock %s: %w", o.Item, err)
 		}

@@ -556,7 +556,7 @@ func main() {
 						return spike
 					}
 					dispatch.SpikeItems = func(c context.Context) map[string]bool {
-						set, serr := worker.SpikeItemSet(c, mc, shopRules)
+						set, serr := worker.SpikeItemSet(c, mc, shopRules, consignRules)
 						if serr != nil {
 							logger.Printf("faction deposit: read active spike items: %v (none this pass)", serr)
 						}
@@ -714,7 +714,7 @@ func main() {
 						}
 						offers := consignOffers
 						if spikeItems != nil {
-							offers = worker.MergeSpikeOffers(consignOffers, spikeItems(c, "consign offer"), spikeKeep, shopRules)
+							offers = worker.MergeSpikeOffers(consignOffers, spikeItems(c, "consign offer"), spikeKeep, shopRules, consignRules)
 							// A spike that ended withdraws its offer now,
 							// rather than leave the route up until it ages out.
 							if zerr := spikeTracker.ZeroEnded(c, wc, mc, *agentID,
@@ -741,7 +741,7 @@ func main() {
 					deps.FactionPull = func(c context.Context) {
 						rules := factionPullItems
 						if spikeItems != nil {
-							rules = worker.MergeSpikePulls(factionPullItems, spikeItems(c, "faction_pull"), spikeKeep, shopRules)
+							rules = worker.MergeSpikePulls(factionPullItems, spikeItems(c, "faction_pull"), spikeKeep, shopRules, consignRules)
 						}
 						_, perr := worker.FactionPull(c, wc, worker.SizeFactionPullRules(c, kb, rules), logOut)
 						outLog.Record("behaviour:faction_pull", "faction_pull", perr, time.Now())
