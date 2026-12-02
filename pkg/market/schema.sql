@@ -308,3 +308,30 @@ CREATE TABLE IF NOT EXISTS unbuyable_items (
     last_seen_utc  TEXT NOT NULL,
     blocked_until  TEXT NOT NULL
 );
+
+-- Market spike watch state: one row per (item, station) whose station-manager
+-- bid stands far above its recent history. status is 'active' while the spike
+-- is seen each scan, 'gone' once it stops appearing. alerted_bid is the bid at
+-- the last alert (0 = never alerted); min_value is the consignable value floor
+-- in force when the row was last recorded. Read directly by linedash.
+CREATE TABLE IF NOT EXISTS market_spikes (
+    item_id        TEXT NOT NULL,
+    station_id     TEXT NOT NULL,
+    kind           TEXT NOT NULL,
+    bid            REAL NOT NULL,
+    depth          REAL NOT NULL,
+    baseline       REAL NOT NULL,
+    ratio          REAL NOT NULL,
+    peak_bid       REAL NOT NULL,
+    alerted_bid    REAL NOT NULL DEFAULT 0,
+    operator_units REAL NOT NULL DEFAULT 0,
+    fleet_units    REAL NOT NULL DEFAULT 0,
+    operator_locs  TEXT NOT NULL DEFAULT '',
+    fleet_locs     TEXT NOT NULL DEFAULT '',
+    consignable    INTEGER NOT NULL DEFAULT 0,
+    min_value      REAL NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'gone')),
+    first_seen     TEXT NOT NULL,
+    last_seen      TEXT NOT NULL,
+    PRIMARY KEY (item_id, station_id)
+);
