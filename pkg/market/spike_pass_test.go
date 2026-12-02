@@ -93,3 +93,68 @@ func TestSpikePassReadsHistoryOncePerDay(t *testing.T) {
 		t.Fatalf("history reads after day change = %d, want 2", reads)
 	}
 }
+
+func histLoader(calls *[][]string, data map[string][]DailyMax) func(context.Context, []string, string, string) (map[string][]DailyMax, error) {
+	return func(_ context.Context, items []string, _, _ string) (map[string][]DailyMax, error) {
+		*calls = append(*calls, append([]string(nil), items...))
+		out := map[string][]DailyMax{}
+		for _, it := range items {
+			if d, ok := data[it]; ok {
+				out[it] = d
+			}
+		}
+		return out, nil
+	}
+}
+
+func TestSpikePassLoadsHistoryForItemsSeenLaterInDay(t *testing.T) {
+	c := openSpikeDB(t)
+	seedPassBid(t, c) // item x
+	var calls [][]string
+	p := &SpikePass{
+		AssetsPath: buildAssetsDB(t), Opts: DefaultSpikeOptions(),
+		Now: func() time.Time { return passNow },
+		loadHist: histLoader(&calls, map[string][]DailyMax{
+			"y": {{Day: "2026-11-28", Price: 1000}, {Day: "2026-11-29", Price: 1000}},
+		}),
+	}
+	ctx := context.Background()
+	if _, err := p.Run(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	snap(t, c, "stn2", passNow, Order{ItemID: "y", PriceEach: 637079, Quantity: 1, Source: "station"})
+	if _, err := p.Run(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 2 || len(calls[0]) != 1 || calls[0][0] != "x" || len(calls[1]) != 1 || calls[1][0] != "y" {
+		t.Fatalf("loader calls = %v, want [[x] [y]]", calls)
+	}
+	rows, err := c.ActiveSpikes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.ItemID == "y" && r.Baseline != 1000 {
+			t.Fatalf("y baseline = %v, want 1000 (not 'new')", r.Baseline)
+		}
+	}
+}
+
+func TestSpikePassDoesNotRequeryEmptyHistoryItem(t *testing.T) {
+	c := openSpikeDB(t)
+	seedPassBid(t, c)
+	var calls [][]string
+	p := &SpikePass{
+		AssetsPath: buildAssetsDB(t), Opts: DefaultSpikeOptions(),
+		Now:      func() time.Time { return passNow },
+		loadHist: histLoader(&calls, nil), // returns an empty map
+	}
+	for range 3 {
+		if _, err := p.Run(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(calls) != 1 {
+		t.Fatalf("loader calls = %v, want 1", calls)
+	}
+}

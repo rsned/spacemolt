@@ -24,6 +24,7 @@ type SpikePass struct {
 
 	hist    map[string][]DailyMax
 	histDay string
+	queried map[string]bool // items whose history was requested today
 	// loadHist reads daily maxima; tests override it. Defaults to c.DailyMaxBids.
 	loadHist func(ctx context.Context, items []string, from, to string) (map[string][]DailyMax, error)
 }
@@ -44,17 +45,32 @@ func (p *SpikePass) Run(ctx context.Context, c *Collector) ([]SpikeAlert, error)
 	}
 	items := distinctSorted(len(bids), func(i int) string { return bids[i].ItemID })
 
-	if p.histDay != today || p.hist == nil {
+	if p.histDay != today {
+		p.hist, p.queried, p.histDay = map[string][]DailyMax{}, map[string]bool{}, today
+	}
+	// Full window once per day; later same-day passes load only unseen items.
+	var missing []string
+	for _, it := range items {
+		if !p.queried[it] {
+			missing = append(missing, it)
+		}
+	}
+	if len(missing) > 0 {
 		load := p.loadHist
 		if load == nil {
 			load = c.DailyMaxBids
 		}
 		from := now.AddDate(0, 0, -spikeHistoryDays).Format(spikeDayFmt)
-		h, herr := load(ctx, items, from, today)
+		h, herr := load(ctx, missing, from, today)
 		if herr != nil {
 			return nil, herr
 		}
-		p.hist, p.histDay = h, today
+		for it, d := range h {
+			p.hist[it] = d
+		}
+		for _, it := range missing {
+			p.queried[it] = true
+		}
 	}
 
 	spikes := DetectSpikes(bids, p.hist, today, p.Opts)
