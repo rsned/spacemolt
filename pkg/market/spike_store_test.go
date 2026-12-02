@@ -219,3 +219,48 @@ func TestActiveSpikeItemsIgnoresStaleRows(t *testing.T) {
 		t.Fatalf("stale: %v", m)
 	}
 }
+
+func TestCurrentStationBidsDepthNotDoubleCountedAcrossCaptures(t *testing.T) {
+	c := openSpikeDB(t)
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	o := Order{ItemID: "a", PriceEach: 5000, Quantity: 1, Source: "station"}
+	snap(t, c, "stn", t0, o)
+	snap(t, c, "stn", t0.Add(2*time.Minute), o)
+	got, err := c.CurrentStationBids(context.Background(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Depth != 1 {
+		t.Fatalf("got %+v, want depth 1", got)
+	}
+}
+
+func TestCurrentStationBidsSumsSamePriceWithinOneCapture(t *testing.T) {
+	c := openSpikeDB(t)
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	snap(t, c, "stn", t0,
+		Order{ItemID: "a", PriceEach: 5000, Quantity: 2, Source: "station"},
+		Order{ItemID: "a", PriceEach: 5000, Quantity: 3, Source: "station"})
+	got, err := c.CurrentStationBids(context.Background(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Depth != 5 {
+		t.Fatalf("got %+v, want depth 5", got)
+	}
+}
+
+func TestCurrentStationBidsFilledTopOrderNotResurrected(t *testing.T) {
+	c := openSpikeDB(t)
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	snap(t, c, "stn", t0, Order{ItemID: "a", PriceEach: 9000, Quantity: 1, Source: "station"},
+		Order{ItemID: "a", PriceEach: 4000, Quantity: 1, Source: "station"})
+	snap(t, c, "stn", t0.Add(2*time.Minute), Order{ItemID: "a", PriceEach: 4000, Quantity: 1, Source: "station"})
+	got, err := c.CurrentStationBids(context.Background(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Price != 4000 || got[0].Depth != 1 {
+		t.Fatalf("got %+v, want 4000 x1", got)
+	}
+}

@@ -50,7 +50,7 @@ type SpikeRow struct {
 // the whole table.
 func (c *Collector) CurrentStationBids(ctx context.Context, minPrice float64) ([]StationBid, error) {
 	rows, err := c.db.QueryContext(ctx, `
-		SELECT o.item_id, o.station_id, o.price_each, o.quantity
+		SELECT o.item_id, o.station_id, o.price_each, o.quantity, o.captured_at
 		FROM stations s
 		JOIN market_orders o ON o.station_id = s.station_id
 		     AND o.bucket_utc >= strftime('%Y-%m-%dT%H:00:00Z', datetime(s.last_updated_utc, '`+spikeLiveWindow+`'))
@@ -64,11 +64,13 @@ func (c *Collector) CurrentStationBids(ctx context.Context, minPrice float64) ([
 
 	type key struct{ item, station string }
 	top := map[key]*StationBid{}
+	latest := map[key]string{} // captured_at of the rows folded into top[k]
 	var order []key
 	for rows.Next() {
 		var item, station string
 		var price, qty float64
-		if err := rows.Scan(&item, &station, &price, &qty); err != nil {
+		var capAt string
+		if err := rows.Scan(&item, &station, &price, &qty, &capAt); err != nil {
 			return nil, fmt.Errorf("scan station bid: %w", err)
 		}
 		k := key{item, station}
@@ -76,7 +78,16 @@ func (c *Collector) CurrentStationBids(ctx context.Context, minPrice float64) ([
 		switch {
 		case !ok:
 			top[k] = &StationBid{ItemID: item, StationID: station, Price: price, Depth: qty}
+			latest[k] = capAt
 			order = append(order, k)
+		case capAt > latest[k]:
+			// Newer capture of this (item, station) supersedes older ones, so a
+			// filled or repriced order is not resurrected and depth is not
+			// double-counted across captures.
+			latest[k] = capAt
+			b.Price, b.Depth = price, qty
+		case capAt < latest[k]:
+			// stale capture of an already-superseded book
 		case price > b.Price:
 			b.Price, b.Depth = price, qty
 		case price == b.Price:
