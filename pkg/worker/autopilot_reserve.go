@@ -27,14 +27,32 @@ func routeReserve(fuelPerJump int, targetPOI string) int {
 // ticks, so five tick-long waits clear anything but a genuinely stuck action.
 const pendingRetries = 5
 
-// waitOutPending runs act, and while the server answers that another action
-// is still pending (the jump into this system has not finished settling),
-// waits a tick and tries again. Any other error, or the last pending one,
-// is returned.
+// shipBusy reports whether err is the server saying the ship cannot act yet
+// because an earlier action is still settling: "action pending" while a
+// queued action finishes, or "You are not in a system" while a jump is in
+// flight (live 2026-12-03, explorer-3's deliver). Both clear within ticks.
+func shipBusy(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "action pending") || strings.Contains(msg, "not in a system")
+}
+
+// waitOutPending runs act, and while the server answers that the ship is
+// still busy (see shipBusy), waits a tick and tries again. Any other error,
+// or the last busy one, is returned.
 func waitOutPending(ctx context.Context, act func() error) error {
+	return waitOutBusy(ctx, pendingRetries, act)
+}
+
+// jumpSettleRetries bounds a wait that may start mid-jump: one jump takes
+// about six ticks (~60s live), so twelve tick-long waits cover a full jump
+// plus the arrival settle.
+const jumpSettleRetries = 12
+
+// waitOutBusy is waitOutPending with an explicit retry budget.
+func waitOutBusy(ctx context.Context, retries int, act func() error) error {
 	var err error
-	for range pendingRetries {
-		if err = act(); err == nil || !strings.Contains(err.Error(), "action pending") {
+	for range retries {
+		if err = act(); err == nil || !shipBusy(err) {
 			return err
 		}
 		settle(ctx, game.SleepTick)

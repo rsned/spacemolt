@@ -426,7 +426,12 @@ func giftOrDeposit(ctx context.Context, d *WorkerDispatch, itemID string, qty in
 // shared "get to a base and dock" step both the source and destination hops
 // of Deliver use.
 func (d *WorkerDispatch) autopilotAndDock(ctx context.Context, system, poi string) error {
-	if err := Autopilot(ctx, AutopilotDeps{Client: d.Client, Out: d.Out, KB: d.KB}, system, poi); err != nil {
+	// A task that starts while the previous one's jump is still settling gets
+	// "action pending" / "not in a system"; wait that out rather than fail
+	// the whole delivery for the hour (live 2026-12-03, explorer-3).
+	if err := waitOutBusy(ctx, jumpSettleRetries, func() error {
+		return Autopilot(ctx, AutopilotDeps{Client: d.Client, Out: d.Out, KB: d.KB}, system, poi)
+	}); err != nil {
 		return err
 	}
 	// A resident delivering FROM its own pinned station is already docked
