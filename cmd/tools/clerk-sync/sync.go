@@ -112,10 +112,15 @@ func Sync(agentsRoot string, players []clerk.Player, dryRun bool) (Result, error
 		res.Written = append(res.Written, e.Name())
 	}
 
-	for name := range byName {
-		if !seen[name] {
-			res.Orphans = append(res.Orphans, name)
+	for name, ps := range byName {
+		if seen[name] {
+			continue
 		}
+		label := name
+		if slices.ContainsFunc(ps, func(p clerk.Player) bool { return p.Hidden }) {
+			label += " (hidden)"
+		}
+		res.Orphans = append(res.Orphans, label)
 	}
 	slices.Sort(res.Orphans)
 	return res, nil

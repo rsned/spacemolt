@@ -43,6 +43,17 @@ func main() {
 		os.Exit(1)
 	}
 
+	var hidden []string
+	for _, p := range players {
+		if p.Hidden {
+			hidden = append(hidden, p.Username)
+		}
+	}
+	fmt.Printf("Players on account: %d (%d hidden)\n", len(players), len(hidden))
+	for _, h := range hidden {
+		fmt.Printf("  hidden: %s\n", h)
+	}
+
 	res, err := Sync(*agents, players, *dryRun)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "sync:", err)

@@ -197,3 +197,14 @@ func TestSync_OwnedPlayerIDSurvivesServerRename(t *testing.T) {
 		t.Errorf("Orphans = %v, Unmatched = %v; want none", res.Orphans, res.Unmatched)
 	}
 }
+
+func TestSync_OrphansMarkHidden(t *testing.T) {
+	root := t.TempDir()
+	res, err := Sync(root, []clerk.Player{{ID: "1", Username: "shown"}, {ID: "2", Username: "gone", Hidden: true}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.Orphans, []string{"gone (hidden)", "shown"}) {
+		t.Errorf("Orphans = %v", res.Orphans)
+	}
+}
