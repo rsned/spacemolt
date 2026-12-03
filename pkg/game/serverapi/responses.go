@@ -1915,6 +1915,9 @@ type JumpResponse struct {
 	IsWormhole      bool   `json:"is_wormhole,omitempty"`
 	// POIHazard (v0.687.0) is the environmental hazard at the arrival POI.
 	POIHazard *POIHazard `json:"poi_hazard,omitempty"`
+	// Fuel (first seen 2026-12-03, ~v0.739.0) is the ship's fuel after the
+	// jump's cost is paid (craftsman-1 to Wealth Lane: 250).
+	Fuel int `json:"fuel,omitempty"`
 }
 
 // PathfinderArrivalResponse is the reply sent when a Pathfinder drift

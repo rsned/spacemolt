@@ -277,6 +277,11 @@ type StationConfigResponse struct {
 	// conflates them inverts the policy on a station that bans nothing.
 	ContrabandItems []string `json:"contraband_items"`
 	Message         string   `json:"message,omitempty"`
+	// UpkeepBucketID / UpkeepBucketName (v0.739.0) name the Storage Extension
+	// bucket that facility upkeep and turret reloads draw from exclusively
+	// (set with action=set_upkeep_bucket). Empty means main storage.
+	UpkeepBucketID   string `json:"upkeep_bucket_id,omitempty"`
+	UpkeepBucketName string `json:"upkeep_bucket_name,omitempty"`
 }
 
 // DismantleOutpostResponse is returned by dismantle_outpost: a faction outpost
