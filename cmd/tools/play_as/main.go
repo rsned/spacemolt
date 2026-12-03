@@ -3546,6 +3546,7 @@ func formatListShips(raw []byte) string {
 		ShipID         string `json:"ship_id"`
 		ClassID        string `json:"class_id"`
 		ClassName      string `json:"class_name"`
+		CustomName     string `json:"custom_name,omitempty"`
 		IsActive       bool   `json:"is_active"`
 		Location       string `json:"location"`
 		LocationBaseID string `json:"location_base_id,omitempty"`
@@ -3579,6 +3580,14 @@ func formatListShips(raw []byte) string {
 		}
 		return strings.Compare(strings.ToLower(a.ClassName), strings.ToLower(b.ClassName))
 	})
+
+	// A custom name (name_ship) rides in the Class cell rather than its own
+	// column, so the table keeps one layout per Listed state.
+	for i := range resp.Ships {
+		if n := resp.Ships[i].CustomName; n != "" {
+			resp.Ships[i].ClassName += fmt.Sprintf(" %q", n)
+		}
+	}
 
 	anyListed := false
 	for _, s := range resp.Ships {
