@@ -7869,6 +7869,21 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 			})
 		}, ctx, 2*time.Second, cmd, format)
 
+	case "rename":
+		payload, err := renamePayload(parts)
+		if err != nil {
+			return err
+		}
+		if err := simpleCommand(client, func(ctx context.Context) error {
+			return client.RawCommand(ctx, "rename", payload)
+		}, ctx, 2*time.Second, cmd, format); err != nil {
+			return err
+		}
+		if payload["target"] != "player" {
+			return nil
+		}
+		return syncRenamedUsername(ctx, client)
+
 	case "commission_quote":
 		payload, err := commissionQuotePayload(parts)
 		if err != nil {

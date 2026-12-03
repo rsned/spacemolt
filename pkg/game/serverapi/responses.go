@@ -3547,6 +3547,16 @@ type NameShipResponse struct {
 	ShipName string `json:"ship_name"`
 }
 
+// RenameResponse — rename (v0.742.0): a player, the active ship, or the
+// docked station. NextRenameAt is set only for target=player (7-day limit).
+type RenameResponse struct {
+	Message      string `json:"message"`
+	Target       string `json:"target"`
+	OldName      string `json:"old_name"`
+	NewName      string `json:"new_name"`
+	NextRenameAt string `json:"next_rename_at,omitempty"`
+}
+
 // ReleaseTowResponse — release_tow
 type ReleaseTowResponse struct {
 	Action  string `json:"action,omitempty"`
