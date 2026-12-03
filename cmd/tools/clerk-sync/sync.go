@@ -20,6 +20,14 @@ type Result struct {
 	Unmatched []string // agent dirs whose username matches no player
 	Orphans   []string // owned usernames with no agent dir
 	Ambiguous []string // agent dirs whose username matches several players
+	// NotOwned lists agent dirs that carry a player_id the account does not
+	// own. Their login tries Clerk, gets a 403 and falls back to the password.
+	NotOwned []string
+	// Renamed lists owned agents whose server username differs from the one
+	// in credentials.json, as `dir: "old" -> "new"`.
+	Renamed []string
+	// Skipped lists agent dirs whose credentials.json is empty or not JSON.
+	Skipped []string
 }
 
 // Sync records each owned player's Clerk id in the matching agent's
@@ -37,8 +45,10 @@ type Result struct {
 // the result is computed exactly as for a real run but nothing is written.
 func Sync(agentsRoot string, players []clerk.Player, dryRun bool) (Result, error) {
 	byName := make(map[string][]clerk.Player)
+	byID := make(map[string]clerk.Player)
 	for _, p := range players {
 		byName[p.Username] = append(byName[p.Username], p)
+		byID[p.ID] = p
 	}
 
 	entries, err := os.ReadDir(agentsRoot)
@@ -61,13 +71,29 @@ func Sync(agentsRoot string, players []clerk.Player, dryRun bool) (Result, error
 			return res, fmt.Errorf("read %s: %w", path, err)
 		}
 		var creds map[string]any
-		if err := json.Unmarshal(raw, &creds); err != nil {
-			return res, fmt.Errorf("parse %s: %w", path, err)
+		if json.Unmarshal(raw, &creds) != nil || creds == nil {
+			res.Skipped = append(res.Skipped, e.Name())
+			continue
 		}
 		username, _ := creds["username"].(string)
+		curID, _ := creds["player_id"].(string)
+		// A stored player_id the account owns is authoritative: the server
+		// can rename a player (v0.741 name sweep), the id never changes.
+		if p, ok := byID[curID]; ok {
+			seen[p.Username] = true
+			if p.Username != username {
+				res.Renamed = append(res.Renamed, fmt.Sprintf("%s: %q -> %q", e.Name(), username, p.Username))
+			}
+			res.Unchanged = append(res.Unchanged, e.Name())
+			continue
+		}
 		matches := byName[username]
 		switch {
 		case username == "" || len(matches) == 0:
+			if curID != "" {
+				res.NotOwned = append(res.NotOwned, e.Name())
+				continue
+			}
 			res.Unmatched = append(res.Unmatched, e.Name())
 			continue
 		case len(matches) > 1:
@@ -77,12 +103,7 @@ func Sync(agentsRoot string, players []clerk.Player, dryRun bool) (Result, error
 		}
 		seen[username] = true
 
-		id := matches[0].ID
-		if cur, _ := creds["player_id"].(string); cur == id {
-			res.Unchanged = append(res.Unchanged, e.Name())
-			continue
-		}
-		creds["player_id"] = id
+		creds["player_id"] = matches[0].ID
 		if !dryRun {
 			if err := writeJSONAtomic(path, creds); err != nil {
 				return res, err

@@ -57,6 +57,9 @@ func main() {
 	report("Unmatched", res.Unmatched)
 	report("Orphans", res.Orphans)
 	report("Ambiguous", res.Ambiguous)
+	report("NotOwned (player_id not on this account; login falls back to password)", res.NotOwned)
+	report("Renamed on server", res.Renamed)
+	report("Skipped (empty or invalid credentials.json)", res.Skipped)
 	if len(res.Ambiguous) > 0 {
 		os.Exit(1)
 	}
