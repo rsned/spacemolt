@@ -1,5 +1,6 @@
 // rename-agents renames our pilots from a │-separated table
-// (server_id │ old_username │ new_username) with the v0.742.0 rename command,
+// (server_id │ old_username │ new_username) with set_status username (v0.743.0;
+// it replaced v0.742.0's rename command),
 // and records each new name in the agent's credentials.json.
 //
 // It never logs into an agent that a worker or a play_as session holds: take
@@ -79,7 +80,7 @@ func renameOne(ctx context.Context, agentsDir string, s *Step) {
 	}
 	defer func() { _ = client.Close() }()
 
-	renameErr := client.RawCommand(ctx, "rename", map[string]any{"target": "player", "name": s.Row.NewName})
+	renameErr := client.SetPlayerStatus(ctx, map[string]any{"username": s.Row.NewName})
 	if err := client.GetStatus(ctx); err != nil {
 		s.Status, s.Note = StatusFailed, "read back: "+err.Error()
 		return

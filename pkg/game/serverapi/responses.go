@@ -2927,9 +2927,13 @@ type SetColorsResponse struct {
 	Action string `json:"action"`
 }
 
-// SetStatusResponse wraps the response from set_status command.
+// SetStatusResponse wraps the response from set_status command. Username and
+// NextRenameAt are set only when the request changed the pilot name (v0.743.0,
+// once every 7 days).
 type SetStatusResponse struct {
-	Action string `json:"action"`
+	Action       string `json:"action"`
+	Username     string `json:"username,omitempty"`
+	NextRenameAt string `json:"next_rename_at,omitempty"`
 }
 
 // SetHomeBaseResponse wraps the response from set_home_base command.
@@ -3545,16 +3549,6 @@ type NameShipResponse struct {
 	Message  string `json:"message"`
 	ShipID   string `json:"ship_id"`
 	ShipName string `json:"ship_name"`
-}
-
-// RenameResponse — rename (v0.742.0): a player, the active ship, or the
-// docked station. NextRenameAt is set only for target=player (7-day limit).
-type RenameResponse struct {
-	Message      string `json:"message"`
-	Target       string `json:"target"`
-	OldName      string `json:"old_name"`
-	NewName      string `json:"new_name"`
-	NextRenameAt string `json:"next_rename_at,omitempty"`
 }
 
 // ReleaseTowResponse — release_tow

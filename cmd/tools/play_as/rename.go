@@ -11,28 +11,37 @@ import (
 
 const renameUsage = "usage: rename <player|ship|station> <name...>  (rename ship with no name clears it)"
 
-// renamePayload builds the rename (v0.742.0) payload from a play_as command
-// line: rename <target> <name...>. A ship's name may be empty, which clears
-// it; a player or station always needs a name.
-func renamePayload(parts []string) (map[string]any, error) {
+// renameCommand turns the play_as shorthand `rename <target> <name...>` into
+// the server command that does it since v0.743.0 removed `rename`:
+// player -> set_status username (once every 7 days), ship -> name_ship,
+// station -> station set_name. A ship's name may be empty, which clears it;
+// a player or station always needs a name.
+func renameCommand(parts []string) (command string, payload map[string]any, err error) {
 	if len(parts) < 2 {
-		return nil, fmt.Errorf("%s", renameUsage)
+		return "", nil, fmt.Errorf("%s", renameUsage)
 	}
 	target := strings.ToLower(parts[1])
+	name := strings.Join(parts[2:], " ")
 	switch target {
 	case "player", "ship", "station":
 	default:
-		return nil, fmt.Errorf("unknown rename target %q; %s", parts[1], renameUsage)
+		return "", nil, fmt.Errorf("unknown rename target %q; %s", parts[1], renameUsage)
 	}
-	name := strings.Join(parts[2:], " ")
 	if name == "" && target != "ship" {
-		return nil, fmt.Errorf("rename %s needs a name; %s", target, renameUsage)
+		return "", nil, fmt.Errorf("rename %s needs a name; %s", target, renameUsage)
 	}
-	return map[string]any{"target": target, "name": name}, nil
+	switch target {
+	case "player":
+		return "set_status", map[string]any{"username": name}, nil
+	case "ship":
+		return "name_ship", map[string]any{"name": name}, nil
+	default:
+		return "station", map[string]any{"action": "set_name", "name": name}, nil
+	}
 }
 
 // syncRenamedUsername reads the pilot's name back from the server after a
-// player rename and records it in this agent's credentials.json. The server's
+// pilot rename and records it in this agent's credentials.json. The server's
 // answer is used rather than the requested name because a refused rename
 // (rename_cooldown) leaves the old name in place.
 func syncRenamedUsername(ctx context.Context, client game.GameClient) error {

@@ -7870,16 +7870,19 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 		}, ctx, 2*time.Second, cmd, format)
 
 	case "rename":
-		payload, err := renamePayload(parts)
+		command, payload, err := renameCommand(parts)
 		if err != nil {
 			return err
 		}
 		if err := simpleCommand(client, func(ctx context.Context) error {
-			return client.RawCommand(ctx, "rename", payload)
+			if command == "set_status" {
+				return client.SetPlayerStatus(ctx, payload)
+			}
+			return client.RawCommand(ctx, command, payload)
 		}, ctx, 2*time.Second, cmd, format); err != nil {
 			return err
 		}
-		if payload["target"] != "player" {
+		if command != "set_status" {
 			return nil
 		}
 		return syncRenamedUsername(ctx, client)
@@ -10025,17 +10028,24 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 		}, ctx, 2*time.Second, cmd, format)
 
 	case "set_status":
-		// Usage: set_status --status_message "text" [--clan_tag "TAG"]
-		payload, err := parseFlagArgs(parts[1:], "status_message", "clan_tag")
+		// Usage: set_status [--status_message "text"] [--clan_tag "TAG"] [--username "Name"]
+		// username renames the pilot (v0.743.0, once every 7 days).
+		payload, err := parseFlagArgs(parts[1:], "status_message", "clan_tag", "username")
 		if err != nil {
 			return err
 		}
 		if len(payload) == 0 {
-			return fmt.Errorf("usage: set_status --status_message \"text\" [--clan_tag \"TAG\"]")
+			return fmt.Errorf("usage: set_status [--status_message \"text\"] [--clan_tag \"TAG\"] [--username \"Name\"]")
 		}
-		return simpleCommand(client, func(ctx context.Context) error {
+		if err := simpleCommand(client, func(ctx context.Context) error {
 			return client.SetPlayerStatus(ctx, payload)
-		}, ctx, 2*time.Second, cmd, format)
+		}, ctx, 2*time.Second, cmd, format); err != nil {
+			return err
+		}
+		if _, renamed := payload["username"]; !renamed {
+			return nil
+		}
+		return syncRenamedUsername(ctx, client)
 
 	// === AUTOPILOT & EXPLORE ===
 	case "autopilot", "ap":

@@ -1,34 +1,36 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 )
 
-func TestRenamePayload(t *testing.T) {
-	cases := []struct {
+func TestRenameCommand(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
 		parts   []string
-		want    map[string]any
+		command string
+		payload map[string]any
 		wantErr bool
 	}{
-		{[]string{"rename", "player", "Billy", "Blackbeard"}, map[string]any{"target": "player", "name": "Billy Blackbeard"}, false},
-		{[]string{"rename", "station", "Conjunction", "Junction"}, map[string]any{"target": "station", "name": "Conjunction Junction"}, false},
-		{[]string{"rename", "ship"}, map[string]any{"target": "ship", "name": ""}, false}, // clears the ship name
-		{[]string{"rename", "player"}, nil, true}, // a player needs a name
-		{[]string{"rename", "station"}, nil, true},
-		{[]string{"rename", "drone", "x"}, nil, true},
-		{[]string{"rename"}, nil, true},
+		{[]string{"rename", "player", "Billy", "Blackbeard"}, "set_status", map[string]any{"username": "Billy Blackbeard"}, false},
+		{[]string{"rename", "Player", "Billy"}, "set_status", map[string]any{"username": "Billy"}, false},
+		{[]string{"rename", "station", "Conjunction", "Junction"}, "station", map[string]any{"action": "set_name", "name": "Conjunction Junction"}, false},
+		{[]string{"rename", "ship", "Old", "Faithful"}, "name_ship", map[string]any{"name": "Old Faithful"}, false},
+		{[]string{"rename", "ship"}, "name_ship", map[string]any{"name": ""}, false}, // clears the ship name
+		{[]string{"rename", "player"}, "", nil, true},                                 // a player needs a name
+		{[]string{"rename", "station"}, "", nil, true},
+		{[]string{"rename", "drone", "x"}, "", nil, true},
+		{[]string{"rename"}, "", nil, true},
 	}
-	for _, c := range cases {
-		got, err := renamePayload(c.parts)
-		if (err != nil) != c.wantErr {
-			t.Errorf("%v: err = %v, wantErr %v", c.parts, err, c.wantErr)
+	for _, tt := range tests {
+		command, payload, err := renameCommand(tt.parts)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("renameCommand(%q) err = %v, wantErr %v", tt.parts, err, tt.wantErr)
 			continue
 		}
-		if c.wantErr {
-			continue
-		}
-		if got["target"] != c.want["target"] || got["name"] != c.want["name"] {
-			t.Errorf("%v: payload = %v, want %v", c.parts, got, c.want)
+		if command != tt.command || !reflect.DeepEqual(payload, tt.payload) {
+			t.Errorf("renameCommand(%q) = %q %v, want %q %v", tt.parts, command, payload, tt.command, tt.payload)
 		}
 	}
 }
