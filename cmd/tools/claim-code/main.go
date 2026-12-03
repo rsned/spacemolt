@@ -12,6 +12,7 @@ import (
 
 	"github.com/rsned/spacemolt/internal/protocol"
 	"github.com/rsned/spacemolt/pkg/game"
+	"github.com/rsned/spacemolt/pkg/game/clerk"
 )
 
 const gameServerURL = "wss://game.spacemolt.com/ws"
@@ -84,14 +85,22 @@ func main() {
 		os.Exit(1)
 	}
 
-	if len(flag.Args()) < 2 {
-		fmt.Println("Usage: claim-code [flags] <agent-name> <registration-code>")
+	if len(flag.Args()) < 1 {
+		fmt.Println("Usage: claim-code [flags] <agent-name> [registration-code]")
 		fmt.Println("Example: claim-code pirate-4 379e45614d2a4098fdfb8461b49abad7")
+		fmt.Println("Without a code, the account's code is fetched with the Clerk API key.")
 		os.Exit(1)
 	}
 
 	agentName := flag.Args()[0]
-	registrationCode := flag.Args()[1]
+	registrationCode := flag.Arg(1)
+	if registrationCode == "" {
+		code, err := fetchRegistrationCode()
+		if err != nil {
+			log.Fatalf("Failed to fetch registration code: %v", err)
+		}
+		registrationCode = code
+	}
 	agentDir := fmt.Sprintf("data/agents/%s", agentName)
 
 	logger := log.New(os.Stdout, fmt.Sprintf("[%s] ", agentName), log.LstdFlags)
@@ -133,7 +142,7 @@ func main() {
 	time.Sleep(2 * time.Second)
 
 	// Claim the registration code
-	logger.Printf("Claiming registration code: %s", registrationCode)
+	logger.Printf("Claiming registration code...")
 	if err := client.Claim(ctx, registrationCode); err != nil {
 		logger.Printf("❌ Claim failed: %v", err)
 		os.Exit(1)
@@ -144,4 +153,23 @@ func main() {
 
 	// Wait a moment for any additional messages
 	time.Sleep(3 * time.Second)
+}
+
+// fetchRegistrationCode reads the account's registration code through the
+// Clerk API key (SPACEMOLT_CLERK_API_KEY or the key file).
+func fetchRegistrationCode() (string, error) {
+	key, err := clerk.LoadKey()
+	if err != nil {
+		return "", fmt.Errorf("load clerk key: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	code, err := clerk.NewSource(key).RegistrationCode(ctx)
+	if err != nil {
+		return "", err
+	}
+	if code == "" {
+		return "", fmt.Errorf("clerk returned an empty registration code")
+	}
+	return code, nil
 }
