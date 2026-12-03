@@ -13,3 +13,5 @@ Live 2026-11-23 (engineer-1 package recovery, mission-learn fleet):
 - Script play_as one step at a time when the ship might still be moving; a failed autopilot leaves every later command running against the wrong place.
 
 Related: [[reference_pgrep_self_match_and_sole_member]], [[reference_secondment_overrides_are_removed_sets]].
+
+**Overmind SIGHUP guards (12-03, pilot renames):** a reload is REFUSED if it would empty the roster ("effective roster is EMPTY") or remove more than half the live workers ("would remove 6 of 7 ... >half"). Take agents out in batches of <= live/2 and check the overmind log for `REFUSING` right after the SIGHUP. Drained workers exit in well under a minute when idle. A ship can still be mid-jump after its worker exits — mutations then fail "mid-jump ... resubmit". The mb overmind puts `--fleet` before `--socket`; match `[b]in/overmind .*--socket <fleet>.sock`. Batch renames: `go run ./cmd/tools/rename-agents` (skips busy agents itself).
