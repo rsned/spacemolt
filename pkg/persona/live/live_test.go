@@ -239,6 +239,11 @@ func TestFleetFrozen(t *testing.T) {
 	if !e.r.FleetFrozen(ids, t0) {
 		t.Fatal("2 of 3 stale must be frozen")
 	}
+	// Exactly half of the ever-present pilots stale is not frozen.
+	e.pres("e", nil)
+	if e.r.FleetFrozen([]string{"a", "b", "c", "d", "e"}, t0) {
+		t.Fatal("2 of 4 stale (exactly half) must not be frozen")
+	}
 }
 
 // Newly enrolled pilots whose workers have never written presence do not make

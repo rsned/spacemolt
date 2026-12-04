@@ -1,6 +1,7 @@
 package wake
 
 import (
+	"slices"
 	"sort"
 	"time"
 
@@ -13,8 +14,9 @@ const (
 	// MaxHold is the longest a batch waits: its trigger is emitted at most
 	// MaxHold after the batch's first message, even while chat continues.
 	MaxHold = 4 * time.Minute
-	// MaxMessages is how many of a batch's newest messages a trigger carries;
-	// older ones are dropped and counted in Trigger.Omitted.
+	// MaxMessages is how many of a batch's messages a trigger carries: the
+	// most recent message addressing the pilot (if any) plus the newest
+	// others, in order. The rest are dropped and counted in Trigger.Omitted.
 	MaxMessages = 8
 )
 
@@ -31,7 +33,10 @@ type Coalescer struct {
 }
 
 type pend struct {
-	msgs        []mbox.Message
+	msgs []mbox.Message
+	// addr marks which of msgs address the pilot. A batch that ever held an
+	// addressing message is addressed: the most recent one is never trimmed.
+	addr        []bool
 	first, last time.Time
 	omitted     int
 }
@@ -51,10 +56,23 @@ func (c *Coalescer) Add(pilot string, m mbox.Message, now time.Time) {
 		p = &pend{first: now}
 		c.pending[pilot] = p
 	}
+	addressed := false
+	if c.Names != nil {
+		name, aka := c.Names(pilot)
+		addressed = Addresses(m.Content, name, aka)
+	}
 	p.msgs = append(p.msgs, m)
-	if n := len(p.msgs) - MaxMessages; n > 0 {
-		p.msgs = append(p.msgs[:0:0], p.msgs[n:]...)
-		p.omitted += n
+	p.addr = append(p.addr, addressed)
+	for len(p.msgs) > MaxMessages {
+		// Drop the oldest message, unless it is the most recent addressing
+		// one; then drop the next oldest.
+		drop := 0
+		if p.addr[0] && !slices.Contains(p.addr[1:], true) {
+			drop = 1
+		}
+		p.msgs = slices.Delete(p.msgs, drop, drop+1)
+		p.addr = slices.Delete(p.addr, drop, drop+1)
+		p.omitted++
 	}
 	p.last = now
 }
@@ -77,14 +95,8 @@ func (c *Coalescer) Due(now time.Time) []Trigger {
 			System: last.SystemID, POI: last.POIID,
 			Messages: p.msgs, Omitted: p.omitted, Outside: true,
 		}
-		if c.Names != nil {
-			name, aka := c.Names(pilot)
-			for _, m := range p.msgs {
-				if Addresses(m.Content, name, aka) {
-					t.Kind = KindAddressed
-					break
-				}
-			}
+		if slices.Contains(p.addr, true) {
+			t.Kind = KindAddressed
 		}
 		out = append(out, t)
 		delete(c.pending, pilot)

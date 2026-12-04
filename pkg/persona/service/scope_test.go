@@ -357,3 +357,48 @@ func TestTriggerTextAvoidsPOIIDs(t *testing.T) {
 		t.Fatalf("calls %+v", e.claude.calls)
 	}
 }
+
+// N1: with two addressing senders and a burst after them, the reply answers
+// the most recent addressing sender, and the trigger stays addressed.
+func TestAddressedSurvivesBurstAndAnswersLatest(t *testing.T) {
+	for _, tc := range []struct {
+		reply string
+		clean bool
+	}{{"Aye, Yolanda, over here then.", true}, {"Aye, Xander, hello to you.", false}} {
+		e := newEnv(t, ModeShadow)
+		e.claude.reply = tc.reply
+		e.tick(t0)
+		add := func(id, name, content string) {
+			e.box.msgs = append(e.box.msgs, mbox.Message{
+				ID: fmt.Sprintf("m%d", len(e.box.msgs)), Channel: "system", SenderID: id, Sender: name, Content: content,
+				TimestampUTC: e.now.Add(time.Second), IngestedAt: e.now.Add(time.Second), SystemID: "sol", POIID: "sol_station", Source: "push",
+			})
+		}
+		add("pid-x", "Xander", "Blackbeard, hello")
+		add("pid-y", "Yolanda", "Blackbeard, over here")
+		for i := range 4 {
+			add("pid-z", "Zed", fmt.Sprintf("chatter %d", i))
+		}
+		e.tick(t0.Add(30 * time.Second))
+		e.tick(t0.Add(30*time.Second + wake.MaxHold))
+		ds := e.decisions()
+		if len(ds) != 2 || ds[0].Trigger.Kind != "addressed" {
+			t.Fatalf("decisions %+v", ds)
+		}
+		if ds[0].WouldSend != tc.clean {
+			t.Fatalf("%q: would_send %v violations %v; the target must be Yolanda", tc.reply, ds[0].WouldSend, ds[0].Violations)
+		}
+	}
+	// A longer burst after the address keeps the trigger addressed.
+	e := newEnv(t, ModeCount)
+	e.tick(t0)
+	e.say("pid-y", "Yolanda", "Blackbeard, over here")
+	for i := range 10 {
+		e.say("pid-z", "Zed", fmt.Sprintf("chatter %d", i))
+	}
+	e.tick(t0.Add(30 * time.Second))
+	e.tick(t0.Add(30*time.Second + wake.MaxHold))
+	if p := e.status().Pilots[pilot]; p.CountsToday["addressed"] != 1 || p.CountsToday["ambient"] != 0 {
+		t.Fatalf("counts %+v", p.CountsToday)
+	}
+}

@@ -378,3 +378,64 @@ func TestCoalescerKeepsNewestMessages(t *testing.T) {
 		t.Fatalf("kept %q..%q, want the newest 22..29", tr.Messages[0].Content, tr.Messages[MaxMessages-1].Content)
 	}
 }
+
+func addressedBatch(t *testing.T, msgs []mbox.Message) Trigger {
+	t.Helper()
+	t0 := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	c := NewCoalescer(DefaultWindow)
+	c.Names = func(string) (string, []string) { return "pirate-8", []string{"Blackbeard"} }
+	for i, m := range msgs {
+		c.Add("pirate-8", m, t0.Add(time.Duration(i)*time.Second))
+	}
+	got := c.Due(t0.Add(MaxHold))
+	if len(got) != 1 {
+		t.Fatalf("got %d triggers", len(got))
+	}
+	return got[0]
+}
+
+func chatter(n int) []mbox.Message {
+	var out []mbox.Message
+	for i := range n {
+		out = append(out, mbox.Message{ID: fmt.Sprintf("c%d", i), Sender: "Crowd", Content: fmt.Sprintf("chatter %d", i)})
+	}
+	return out
+}
+
+// N1: an addressed message followed by more than MaxMessages others still
+// makes the trigger addressed and stays among the rendered messages.
+func TestCoalescerKeepsAddressedMessage(t *testing.T) {
+	msgs := append([]mbox.Message{{ID: "a", Sender: "Rando", Content: "Blackbeard, got fuel?"}}, chatter(10)...)
+	tr := addressedBatch(t, msgs)
+	if tr.Kind != KindAddressed || len(tr.Messages) != MaxMessages || tr.Omitted != 3 {
+		t.Fatalf("kind %s messages %d omitted %d, want addressed, %d, 3", tr.Kind, len(tr.Messages), tr.Omitted, MaxMessages)
+	}
+	var ids []string
+	for _, m := range tr.Messages {
+		ids = append(ids, m.ID)
+	}
+	if want := "a c3 c4 c5 c6 c7 c8 c9"; strings.Join(ids, " ") != want {
+		t.Fatalf("rendered %v, want %s (addressed message plus the newest others, in order)", ids, want)
+	}
+}
+
+// N1: of two addressing messages the most recent is kept; the older one may
+// be trimmed like any other.
+func TestCoalescerKeepsMostRecentAddressing(t *testing.T) {
+	msgs := []mbox.Message{
+		{ID: "x", Sender: "Xander", Content: "Blackbeard, hello"},
+		{ID: "y", Sender: "Yolanda", Content: "Blackbeard, over here"},
+	}
+	tr := addressedBatch(t, append(msgs, chatter(10)...))
+	if tr.Kind != KindAddressed || tr.Omitted != 4 || tr.Messages[0].ID != "y" || tr.Messages[len(tr.Messages)-1].ID != "c9" {
+		t.Fatalf("trigger %+v", tr)
+	}
+}
+
+// N1: a burst with no addressing message is trimmed to the newest, as before.
+func TestCoalescerAmbientBurstUnchanged(t *testing.T) {
+	tr := addressedBatch(t, chatter(11))
+	if tr.Kind != KindAmbient || tr.Omitted != 3 || tr.Messages[0].ID != "c3" || tr.Messages[MaxMessages-1].ID != "c10" {
+		t.Fatalf("trigger %+v", tr)
+	}
+}

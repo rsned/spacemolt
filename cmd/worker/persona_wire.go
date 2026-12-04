@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -69,7 +70,8 @@ type personaAlert struct {
 }
 
 // appendPersonaAlert appends msg to the alert log at path, stamped now. The
-// file holds private messages with raw sender ids, so it is kept 0600.
+// file holds private messages with raw sender ids, so it is kept 0600; an
+// error wrapping errAlertChmod means the alert was still written.
 func appendPersonaAlert(path string, msg serverapi.ChatMessage) error {
 	b, err := json.Marshal(personaAlert{
 		At:       time.Now().UTC(),
@@ -85,20 +87,25 @@ func appendPersonaAlert(path string, msg serverapi.ChatMessage) error {
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
 	}
-	// Tighten a file an older binary created 0644.
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("chmod %s: %w", path, err)
-	}
 	if _, err := f.Write(append(b, '\n')); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("append %s: %w", path, err)
 	}
+	// Tighten a file an older binary created 0644, after the alert is safely
+	// written: a failed chmod must not cost the alert.
+	chErr := f.Chmod(0o600)
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("close %s: %w", path, err)
 	}
+	if chErr != nil {
+		return fmt.Errorf("%w %s: %w", errAlertChmod, path, chErr)
+	}
 	return nil
 }
+
+// errAlertChmod marks an alert that was written but whose file could not be
+// tightened to 0600; the caller warns once rather than on every alert.
+var errAlertChmod = errors.New("alert written, but chmod 0600 failed on")
 
 // systemChangeDetector reports an arrival: the first system it sees only
 // primes it, and an empty system (state not yet known) is ignored.

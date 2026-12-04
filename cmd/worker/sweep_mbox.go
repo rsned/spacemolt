@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
@@ -95,10 +97,18 @@ func wireMbox(client *game.Client, d *worker.WorkerDispatch, agentID string, log
 // chatHandler is the chat push callback: store the message, raise an alert
 // when opts asks for alerts and the message is one, and log it.
 func chatHandler(ing *mbox.Ingester, opts mboxOptions, logger *log.Logger) func(serverapi.ChatMessage) {
+	var chmodWarned atomic.Bool
 	return func(msg serverapi.ChatMessage) {
 		ing.HandlePush(msg)
 		if opts.alertPath != "" && isPersonaAlert(msg) {
-			if err := appendPersonaAlert(opts.alertPath, msg); err != nil {
+			err := appendPersonaAlert(opts.alertPath, msg)
+			switch {
+			case errors.Is(err, errAlertChmod):
+				// The alert is written; say once that the file stays loose.
+				if chmodWarned.CompareAndSwap(false, true) {
+					logger.Printf("warning: persona alert: %v (logged once)", err)
+				}
+			case err != nil:
 				logger.Printf("warning: persona alert: %v", err)
 			}
 		}
