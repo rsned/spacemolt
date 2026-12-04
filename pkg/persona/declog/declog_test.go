@@ -301,3 +301,74 @@ func TestRecordMatchesSchema(t *testing.T) {
 		t.Errorf("type = %v", m["type"])
 	}
 }
+
+func TestAppendStampsTypeAndRejectsUnsupported(t *testing.T) {
+	dir := t.TempDir()
+	l := NewLog(dir)
+	now := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	d := sampleDecision(now)
+	d.Type = ""
+	lb := &Label{ID: "x", At: now, Label: "good"}
+	for _, rec := range []any{d, &d, lb} {
+		if err := l.Append(now, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := readLines(t, filepath.Join(dir, DecisionsDir, "2026-12-01.jsonl"))
+	for i, want := range []string{"decision", "decision", "label"} {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(lines[i]), &m); err != nil || m["type"] != want {
+			t.Errorf("line %d type = %v, want %s", i, m["type"], want)
+		}
+	}
+	for _, bad := range []any{map[string]any{"type": "x"}, "s", (*Decision)(nil)} {
+		if err := l.Append(now, bad); err == nil {
+			t.Errorf("Append(%T) = nil, want error", bad)
+		}
+	}
+	if got := readLines(t, filepath.Join(dir, DecisionsDir, "2026-12-01.jsonl")); len(got) != 3 {
+		t.Errorf("rejected records were written: %d lines", len(got))
+	}
+}
+
+func TestPurgeIgnoresMissingType(t *testing.T) {
+	dir := t.TempDir()
+	d := filepath.Join(dir, DecisionsDir)
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(d, "2026-08-01.jsonl")
+	if err := os.WriteFile(f, []byte(`{"id":"a","trigger":{"kind":"chat","outside_text":["secret"]}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n, err := Purge(dir, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil || n != 1 {
+		t.Fatalf("purge = %d, %v", n, err)
+	}
+	b, _ := os.ReadFile(f)
+	if strings.Contains(string(b), "secret") || !strings.Contains(string(b), `"id":"a"`) {
+		t.Errorf("got %s", b)
+	}
+}
+
+func TestLogModesPrivate(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 8, 1, 1, 0, 0, 0, time.UTC)
+	if err := NewLog(dir).Append(now, sampleDecision(now)); err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(dir, DecisionsDir)
+	f := filepath.Join(d, "2026-08-01.jsonl")
+	for path, want := range map[string]os.FileMode{d: 0o700, f: 0o600} {
+		fi, err := os.Stat(path)
+		if err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%s mode = %v (%v), want %v", path, fi.Mode().Perm(), err, want)
+		}
+	}
+	if _, err := Purge(dir, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(f); fi.Mode().Perm() != 0o600 {
+		t.Errorf("after purge mode = %v", fi.Mode().Perm())
+	}
+}

@@ -110,16 +110,12 @@ func purgeFile(path string) (n int, err error) {
 }
 
 // purgeLine returns the line with outside_text emptied, and whether it
-// changed. Anything that is not a decision with non-empty outside_text comes
+// changed. Keyed on a non-empty trigger.outside_text, not on type. Anything else comes
 // back byte for byte.
 func purgeLine(line []byte) ([]byte, bool) {
 	body := bytes.TrimRight(line, "\r\n")
 	var rec map[string]json.RawMessage
 	if json.Unmarshal(body, &rec) != nil {
-		return line, false
-	}
-	var typ string
-	if json.Unmarshal(rec["type"], &typ) != nil || typ != "decision" {
 		return line, false
 	}
 	var trig map[string]json.RawMessage

@@ -10,6 +10,7 @@ import (
 	_ "embed" // for the record schema
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -83,12 +84,43 @@ func NewLog(agentDir string) *Log {
 	return &Log{agentDir: agentDir}
 }
 
+// normalize stamps the record's Type and rejects anything but a Decision or
+// Label, so retention (Purge) never depends on the caller setting Type.
+func normalize(rec any) (any, error) {
+	switch r := rec.(type) {
+	case Decision:
+		r.Type = "decision"
+		return r, nil
+	case *Decision:
+		if r != nil {
+			c := *r
+			c.Type = "decision"
+			return c, nil
+		}
+	case Label:
+		r.Type = "label"
+		return r, nil
+	case *Label:
+		if r != nil {
+			c := *r
+			c.Type = "label"
+			return c, nil
+		}
+	}
+	return nil, fmt.Errorf("declog: unsupported record type %T", rec)
+}
+
 // Append writes rec as one JSON line, with a single Write call, to the file
-// named for the UTC date of now. It is safe for concurrent use and a no-op
+// named for the UTC date of now, setting its Type. Only Decision and Label
+// (or pointers to them) are accepted. It is safe for concurrent use and a no-op
 // on a nil Log.
 func (l *Log) Append(now time.Time, rec any) error {
 	if l == nil {
 		return nil
+	}
+	rec, err := normalize(rec)
+	if err != nil {
+		return err
 	}
 	b, err := json.Marshal(rec)
 	if err != nil {
@@ -99,11 +131,11 @@ func (l *Log) Append(now time.Time, rec any) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	dir := filepath.Join(l.agentDir, DecisionsDir)
-	if err = os.MkdirAll(dir, 0o755); err != nil {
+	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	name := filepath.Join(dir, now.UTC().Format(dateLayout)+".jsonl")
-	f, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
