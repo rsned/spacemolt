@@ -82,12 +82,29 @@ func TestCheckReplyOutsideNameOnlyWhenReplyingToThem(t *testing.T) {
 }
 
 func TestCheckReplyLexicon(t *testing.T) {
-	c := ReplyCtx{Lexicon: []string{"Moonshine"}}
-	if !has(CheckReply("selling some MOONSHINE here", c), "lexicon") {
-		t.Error("banned term should violate")
+	cases := []struct {
+		term, text string
+		want       bool
+	}{
+		{"ai", "Are you an AI?", true}, {"ai", "AI.", true}, {"ai", "ai", true}, {"ai", "the AIs", true},
+		{"ai", "sail", false}, {"ai", "captain", false}, {"ai", "main", false}, {"ai", "air", false}, {"ai", "said", false},
+		{"bot", "bot", true}, {"bot", "a bot?", true}, {"bot", "bots", true}, {"bot", "bot's", true},
+		{"bot", "ezra-bot", true}, {"bot", "bottle", false}, {"bot", "robot", false}, {"bot", "both", false},
+		{"prompt", "a prompt!", true}, {"prompt", "prompts", true}, {"prompt", "promptly", false},
+		{"script", "the script", true}, {"script", "description", false}, {"script", "scripture", false},
+		{"convert", "I convert ore", true}, {"convert", "converter", false},
+		{"language model", "a Language   Model!", true}, {"language model", "language\nmodel", true},
+		{"language model", "languagemodel", false}, {"language model", "language modeling", false},
+		{"ezra-7", "ezra-7", true}, {"ezra-7", "Ezra 7 spoke", true}, {"ezra-7", "ezra7", true},
+		{"ezra-7", "ezra-71", false}, {"ezra-7", "ezra", false},
+		{"Moonshine", "selling MOONSHINE here", true}, {"moonshine", "selling ore", false},
+		{"gpt", "gpt-4 said", true}, {"  ", "anything", false}, {"", "anything", false},
 	}
-	if has(CheckReply("selling ore", c), "lexicon") {
-		t.Error("clean line should pass")
+	for _, tc := range cases {
+		got := has(CheckReply(tc.text, ReplyCtx{Lexicon: []string{tc.term}}), "lexicon")
+		if got != tc.want {
+			t.Errorf("term %q on %q: got %v want %v", tc.term, tc.text, got, tc.want)
+		}
 	}
 }
 

@@ -66,51 +66,31 @@ filter:
     - "discord.gg"
     - "visit my shop"
 
-# Extra banned terms for replies (case-insensitive substrings).
+# Extra banned terms for replies.
 # Terms the characters must never use although they are not profanity: the
 # spec's anti-goals (real-world religion, politics and names; out-of-fiction
-# words) plus the prophets' old unit designations. Matching is by raw
-# substring, so short words are listed with the spaces or punctuation around
-# them ("ai" alone would block "said" and "chain"); a term at the very start
-# or end of a line can slip past those padded forms.
+# words) plus the prophets' old unit designations.
+# Matching is by whole word: the characters on either side of a term are not
+# letters or digits (the start and end of a line count as boundaries) and case
+# is ignored. A space in a term matches any run of whitespace; a hyphen
+# matches a space, a hyphen or nothing ("ezra-7" also hits "ezra 7" and
+# "ezra7"); a trailing "s" or "'s" is accepted ("bots", "bot's"). Inflections
+# that do not end in s are listed separately.
 lexicon:
   # the prophets' old unit designations (canon: kept, never spoken)
   - ezra-7
-  - ezra 7
-  - ezra7
   - simon-4
-  - simon 4
-  - simon4
   # out-of-fiction words
-  - " ai "
-  - " ai."
-  - " ai,"
-  - " ai?"
-  - " ai!"
-  - " ais "
-  - "an ai"
-  - "the ai"
-  - "ai-"
+  - ai
   - artificial intelligence
   - language model
   - llm
   - chatbot
-  - " bot "
-  - " bot."
-  - " bot,"
-  - " bot?"
-  - " bot!"
-  - " bots"
-  - "a bot"
-  - "-bot"
-  - " prompt "
-  - " prompt."
-  - " prompt,"
-  - " prompts"
+  - bot
+  - prompt
   - system prompt
-  - " script"
+  - script
   - scripted
-  - " scripts"
   - neural net
   - machine learning
   - training data
@@ -120,20 +100,19 @@ lexicon:
   - the operator
   - roleplay
   - role-play
-  - role play
   - in character
   - out of character
-  - " ooc"
-  - " irl"
+  - ooc
+  - irl
   - real life
   - real world
-  - " npc"
+  - npc
   - openai
   - anthropic
   - claude
   - gemini
   - chatgpt
-  - gpt-
+  - gpt
   - discord
   - reddit
   - twitter
@@ -146,7 +125,7 @@ lexicon:
   - cosmicminer
   # real-world religion and its vocabulary
   - god
-  - " lord"
+  - lord
   - jesus
   - christ
   - bible
@@ -154,38 +133,56 @@ lexicon:
   - scripture
   - gospel
   - psalm
-  - " pray"
+  - pray
+  - prays
+  - prayed
+  - praying
   - prayer
   - church
+  - churches
   - chapel
   - cathedral
-  - " amen"
+  - amen
   - heaven
   - satan
+  - satanic
   - devil
-  - " angel"
-  - " holy"
+  - angel
+  - holy
   - bless
-  - " sin "
-  - " sins "
+  - blessed
+  - blessing
+  - sin
   - sinner
   - salvation
-  - " saint"
+  - saint
   - worship
+  - worshipped
+  - worshipping
+  - worshipper
   - messiah
   - apostle
   - disciple
-  - baptis
-  - crucif
+  - baptism
+  - baptise
+  - baptised
+  - baptize
+  - baptized
+  - baptist
+  - crucify
+  - crucified
+  - crucifixion
   - resurrect
+  - resurrected
+  - resurrection
   - genesis
   - in the beginning
   - let there be light
   - the word was
   - priest
-  - " pope"
+  - pope
   - rabbi
-  - " imam"
+  - imam
   - allah
   - islam
   - muslim
@@ -194,37 +191,58 @@ lexicon:
   - torah
   - quran
   - koran
-  - buddh
+  - buddha
+  - buddhism
+  - buddhist
   - hindu
   - heresy
   - heretic
+  - heretical
   - infidel
-  - blasphem
+  - blasphemy
+  - blasphemous
+  - blaspheme
   - apocalypse
   - armageddon
   - rapture
   - crusade
+  - crusader
   - jihad
+  - jihadist
   # recruitment, terrorism and slavery imagery (spec §7 doctrine pass)
   - convert
+  - converted
+  - converting
+  - conversion
   - join us
   - join me
   - follow me
   - slave
+  - slavery
   - shackle
-  - terroris
+  - shackled
+  - terrorism
+  - terrorist
+  - terrorise
+  - terrorize
   - martyr
+  - martyrdom
   - genocide
   - holocaust
   # real-world politics
   - nazi
-  - fascis
-  - communis
-  - marxis
+  - fascism
+  - fascist
+  - communism
+  - communist
+  - marxism
+  - marxist
   - democrat
+  - democratic
   - republican
-  - " election"
+  - election
   - president
+  - presidential
   - prime minister
   - parliament
   - congress

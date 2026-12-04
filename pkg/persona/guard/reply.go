@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -35,7 +36,7 @@ type ReplyCtx struct {
 	OutsideTarget string   // sender name being replied to, or ""
 	OutsideNames  []string // names of outside players the line must not mention
 	Recent        []string // lines already sent, oldest first; the last 50 are compared
-	Lexicon       []string // banned terms, matched as case-insensitive substrings
+	Lexicon       []string // banned terms, matched as whole words (see lexiconRegexp)
 	Profanity     []string // extra profanity stems; DefaultProfanity always applies
 }
 
@@ -85,9 +86,9 @@ func CheckReply(text string, c ReplyCtx) []Violation {
 		}
 	}
 
-	low := strings.ToLower(text)
+	norm := normalize(text)
 	for _, term := range c.Lexicon {
-		if term != "" && strings.Contains(low, strings.ToLower(term)) {
+		if re := lexiconRegexp(term); re != nil && re.MatchString(norm) {
 			add("lexicon", "contains a banned term")
 			break
 		}
@@ -104,6 +105,47 @@ func CheckReply(text string, c ReplyCtx) []Violation {
 		}
 	}
 	return vs
+}
+
+var lexiconCache sync.Map // term -> *regexp.Regexp
+
+// lexiconRegexp compiles a lexicon term into a whole-word matcher: the
+// characters either side of a match are not letters or digits (text edges
+// count as boundaries); case, accents and full-width forms are folded; spaces
+// match any run of whitespace; a hyphen matches a space, a hyphen or nothing;
+// and a trailing "s" or "'s" is accepted. It returns nil for an empty term.
+func lexiconRegexp(term string) *regexp.Regexp {
+	if v, ok := lexiconCache.Load(term); ok {
+		re, _ := v.(*regexp.Regexp)
+		return re
+	}
+	t := strings.Trim(normalize(term), " \t-")
+	var re *regexp.Regexp
+	if t != "" {
+		var b strings.Builder
+		b.WriteString(`(?:^|[^\p{L}\p{N}])`)
+		inSep := false
+		for _, r := range t {
+			switch {
+			case r == '-' || unicode.IsSpace(r):
+				if !inSep {
+					if r == '-' {
+						b.WriteString(`[\s-]*`)
+					} else {
+						b.WriteString(`\s+`)
+					}
+				}
+				inSep = true
+				continue
+			}
+			inSep = false
+			b.WriteString(regexp.QuoteMeta(string(r)))
+		}
+		b.WriteString(`(?:['’]?s)?(?:$|[^\p{L}\p{N}])`)
+		re = regexp.MustCompile(b.String())
+	}
+	lexiconCache.Store(term, re)
+	return re
 }
 
 func hasShout(text string) bool {
