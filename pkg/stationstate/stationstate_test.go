@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -251,5 +252,34 @@ func TestEvaluate_DefenseBriefNamesShield(t *testing.T) {
 		if z.Zone == Defense && z.Brief != "30 dps · shield 12k" {
 			t.Fatalf("defense brief = %q", z.Brief)
 		}
+	}
+}
+
+// A combustor backlog only means jobs are queued waiting for tank room, so a
+// full tank with a backlog is healthy (Beid 12-03: 95% full read STRAINED).
+// The backlog is named only as the reason a LOW tank is not refilling.
+func TestEvaluate_CombustorBacklogFollowsTankLevel(t *testing.T) {
+	r := cj(t)
+	r.Facilities = append([]assets.FacilityRow(nil), r.Facilities...)
+	for i := range r.Facilities {
+		if r.Facilities[i].Type == "h2_fuel_combustor" {
+			r.Facilities[i].BacklogTicks = 3119
+		}
+	}
+
+	full := r
+	full.Base.FuelReserve, full.Base.FuelCapacity = 4762, 5000
+	if got := zone(t, Evaluate(full, true, now), Fuel); got.Severity != OK || len(got.Reasons) != 0 {
+		t.Errorf("95%% full + backlog = %v %q, want OK with no reasons", got.Severity, got.Reasons)
+	}
+
+	low := r
+	low.Base.FuelReserve, low.Base.FuelCapacity = 500, 5000
+	got := zone(t, Evaluate(low, true, now), Fuel)
+	if got.Severity != Critical {
+		t.Errorf("10%% + backlog = %v, want Critical", got.Severity)
+	}
+	if !slices.Contains(got.Reasons, "h2_fuel_combustor backlogged") {
+		t.Errorf("10%% + backlog reasons = %q, want the backlog named", got.Reasons)
 	}
 }

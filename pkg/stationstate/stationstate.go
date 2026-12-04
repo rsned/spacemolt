@@ -164,7 +164,10 @@ func Evaluate(r assets.StationReading, ok bool, now time.Time) Status {
 			fuel.raise(Strained, "fuel %.0f%% < %.0f%%", fuelPct, fuelStrainedPct)
 		}
 	}
-	if fuelBacklogged > 0 {
+	// A combustor backlog is jobs queued for tank room: normal while the tank
+	// is full. Name it only as the reason a low tank is not refilling (e.g. a
+	// power-throttled combustor); the tank level alone sets the severity.
+	if fuelBacklogged > 0 && b.FuelCapacity > 0 && fuelPct < fuelStrainedPct {
 		fuel.raise(Strained, "%s backlogged", h2Combustor)
 	}
 	fuel.Brief = fmt.Sprintf("%.0f%%", fuelPct)
