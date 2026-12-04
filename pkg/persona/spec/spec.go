@@ -3,10 +3,13 @@ package spec
 
 // Persona is one pilot's persona.yaml.
 type Persona struct {
-	ID            string            `yaml:"id"`
-	Enabled       bool              `yaml:"enabled"`
-	Archetype     string            `yaml:"archetype"`
-	Crew          string            `yaml:"crew"`
+	ID        string `yaml:"id"`
+	Enabled   bool   `yaml:"enabled"`
+	Archetype string `yaml:"archetype"`
+	Crew      string `yaml:"crew"`
+	// Doctrine optionally names a faith whose deck
+	// (<personas root>/doctrines/<faith>/deck.yaml) is rendered for the pilot.
+	Doctrine      string            `yaml:"doctrine"`
 	Prompt        Prompt            `yaml:"prompt"`
 	Relationships map[string]string `yaml:"relationships"`
 	Policy        Policy            `yaml:"policy"`

@@ -155,3 +155,33 @@ func TestCheckID(t *testing.T) {
 		t.Error("expected id problems")
 	}
 }
+
+func TestDoctrineFieldOptional(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir+"/x", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/x/persona.yaml", []byte("id: x\ndoctrine: spark\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := LoadPersona(dir, "x")
+	if err != nil || p.Doctrine != "spark" {
+		t.Fatalf("doctrine %q, err %v", p.Doctrine, err)
+	}
+	// Files without the field still load (pirate-1 has none).
+	if p, err := LoadPersona(agents, "pirate-1"); err != nil || p.Doctrine != "" {
+		t.Fatalf("pirate-1: doctrine %q err %v", p.Doctrine, err)
+	}
+}
+
+func TestCheckDoctrine(t *testing.T) {
+	if ps := CheckDoctrine(Persona{ID: "p"}, root); len(ps) != 0 {
+		t.Errorf("no doctrine flagged: %+v", ps)
+	}
+	if ps := CheckDoctrine(Persona{ID: "p", Doctrine: "spark"}, root); len(ps) != 0 {
+		t.Errorf("existing deck flagged: %+v", ps)
+	}
+	if !hasField(CheckDoctrine(Persona{ID: "p", Doctrine: "nosuchfaith"}, root), "doctrine") {
+		t.Error("missing deck not reported")
+	}
+}

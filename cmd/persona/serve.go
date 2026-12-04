@@ -32,6 +32,7 @@ func serve(mode string, args []string) int {
 		return 2
 	}
 	cfg.Mode = mode
+	cfg = cfg.ResolvePaths(*root)
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	deps, closeDeps, err := service.Open(cfg, *root, logger.Printf)
 	if err != nil {

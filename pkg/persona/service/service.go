@@ -77,6 +77,9 @@ func Run(ctx context.Context, cfg Config, deps Deps) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	if cfg.StatusPath == "" {
+		return errors.New("persona service: StatusPath is empty (use Config.ResolvePaths)")
+	}
 	if deps.Ticks == nil || deps.Clock == nil || deps.Resolver == nil || deps.OpenMbox == nil {
 		return errors.New("persona service: Deps needs Ticks, Clock, Resolver and OpenMbox")
 	}
@@ -206,6 +209,10 @@ func (s *service) tick(ctx context.Context) {
 	s.loadPersonas(pilots)
 
 	if s.d.Resolver.FleetFrozen(pilots, now) {
+		for _, id := range pilots {
+			ps := s.tally.pilot(id)
+			ps.Live, ps.Reason = false, "frozen"
+		}
 		s.writeStatus(now, true, pilots)
 		return
 	}
@@ -285,7 +292,7 @@ func (s *service) readChat(pilot string, now time.Time) {
 		s.logOnce("since:"+pilot+err.Error(), "persona: %s: read mbox: %v", pilot, err)
 		return
 	}
-	name, _ := s.names(pilot)
+	name, aka := s.names(pilot)
 	for _, m := range msgs {
 		if m.IngestedAt.After(s.cur.Mbox[pilot]) {
 			s.cur.Mbox[pilot] = m.IngestedAt
@@ -304,7 +311,9 @@ func (s *service) readChat(pilot string, now time.Time) {
 			}
 			continue
 		}
-		if guard.DoNotEngagePattern.MatchString(m.Content) {
+		// Only a message aimed at the pilot can ask us to go away; an
+		// ambient "stop by my shop" or "report the pirates" does not.
+		if wake.Addresses(m.Content, name, aka) && guard.DoNotEngagePattern.MatchString(m.Content) {
 			s.tally.drop(pilot, "do_not_engage")
 			if s.shadow() {
 				if err := s.d.Ledger.MarkDoNotEngage(s.d.Hasher.ID(m.SenderID), "asked to stop"); err != nil {
@@ -368,7 +377,7 @@ func (s *service) heartbeats(live map[string]bool, now time.Time) []wake.Trigger
 		p := s.pres[id]
 		out = append(out, wake.Trigger{
 			Kind: wake.KindHeartbeat, Pilot: id, At: now,
-			System: p.Status.System, POI: p.Status.POI,
+			System: p.SystemID, POI: p.POIID,
 		})
 	}
 	return out

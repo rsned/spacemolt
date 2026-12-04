@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -48,7 +49,8 @@ type Config struct {
 	LogRetainDays int
 }
 
-// DefaultConfig returns the built-in defaults.
+// DefaultConfig returns the built-in defaults. StatusPath and KnowledgeDB
+// are left empty: ResolvePaths places them under the data directory.
 func DefaultConfig() Config {
 	return Config{
 		Mode:          ModeCount,
@@ -61,8 +63,6 @@ func DefaultConfig() Config {
 		Prices:        budget.DefaultPrices(),
 		Ledger:        budget.DefaultLedgerConfig(),
 		Caps:          guard.DefaultCaps(),
-		KnowledgeDB:   "data/spacemolt-knowledge.db",
-		StatusPath:    "data/personas/persona-status.json",
 		LogRetainDays: 90,
 	}
 }
@@ -211,7 +211,8 @@ func LoadConfig(path string) (Config, error) {
 	return c, c.Validate()
 }
 
-// Validate checks the values the loop depends on.
+// Validate checks the values the loop depends on. Paths are not checked:
+// unset ones are filled by ResolvePaths.
 func (c Config) Validate() error {
 	switch {
 	case c.Mode != ModeCount && c.Mode != ModeShadow:
@@ -220,8 +221,19 @@ func (c Config) Validate() error {
 		return errors.New("persona config: tick, coalesce and heartbeat must be positive")
 	case c.LogRetainDays <= 0:
 		return errors.New("persona config: log_retain_days must be positive")
-	case c.StatusPath == "":
-		return errors.New("persona config: status_path is empty")
 	}
 	return nil
+}
+
+// ResolvePaths fills the unset paths under the data directory root:
+// StatusPath <root>/personas/persona-status.json and KnowledgeDB
+// <root>/spacemolt-knowledge.db. Paths set in the config are kept as given.
+func (c Config) ResolvePaths(root string) Config {
+	if c.StatusPath == "" {
+		c.StatusPath = filepath.Join(root, "personas", "persona-status.json")
+	}
+	if c.KnowledgeDB == "" {
+		c.KnowledgeDB = filepath.Join(root, "spacemolt-knowledge.db")
+	}
+	return c
 }

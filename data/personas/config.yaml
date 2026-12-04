@@ -7,9 +7,10 @@ tick: 30s       # loop period
 coalesce: 4m    # quiet window before a burst of chat becomes one trigger
 heartbeat: 3h   # per-pilot heartbeat trigger
 
-knowledge_db: data/spacemolt-knowledge.db   # opened read-only (kill triggers)
-status_path: data/personas/persona-status.json
-log_retain_days: 90                         # outside chat text purged after this
+# Paths default under --root (default "data"); set them only to override.
+# knowledge_db: <root>/spacemolt-knowledge.db        # opened read-only (kill triggers)
+# status_path: <root>/personas/persona-status.json
+log_retain_days: 90   # outside chat text purged after this
 
 # Acting tier per pilot id; "default" covers everyone else.
 acting:

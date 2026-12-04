@@ -84,6 +84,18 @@ func Lint(p Persona, c *Crew, arch map[string]Archetype, known func(agentID stri
 	return out
 }
 
+// CheckDoctrine reports a Problem when the persona names a doctrine whose
+// deck under root (the personas directory) does not load.
+func CheckDoctrine(p Persona, root string) []Problem {
+	if p.Doctrine == "" {
+		return nil
+	}
+	if _, err := LoadDoctrine(root, p.Doctrine); err != nil {
+		return []Problem{{Pilot: p.ID, Field: "doctrine", Msg: fmt.Sprintf("doctrine %q: %v", p.Doctrine, err)}}
+	}
+	return nil
+}
+
 // CheckID reports a Problem when a persona's id is empty or differs from the
 // directory (agent id) it was loaded from.
 func CheckID(p Persona, dirID string) []Problem {

@@ -59,6 +59,9 @@ func runLint(args []string) int {
 		for _, pr := range spec.CheckID(p, id) {
 			report(pr)
 		}
+		for _, pr := range spec.CheckDoctrine(p, personasDir) {
+			report(pr)
+		}
 		var crew *spec.Crew
 		if p.Crew != "" {
 			c, err := spec.LoadCrew(personasDir, p.Crew)

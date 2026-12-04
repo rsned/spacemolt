@@ -84,10 +84,11 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 		s.tally.drop(t.Pilot, drop)
 		return
 	}
-	// Where the trigger happened; fall back to where the pilot is now.
+	// Where the trigger happened, as game ids; fall back to where the pilot
+	// is now. Status.System is a display name and is never compared.
 	baseSys, basePOI := t.System, t.POI
 	if baseSys == "" {
-		baseSys, basePOI = pres.Status.System, pres.Status.POI
+		baseSys, basePOI = pres.SystemID, pres.POIID
 	}
 	if moved(baseSys, basePOI, pres) {
 		s.tally.drop(t.Pilot, "moved")
@@ -106,6 +107,7 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 	in := render.Input{
 		Persona:    *p,
 		Crew:       s.crew(p),
+		Doctrine:   s.doctrine(p),
 		Situation:  s.situation(t.Pilot, pres),
 		Trigger:    pl.trigger,
 		Candidates: pl.candidates,
@@ -293,7 +295,7 @@ func (s *service) plan(t wake.Trigger, p *spec.Persona, pres presence.Presence) 
 			return plan{}, "not_docked"
 		case onHunt(st.StandingBehavior, st.Activity):
 			return plan{}, "on_hunt"
-		case st.POI == "":
+		case pres.POIID == "":
 			return plan{}, "no_station"
 		}
 		text := fmt.Sprintf("Some quiet time has passed. You are docked at %s.", st.POI)
@@ -302,7 +304,7 @@ func (s *service) plan(t wake.Trigger, p *spec.Persona, pres presence.Presence) 
 		}
 		return plan{
 			contract:   render.ContractChoice,
-			candidates: []string{choiceNone, restAtPrefix + st.POI},
+			candidates: []string{choiceNone, restAtPrefix + pres.POIID},
 			trigger:    text, rec: rec,
 		}, ""
 	case wake.KindKill:
@@ -409,28 +411,16 @@ func (s *service) onTopic(p *spec.Persona, msgs []mbox.Message) bool {
 	return false
 }
 
-// clean mirrors render's sanitising of quoted text for strings placed outside
-// the quoted trigger: control characters become spaces, whitespace runs
-// collapse, and the renderer's <<< >>> delimiters are neutralised.
-func clean(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	s = strings.ReplaceAll(s, "<<<", "\u2039\u2039\u2039")
-	return strings.ReplaceAll(s, ">>>", "\u203a\u203a\u203a")
-}
-
 func onHunt(behavior, activity string) bool {
 	return strings.Contains(strings.ToLower(behavior), "hunt") ||
 		strings.Contains(strings.ToLower(activity), "hunt")
 }
 
+// moved compares the trigger's location ids with the pilot's presence ids.
+// An empty id on either side counts as moved (fail closed).
 func moved(system, poi string, cur presence.Presence) bool {
-	return (system != "" && cur.Status.System != system) || (poi != "" && cur.Status.POI != poi)
+	return system == "" || cur.SystemID == "" || cur.SystemID != system ||
+		poi == "" || cur.POIID == "" || cur.POIID != poi
 }
 
 func (s *service) nameFor(agentID string) string {
@@ -452,15 +442,26 @@ func (s *service) crew(p *spec.Persona) *spec.Crew {
 	return &c
 }
 
+func (s *service) doctrine(p *spec.Persona) *spec.Doctrine {
+	if p.Doctrine == "" {
+		return nil
+	}
+	d, err := spec.LoadDoctrine(s.d.personasDir(), p.Doctrine)
+	if err != nil {
+		s.logOnce("doctrine:"+p.Doctrine, "persona: doctrine %s: %v", p.Doctrine, err)
+		return nil
+	}
+	return &d
+}
+
 // situation describes the pilot from its presence file (our own worker's
-// data). Present lists the other live pilots in the same system. System and
-// POI ids can carry player-chosen station names, so every free-text field is
-// cleaned the way render cleans the trigger.
+// data). Present lists the other live pilots in the same system. render
+// sanitises these fields (they can carry player-chosen station names).
 func (s *service) situation(pilot string, pres presence.Presence) render.Situation {
 	st := pres.Status
 	sit := render.Situation{
-		System: clean(st.System), POI: clean(st.POI), Docked: st.Docked,
-		ShipClass: clean(st.ShipClass), Activity: clean(st.Activity),
+		System: st.System, POI: st.POI, Docked: st.Docked,
+		ShipClass: st.ShipClass, Activity: st.Activity,
 	}
 	for id, o := range s.pres {
 		if id != pilot && o.Status.System != "" && o.Status.System == st.System {

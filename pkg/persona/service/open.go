@@ -19,7 +19,8 @@ import (
 	"github.com/rsned/spacemolt/pkg/persona/model"
 )
 
-// Open builds the production Deps for cfg under the data directory root
+// Open builds the production Deps for cfg (paths resolved with
+// cfg.ResolvePaths(root)) under the data directory root
 // (agents in root/agents, persona state in root/personas, fleet status in
 // root/overmind). Ticks is left nil for the caller to set. Count mode opens
 // no ledger, salt or model. In shadow mode a tier whose API key env var or
@@ -29,6 +30,7 @@ func Open(cfg Config, root string, logf func(string, ...any)) (Deps, func() erro
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
+	cfg = cfg.ResolvePaths(root)
 	agents := filepath.Join(root, "agents")
 	personas := filepath.Join(root, "personas")
 	var closers []func() error

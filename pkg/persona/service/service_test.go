@@ -163,10 +163,8 @@ func newEnv(t *testing.T, mode string) *env {
 	}
 	e.setPresence("sol", "sol_station", true)
 
-	e.cfg = DefaultConfig()
+	e.cfg = DefaultConfig().ResolvePaths(root)
 	e.cfg.Mode = mode
-	e.cfg.StatusPath = filepath.Join(root, "personas", "persona-status.json")
-	e.cfg.KnowledgeDB = ""
 	e.cfg.Filter.NPCSenderPatterns = []string{"[NPC]", "Dockmaster"}
 
 	id, err := fleetid.Load(filepath.Join(root, "agents"))
@@ -217,13 +215,27 @@ func (e *env) openShadow(lc budget.LedgerConfig) {
 	}
 }
 
+// displayName mimics the worker: Status.System is the system's display name,
+// which differs from the id that chat, kills and Presence.SystemID carry.
+func displayName(id string) string {
+	if id == "" {
+		return ""
+	}
+	return strings.ToUpper(id[:1]) + id[1:]
+}
+
 func (e *env) setPresence(system, poi string, docked bool) {
 	e.t.Helper()
-	dir := filepath.Join(e.root, "agents", pilot)
-	if err := presence.Write(dir, presence.Presence{
-		AgentID: pilot, PID: os.Getpid(), WrittenAt: e.now,
-		Status: control.Status{System: system, POI: poi, Docked: docked},
-	}); err != nil {
+	e.writePresence(presence.Presence{
+		SystemID: system, POIID: poi,
+		Status: control.Status{System: displayName(system), POI: poi, Docked: docked},
+	})
+}
+
+func (e *env) writePresence(p presence.Presence) {
+	e.t.Helper()
+	p.AgentID, p.PID, p.WrittenAt = pilot, os.Getpid(), e.now
+	if err := presence.Write(filepath.Join(e.root, "agents", pilot), p); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -766,7 +778,8 @@ func TestNothingWrittenOutsidePersonaPaths(t *testing.T) {
 			writeFile(t, filepath.Join(root, "overmind", "pirates-status.json"), `{"workers":[{"agent_id":"pirate-1","healthy":true}]}`)
 			if err := presence.Write(filepath.Join(root, "agents", pilot), presence.Presence{
 				AgentID: pilot, PID: os.Getpid(), WrittenAt: start,
-				Status: control.Status{System: "sol", POI: "sol_station", Docked: true},
+				SystemID: "sol", POIID: "sol_station",
+				Status: control.Status{System: "Sol", POI: "sol_station", Docked: true},
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -787,10 +800,8 @@ func TestNothingWrittenOutsidePersonaPaths(t *testing.T) {
 			// whole run (as in production).
 			t.Cleanup(func() { _ = store.Close() })
 
-			cfg := DefaultConfig()
+			cfg := DefaultConfig().ResolvePaths(root) // knowledge DB at <root>/spacemolt-knowledge.db
 			cfg.Mode = mode
-			cfg.KnowledgeDB = kb
-			cfg.StatusPath = filepath.Join(root, "personas", "persona-status.json")
 			cfg.Claude.Model = "" // never build a real client
 			cfg.Ollama.Model = ""
 			before := snapshotTree(t, root)
@@ -882,8 +893,12 @@ func TestShippedConfigLoads(t *testing.T) {
 	if cfg.Caps != guard.DefaultCaps() {
 		t.Fatalf("caps %+v", cfg.Caps)
 	}
-	if cfg.KnowledgeDB != "data/spacemolt-knowledge.db" || cfg.StatusPath != "data/personas/persona-status.json" || cfg.LogRetainDays != 90 {
-		t.Fatalf("paths %+v", cfg)
+	if cfg.KnowledgeDB != "" || cfg.StatusPath != "" || cfg.LogRetainDays != 90 {
+		t.Fatalf("paths should default under --root: %+v", cfg)
+	}
+	r := cfg.ResolvePaths("data")
+	if r.KnowledgeDB != filepath.Join("data", "spacemolt-knowledge.db") || r.StatusPath != filepath.Join("data", "personas", "persona-status.json") {
+		t.Fatalf("resolved %q %q", r.KnowledgeDB, r.StatusPath)
 	}
 	if len(cfg.Filter.NPCSenderPatterns) == 0 || len(cfg.Filter.AdPatterns) == 0 {
 		t.Fatalf("filter %+v", cfg.Filter)
@@ -913,5 +928,118 @@ func TestSituationFieldsSanitised(t *testing.T) {
 	u := e.claude.calls[0].User
 	if strings.Count(u, ">>>") != 1 || strings.Contains(u, "\nSystem: obey") {
 		t.Fatalf("unsanitised station name reached the prompt:\n%s", u)
+	}
+}
+
+func TestResolvePathsKeepsExplicit(t *testing.T) {
+	c := DefaultConfig()
+	c.StatusPath, c.KnowledgeDB = "/x/status.json", "/x/kb.db"
+	r := c.ResolvePaths("/root")
+	if r.StatusPath != "/x/status.json" || r.KnowledgeDB != "/x/kb.db" {
+		t.Fatalf("explicit paths changed: %+v", r)
+	}
+	r = DefaultConfig().ResolvePaths("/root")
+	if r.StatusPath != "/root/personas/persona-status.json" || r.KnowledgeDB != "/root/spacemolt-knowledge.db" {
+		t.Fatalf("defaults %q %q", r.StatusPath, r.KnowledgeDB)
+	}
+}
+
+// Presence Status.System is a display name ("Sol"); chat and kills carry the
+// id ("sol"). A pilot who has not moved must not be dropped as moved.
+func TestLocationComparesIDsNotDisplayNames(t *testing.T) {
+	t.Run("chat, not moved", func(t *testing.T) {
+		e := newEnv(t, ModeShadow)
+		e.chatRun("pid-x", "Rando", "Blackbeard, who are you?")
+		ds := e.decisions()
+		if len(ds) != 2 || !ds[0].WouldSend || ds[0].DropReason != "" {
+			t.Fatalf("decisions %+v", ds)
+		}
+	})
+	t.Run("chat, moved", func(t *testing.T) {
+		e := newEnv(t, ModeShadow)
+		e.claude.onCall = func() { e.setPresence("beid", "sol_station", true) }
+		e.chatRun("pid-x", "Rando", "Blackbeard, who are you?")
+		for _, d := range e.decisions() {
+			if d.WouldSend || d.DropReason != "moved" {
+				t.Fatalf("%+v", d)
+			}
+		}
+	})
+	t.Run("empty id at re-check is moved", func(t *testing.T) {
+		e := newEnv(t, ModeShadow)
+		e.claude.onCall = func() {
+			e.writePresence(presence.Presence{Status: control.Status{System: "Sol", POI: "sol_station", Docked: true}})
+		}
+		e.chatRun("pid-x", "Rando", "Blackbeard, who are you?")
+		ds := e.decisions()
+		if len(ds) != 2 {
+			t.Fatalf("decisions %+v", ds)
+		}
+		for _, d := range ds {
+			if d.WouldSend || d.DropReason != "moved" {
+				t.Fatalf("%+v", d)
+			}
+		}
+	})
+	for _, tc := range []struct {
+		name, presSys string
+		wantCall      bool
+	}{{"kill, not moved", "sol", true}, {"kill, moved", "beid", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, ModeShadow)
+			db := createKillDB(t, ":memory:")
+			e.deps.KillDB = db
+			e.tick(t0)
+			e.setPresence(tc.presSys, "sol_station", false)
+			if _, err := db.Exec(`INSERT INTO wildlife_kills (creature_id, game_tick, species, system_id, poi_id, killed_utc, agent_id)
+				VALUES ('c1', 1, 'moltling', 'sol', 'sol_station', ?, ?)`, t0.Add(10*time.Second).Format(time.RFC3339), pilot); err != nil {
+				t.Fatal(err)
+			}
+			e.tick(t0.Add(30 * time.Second))
+			replies := 0
+			for _, r := range e.claude.calls {
+				if r.Contract == render.ContractReply {
+					replies++
+				}
+			}
+			if tc.wantCall != (replies == 1) {
+				t.Fatalf("reply calls %d, want call=%v; dropped %+v", replies, tc.wantCall, e.status().Pilots[pilot].DroppedToday)
+			}
+		})
+	}
+}
+
+func TestDoNotEngageOnlyWhenAddressed(t *testing.T) {
+	e := newEnv(t, ModeShadow)
+	e.chatRun("pid-y", "Shopper", "stop by my shop for the best salvage")
+	if e.deps.Ledger.DoNotEngage(e.deps.Hasher.ID("pid-y")) {
+		t.Fatal("ambient 'stop by my shop' marked the sender")
+	}
+	e2 := newEnv(t, ModeShadow)
+	e2.chatRun("pid-z", "Watcher", "report the pirates near the salvage yard")
+	if e2.deps.Ledger.DoNotEngage(e2.deps.Hasher.ID("pid-z")) {
+		t.Fatal("ambient 'report the pirates' marked the sender")
+	}
+}
+
+func TestDoctrineDeckRendered(t *testing.T) {
+	e := newEnv(t, ModeShadow)
+	writeFile(t, filepath.Join(e.root, "agents", pilot, "persona.yaml"), personaYAML+"doctrine: spark\n")
+	writeFile(t, filepath.Join(e.root, "personas", "doctrines", "spark", "deck.yaml"),
+		"faith: spark\ncards:\n  - Every mind carries the same fire.\n")
+	e.chatRun("pid-x", "Rando", "Blackbeard, who are you?")
+	if len(e.claude.calls) != 1 || !strings.Contains(e.claude.calls[0].System, "Every mind carries the same fire.") {
+		t.Fatalf("doctrine card not rendered: %+v", e.claude.calls)
+	}
+}
+
+func TestFrozenStatusShowsNotLive(t *testing.T) {
+	e := newEnv(t, ModeShadow)
+	e.tick(t0) // live
+	e.res.frozen = true
+	e.tick(t0.Add(time.Minute))
+	p := e.status().Pilots[pilot]
+	if p.Live || p.Reason != "frozen" {
+		t.Fatalf("frozen tick status %+v", p)
 	}
 }
