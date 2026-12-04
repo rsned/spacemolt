@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -51,6 +52,7 @@ const (
 	KindUnreadable  = "unreadable"
 	KindProcess     = "process"
 	KindCredit      = "credit"
+	KindPersona     = "persona"
 )
 
 // Credit-request alert thresholds.
@@ -289,4 +291,35 @@ func ReadCreditAlerts(queuePath string, now time.Time) (alerts []Alert, errs []e
 	}
 
 	return append(alerts, halt...), errs
+}
+
+// PersonaAlerts reports a persona service that has stopped writing its status
+// file. The service rewrites persona-status.json on every tick (30 s by
+// default, frozen ticks included), so a written_at older than staleAfter
+// means the loop is dead or wedged. An absent file is NOT an alert: it means
+// the service has never been started on this host, and a watcher that cries
+// about an optional daemon gets muted. A present but unreadable file is.
+func PersonaAlerts(path string, staleAfter time.Duration, now time.Time) []Alert {
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return []Alert{{Fleet: "persona", Kind: KindPersona,
+			Message: fmt.Sprintf("status file unreadable: %v", err)}}
+	}
+	var st struct {
+		WrittenAt time.Time `json:"written_at"`
+	}
+	if err := json.Unmarshal(b, &st); err != nil || st.WrittenAt.IsZero() {
+		return []Alert{{Fleet: "persona", Kind: KindPersona,
+			Message: fmt.Sprintf("status file has no readable written_at (%s)", path)}}
+	}
+	if age := now.Sub(st.WrittenAt); age > staleAfter {
+		return []Alert{{Fleet: "persona", Kind: KindPersona,
+			Message: fmt.Sprintf("status not rewritten for %s (written_at %s) — is cmd/persona running?",
+				age.Round(time.Second), st.WrittenAt.Local().Format("15:04:05"))}}
+	}
+
+	return nil
 }

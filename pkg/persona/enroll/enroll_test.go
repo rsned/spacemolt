@@ -45,3 +45,27 @@ func TestLoadBadYAML(t *testing.T) {
 		t.Fatal("expected error for malformed yaml")
 	}
 }
+
+func TestLoadShippedEmptyList(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "enrolled.yaml")
+	if err := os.WriteFile(p, []byte("# comment\npilots: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(e.Pilots) != 0 || e.Has("prophet-1") {
+		t.Fatalf("expected empty enrollment, got %+v", e)
+	}
+}
+
+func TestShippedEnrolledFileIsEmpty(t *testing.T) {
+	e, err := Load(filepath.Join("..", "..", "..", DefaultPath))
+	if err != nil {
+		t.Fatalf("Load shipped file: %v", err)
+	}
+	if len(e.Pilots) != 0 {
+		t.Fatalf("shipped enrolled.yaml must list no pilots until the operator enrols them, got %v", e.Pilots)
+	}
+}

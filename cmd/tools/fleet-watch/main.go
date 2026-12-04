@@ -43,6 +43,8 @@ func main() {
 	once := flag.Bool("once", false, "run a single pass and exit (for cron or a manual check)")
 	fleetList := flag.String("fleets", "", "comma-separated fleets to watch (default: those with a running overmind)")
 	creditRequests := flag.String("credit-requests", filepath.Join("data", "overmind", "credit-requests.json"), "credit-request queue file (the history file is read from the same directory; empty disables)")
+	personaStatus := flag.String("persona-status", filepath.Join("data", "personas", "persona-status.json"), "persona service status file; alert when it exists but is stale (absent = not watched; empty disables)")
+	personaStale := flag.Duration("persona-stale", 10*time.Minute, "alert when the persona status file has not been rewritten this long (the service writes it every 30 s tick)")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "[fleet-watch] ", log.LstdFlags)
@@ -68,17 +70,19 @@ func main() {
 	logger.Printf("watching fleets: %s", strings.Join(watch, ", "))
 
 	w := &watcher{
-		fleets:     watch,
-		logsDir:    *logsDir,
-		stale:      *stale,
-		statusPath: *statusPath,
-		alertFile:  af,
-		notify:     *notify,
-		minWorkers: *minWorkers,
-		creditPath: *creditRequests,
-		logger:     logger,
-		prevUnrec:  map[string]int{},
-		firing:     map[string]string{},
+		fleets:       watch,
+		logsDir:      *logsDir,
+		stale:        *stale,
+		statusPath:   *statusPath,
+		alertFile:    af,
+		notify:       *notify,
+		minWorkers:   *minWorkers,
+		creditPath:   *creditRequests,
+		personaPath:  *personaStatus,
+		personaStale: *personaStale,
+		logger:       logger,
+		prevUnrec:    map[string]int{},
+		firing:       map[string]string{},
 	}
 
 	if *once {
@@ -113,7 +117,10 @@ type watcher struct {
 	notify     bool
 	minWorkers int
 	creditPath string
-	logger     *log.Logger
+	// personaPath is the persona service's status file ("" = unwatched).
+	personaPath  string
+	personaStale time.Duration
+	logger       *log.Logger
 
 	prevUnrec map[string]int
 	// firing maps an active alert's "fleet/kind" key to its kind, so a
@@ -170,6 +177,10 @@ func (w *watcher) pass() {
 			w.logger.Printf("%v", err)
 		}
 		alerts = append(alerts, creditAlerts...)
+	}
+
+	if w.personaPath != "" {
+		alerts = append(alerts, PersonaAlerts(w.personaPath, w.personaStale, now)...)
 	}
 
 	snap := snapshot{

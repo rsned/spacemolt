@@ -1092,3 +1092,16 @@ func TestShadowRequestMatchesBuildRequest(t *testing.T) {
 		t.Fatalf("shadow request differs from BuildRequest:\n--- got\n%s\n%s\n--- want\n%s\n%s", got.System, got.User, want.System, want.User)
 	}
 }
+
+func TestZeroPilotsRunsAndWritesStatus(t *testing.T) {
+	for _, mode := range []string{ModeCount, ModeShadow} {
+		e := newEnv(t, mode)
+		writeFile(t, filepath.Join(e.root, "personas", "enrolled.yaml"), "pilots: []\n")
+		e.tick(t0.Add(time.Minute))
+		e.noModelCalls()
+		st := e.status()
+		if len(st.Pilots) != 0 || st.Frozen || st.Mode != mode {
+			t.Fatalf("%s: status with no pilots: %+v", mode, st)
+		}
+	}
+}
