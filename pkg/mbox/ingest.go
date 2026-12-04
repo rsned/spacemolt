@@ -21,6 +21,9 @@ type Ingester struct {
 
 	blockMu   sync.RWMutex
 	blocklist *Blocklist
+
+	locMu   sync.RWMutex
+	locator func() (systemID, poiID string)
 }
 
 // NewIngester creates an Ingester backed by the given Store.
@@ -38,6 +41,25 @@ func (ing *Ingester) SetSelfID(id string) {
 	ing.selfMu.Lock()
 	ing.selfID = id
 	ing.selfMu.Unlock()
+}
+
+// SetLocator registers a function returning the agent's current system and
+// POI ids; it is called at ingest time to stamp each stored message. Pass nil
+// to disable.
+func (ing *Ingester) SetLocator(f func() (systemID, poiID string)) {
+	ing.locMu.Lock()
+	ing.locator = f
+	ing.locMu.Unlock()
+}
+
+// stamp fills the message's location from the locator, if set.
+func (ing *Ingester) stamp(m *Message) {
+	ing.locMu.RLock()
+	f := ing.locator
+	ing.locMu.RUnlock()
+	if f != nil {
+		m.SystemID, m.POIID = f()
+	}
 }
 
 // SetBlocklist attaches a spam blocklist. Incoming messages whose sender_id or
@@ -212,6 +234,7 @@ func (ing *Ingester) backfillChannel(ctx context.Context, client BackfillClient,
 				msg.Channel = channel
 			}
 
+			ing.stamp(&msg)
 			inserted, err := ing.store.Ingest(msg)
 			if err != nil {
 				return cr, fmt.Errorf("ingest: %w", err)
@@ -267,6 +290,7 @@ func (ing *Ingester) HandleEvent(typ string, payload map[string]any) {
 		TimestampUTC: now,
 		Source:       "push",
 	}
+	ing.stamp(&m)
 	if _, err := ing.store.Ingest(m); err != nil {
 		ing.logger.Printf("event ingest error: %v", err)
 	}
@@ -311,6 +335,7 @@ func (ing *Ingester) ingestAPI(msg serverapi.ChatMessage, source string) {
 		now := time.Now().UTC()
 		m.SpamAt = &now
 	}
+	ing.stamp(&m)
 	if _, err := ing.store.Ingest(m); err != nil {
 		ing.logger.Printf("%s ingest error: %v", effectiveSource, err)
 	}

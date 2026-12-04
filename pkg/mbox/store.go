@@ -13,6 +13,14 @@ import (
 
 const timeFormat = time.RFC3339Nano
 
+// ingestedFormat is a fixed-width RFC3339 layout (nanoseconds never trimmed)
+// so ingested_at values compare correctly as strings; it still parses with
+// timeFormat.
+const ingestedFormat = "2006-01-02T15:04:05.000000000Z07:00"
+
+// minSchemaVersion is the schema a read-only opener requires.
+const minSchemaVersion = 5
+
 // Store is a SQLite-backed message store for a single agent's inbox.
 type Store struct {
 	db *sql.DB
@@ -25,7 +33,7 @@ func Open(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("mbox: create dir: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", dbPath+"?_busy_timeout=5000")
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("mbox: open db: %w", err)
 	}
@@ -41,6 +49,26 @@ func Open(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("mbox: migrate: %w", err)
 	}
 	return s, nil
+}
+
+// OpenReadOnly opens an existing mbox database without write access and
+// without running migrations. It fails if the schema is older than the one
+// this package expects, since only a writer can migrate it.
+func OpenReadOnly(dbPath string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, fmt.Errorf("mbox: open db read-only: %w", err)
+	}
+	var current int
+	if err := db.QueryRow("SELECT COALESCE(MAX(version), 0) FROM schema_version").Scan(&current); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("mbox: read schema version of %s: %w", dbPath, err)
+	}
+	if current < minSchemaVersion {
+		_ = db.Close()
+		return nil, fmt.Errorf("mbox: %s is schema v%d; a worker with persona ingest must open it first", dbPath, current)
+	}
+	return &Store{db: db}, nil
 }
 
 // Close releases the database connection.
@@ -101,6 +129,9 @@ func (s *Store) migrate() error {
 		`ALTER TABLE messages ADD COLUMN empire_official INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE messages ADD COLUMN spam_at TEXT;
 		CREATE INDEX idx_messages_spam ON messages(timestamp_utc DESC) WHERE spam_at IS NOT NULL;`,
+		`ALTER TABLE messages ADD COLUMN system_id TEXT;
+		ALTER TABLE messages ADD COLUMN poi_id TEXT;
+		CREATE INDEX idx_messages_ingested ON messages(ingested_at);`,
 	}
 
 	for i, ddl := range migrations {
@@ -137,6 +168,10 @@ type Message struct {
 	// UnreadCounts), like soft-deleted ones.
 	SpamAt *time.Time
 	Source string
+	// SystemID and POIID record where the agent was when the message was
+	// ingested (empty when unknown).
+	SystemID string
+	POIID    string
 	// EmpireOfficial is true when the server delivered this message through
 	// the verified empire-leadership pipeline or from an empire NPC. When
 	// set, SenderID is the empire's own ID. Use it to detect player
@@ -170,11 +205,11 @@ type scanner interface {
 // Ingest stores a message in the database. It returns (true, nil) if the
 // message was newly inserted, or (false, nil) if the ID already existed.
 func (s *Store) Ingest(msg Message) (bool, error) {
-	now := time.Now().UTC().Format(timeFormat)
+	now := time.Now().UTC().Format(ingestedFormat)
 	res, err := s.db.Exec(
 		`INSERT OR IGNORE INTO messages
-			(id, channel, sender_id, sender, content, target_id, target_name, timestamp_utc, ingested_at, source, empire_official, spam_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(id, channel, sender_id, sender, content, target_id, target_name, timestamp_utc, ingested_at, source, empire_official, spam_at, system_id, poi_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		msg.ID,
 		msg.Channel,
 		msg.SenderID,
@@ -187,6 +222,8 @@ func (s *Store) Ingest(msg Message) (bool, error) {
 		msg.Source,
 		boolToInt(msg.EmpireOfficial),
 		nullableTime(msg.SpamAt),
+		nullableString(msg.SystemID),
+		nullableString(msg.POIID),
 	)
 	if err != nil {
 		return false, fmt.Errorf("mbox: ingest: %w", err)
@@ -207,7 +244,7 @@ func (s *Store) List(q Query) ([]Message, error) {
 	}
 
 	where, args := buildWhere(q)
-	query := "SELECT id, channel, sender_id, sender, content, target_id, target_name, timestamp_utc, ingested_at, read_at, deleted_at, source, empire_official, spam_at FROM messages"
+	query := "SELECT id, channel, sender_id, sender, content, target_id, target_name, timestamp_utc, ingested_at, read_at, deleted_at, source, empire_official, spam_at, system_id, poi_id FROM messages"
 	if where != "" {
 		query += " WHERE " + where
 	}
@@ -232,7 +269,7 @@ func (s *Store) List(q Query) ([]Message, error) {
 // them should check the returned Message.DeletedAt field.
 func (s *Store) Get(id string) (*Message, error) {
 	row := s.db.QueryRow(
-		"SELECT id, channel, sender_id, sender, content, target_id, target_name, timestamp_utc, ingested_at, read_at, deleted_at, source, empire_official, spam_at FROM messages WHERE id = ?",
+		"SELECT id, channel, sender_id, sender, content, target_id, target_name, timestamp_utc, ingested_at, read_at, deleted_at, source, empire_official, spam_at, system_id, poi_id FROM messages WHERE id = ?",
 		id,
 	)
 	msg, err := scanRow(row)
@@ -254,7 +291,7 @@ func (s *Store) GetByPrefix(prefix string) (*Message, error) {
 		return nil, fmt.Errorf("mbox: empty prefix")
 	}
 	rows, err := s.db.Query(
-		"SELECT id, channel, sender_id, sender, content, target_id, target_name, timestamp_utc, ingested_at, read_at, deleted_at, source, empire_official, spam_at FROM messages WHERE id LIKE ? || '%' LIMIT 2",
+		"SELECT id, channel, sender_id, sender, content, target_id, target_name, timestamp_utc, ingested_at, read_at, deleted_at, source, empire_official, spam_at, system_id, poi_id FROM messages WHERE id LIKE ? || '%' LIMIT 2",
 		prefix,
 	)
 	if err != nil {
@@ -326,6 +363,32 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 	return msgs, rows.Err()
 }
 
+// Since returns non-deleted, non-spam messages ingested strictly after the
+// given time, oldest ingestion first, up to limit rows (limit <= 0 means no
+// limit). It is the incremental-read primitive for external consumers.
+func (s *Store) Since(after time.Time, limit int) ([]Message, error) {
+	query := "SELECT id, channel, sender_id, sender, content, target_id, target_name, timestamp_utc, ingested_at, read_at, deleted_at, source, empire_official, spam_at, system_id, poi_id FROM messages WHERE ingested_at > ? AND deleted_at IS NULL AND spam_at IS NULL ORDER BY ingested_at ASC"
+	args := []any{after.UTC().Format(ingestedFormat)}
+	if limit > 0 {
+		query += " LIMIT ?"
+		args = append(args, limit)
+	}
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("mbox: since: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var msgs []Message
+	for rows.Next() {
+		m, err := scanRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("mbox: since scan: %w", err)
+		}
+		msgs = append(msgs, m)
+	}
+	return msgs, rows.Err()
+}
+
 // scanRow scans a single row (from sql.Row or sql.Rows) into a Message.
 func scanRow(s scanner) (Message, error) {
 	var (
@@ -335,6 +398,8 @@ func scanRow(s scanner) (Message, error) {
 		readAt         sql.NullString
 		deletedAt      sql.NullString
 		spamAt         sql.NullString
+		systemID       sql.NullString
+		poiID          sql.NullString
 		tsStr          string
 		ingestStr      string
 		empireOfficial int
@@ -355,10 +420,14 @@ func scanRow(s scanner) (Message, error) {
 		&msg.Source,
 		&empireOfficial,
 		&spamAt,
+		&systemID,
+		&poiID,
 	); err != nil {
 		return Message{}, err
 	}
 	msg.EmpireOfficial = empireOfficial != 0
+	msg.SystemID = systemID.String
+	msg.POIID = poiID.String
 
 	if targetID.Valid {
 		msg.TargetID = targetID.String
@@ -431,7 +500,7 @@ func (s *Store) Restore(id string) error {
 // display name matches idOrName (case-insensitive) as spam, moving it into the
 // spam folder. It returns the number of messages newly flagged.
 func (s *Store) MarkSpamBySender(idOrName string) (int, error) {
-	now := time.Now().UTC().Format(timeFormat)
+	now := time.Now().UTC().Format(ingestedFormat)
 	res, err := s.db.Exec(
 		`UPDATE messages SET spam_at = ?
 			WHERE spam_at IS NULL
@@ -548,7 +617,7 @@ func (s *Store) Search(text string, q Query) ([]Message, error) {
 		clauses = append(clauses, "m.spam_at IS NULL")
 	}
 
-	query := `SELECT m.id, m.channel, m.sender_id, m.sender, m.content, m.target_id, m.target_name, m.timestamp_utc, m.ingested_at, m.read_at, m.deleted_at, m.source, m.empire_official, m.spam_at
+	query := `SELECT m.id, m.channel, m.sender_id, m.sender, m.content, m.target_id, m.target_name, m.timestamp_utc, m.ingested_at, m.read_at, m.deleted_at, m.source, m.empire_official, m.spam_at, m.system_id, m.poi_id
 FROM messages m
 JOIN messages_fts ON m.rowid = messages_fts.rowid
 WHERE messages_fts MATCH ?`
