@@ -12,7 +12,11 @@ import (
 	"github.com/rsned/spacemolt/pkg/persona/render"
 )
 
-const ollamaDefaultBase = "http://localhost:11434"
+const (
+	ollamaDefaultBase      = "http://localhost:11434"
+	ollamaDefaultNumCtx    = 4096
+	ollamaDefaultKeepAlive = "30m"
+)
 
 // OllamaConfig configures the local Ollama client.
 type OllamaConfig struct {
@@ -31,6 +35,10 @@ type Ollama struct {
 // NewOllama builds a client. No key is involved.
 func NewOllama(cfg OllamaConfig) *Ollama {
 	cfg.BaseURL = strings.TrimRight(orDefault(cfg.BaseURL, ollamaDefaultBase), "/")
+	if cfg.NumCtx <= 0 {
+		cfg.NumCtx = ollamaDefaultNumCtx
+	}
+	cfg.KeepAlive = orDefault(cfg.KeepAlive, ollamaDefaultKeepAlive)
 	return &Ollama{cfg: cfg, hc: newHTTPClient(cfg.Timeout)}
 }
 
@@ -77,9 +85,7 @@ func (o *Ollama) Complete(ctx context.Context, r Request) (Response, error) {
 		body.Messages = append(body.Messages, ollamaMessage{Role: "system", Content: r.System})
 	}
 	body.Messages = append(body.Messages, ollamaMessage{Role: "user", Content: r.User})
-	if o.cfg.NumCtx > 0 {
-		body.Options["num_ctx"] = o.cfg.NumCtx
-	}
+	body.Options["num_ctx"] = o.cfg.NumCtx
 	if r.MaxTokens > 0 {
 		body.Options["num_predict"] = r.MaxTokens
 	}

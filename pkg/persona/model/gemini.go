@@ -86,19 +86,20 @@ func (g *Gemini) Complete(ctx context.Context, r Request) (Response, error) {
 	if err := postJSON(ctx, g.hc, endpoint, map[string]string{"x-goog-api-key": g.key}, body, &out); err != nil {
 		return Response{}, errors.New("gemini: " + err.Error())
 	}
-	if len(out.Candidates) == 0 {
-		return Response{}, errors.New("gemini: no candidates (blocked or empty)")
-	}
-	parts := out.Candidates[0].Content.Parts
-	if len(parts) == 0 {
-		return Response{}, errors.New("gemini: candidate has no parts")
-	}
 	u := out.UsageMetadata
-	return Response{
-		Text:         parts[0].Text,
+	resp := Response{
 		InputTokens:  u.PromptTokenCount,
 		OutputTokens: u.CandidatesTokenCount + u.ThoughtsTokenCount,
 		Latency:      time.Since(start),
 		Model:        g.cfg.Model,
-	}, nil
+	}
+	if len(out.Candidates) == 0 {
+		return resp, errors.New("gemini: no candidates (blocked or empty)")
+	}
+	parts := out.Candidates[0].Content.Parts
+	if len(parts) == 0 {
+		return resp, errors.New("gemini: candidate has no parts")
+	}
+	resp.Text = parts[0].Text
+	return resp, nil
 }

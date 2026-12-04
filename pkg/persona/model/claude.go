@@ -83,14 +83,15 @@ func (c *Claude) Complete(ctx context.Context, r Request) (Response, error) {
 	if err != nil {
 		return Response{}, errors.New("claude: " + err.Error())
 	}
-	if len(out.Content) == 0 {
-		return Response{}, errors.New("claude: response has no content")
-	}
-	return Response{
-		Text:         out.Content[0].Text,
+	resp := Response{
 		InputTokens:  out.Usage.InputTokens,
 		OutputTokens: out.Usage.OutputTokens,
 		Latency:      time.Since(start),
 		Model:        c.cfg.Model,
-	}, nil
+	}
+	if len(out.Content) == 0 {
+		return resp, errors.New("claude: response has no content")
+	}
+	resp.Text = out.Content[0].Text
+	return resp, nil
 }

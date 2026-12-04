@@ -50,6 +50,10 @@ type Response struct {
 type Model interface {
 	Name() string
 	Tier() string // "claude" | "gemini" | "local"
+	// Complete runs one call. When the API billed the call but the answer
+	// is unusable (blocked prompt, empty content), the returned Response
+	// still carries the usage and latency alongside a non-nil error;
+	// callers must settle spend from it before handling the error.
 	Complete(ctx context.Context, r Request) (Response, error)
 }
 

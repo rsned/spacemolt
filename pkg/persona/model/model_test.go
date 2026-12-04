@@ -318,3 +318,58 @@ func TestOllamaProbe(t *testing.T) {
 		t.Fatal("expected probe error on unparsable output")
 	}
 }
+
+func TestGeminiEmptyCandidatesStillReportsUsage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"candidates":[],"usageMetadata":{"promptTokenCount":88}}`)
+	}))
+	defer srv.Close()
+	resp, err := newGemini(t, srv.URL).Complete(context.Background(), Request{MaxTokens: 10})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if resp.InputTokens != 88 || resp.Model != "gemini-test" {
+		t.Errorf("resp = %+v", resp)
+	}
+}
+
+func TestGeminiEmptyPartsStillReportsThoughts(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[]}}],"usageMetadata":{"promptTokenCount":10,"thoughtsTokenCount":250}}`)
+	}))
+	defer srv.Close()
+	resp, err := newGemini(t, srv.URL).Complete(context.Background(), Request{MaxTokens: 10})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if resp.InputTokens != 10 || resp.OutputTokens != 250 {
+		t.Errorf("resp = %+v", resp)
+	}
+}
+
+func TestClaudeEmptyContentStillReportsUsage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"content":[],"usage":{"input_tokens":30,"output_tokens":4}}`)
+	}))
+	defer srv.Close()
+	resp, err := newClaude(t, srv.URL).Complete(context.Background(), Request{MaxTokens: 10})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if resp.InputTokens != 30 || resp.OutputTokens != 4 {
+		t.Errorf("resp = %+v", resp)
+	}
+}
+
+func TestOllamaDefaultsNumCtxKeepAlive(t *testing.T) {
+	var got map[string]any
+	srv := ollamaServer(t, &got)
+	defer srv.Close()
+	o := NewOllama(OllamaConfig{BaseURL: srv.URL, Model: "m"})
+	if _, err := o.Complete(context.Background(), Request{User: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if got["keep_alive"] != "30m" || got["options"].(map[string]any)["num_ctx"] != float64(4096) {
+		t.Errorf("body = %v", got)
+	}
+}
