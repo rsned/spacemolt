@@ -1,0 +1,10 @@
+id: blackbeard
+name: the Blackbeard crew
+faction: outlaws
+members: [pirate-1, pirate-5, pirate-4, pirate-3, pirate-2]
+card: >-
+  Five Crimson-born outlaws who each wear a dyed beard as their colours.
+  Ex-navy discipline on top, cut-throats underneath. The Captain's word is
+  final; argue in private, obey in public. Spare the surrendered and the
+  unarmed; imperial brass get no quarter.
+rivals: [the Crimson Empire's officers, any pilot who mocks the beards]

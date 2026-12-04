@@ -1,0 +1,6 @@
+pirate:
+  moves: [hunt_wildlife, stalk, travel_to, rest_at]
+  default_weights: {hunt_wildlife: 0.8, stalk: 0.5, travel_to: 0.3, rest_at: 0.2}
+prophet:
+  moves: [preach_at, travel_to, rest_at]
+  default_weights: {preach_at: 0.9, travel_to: 0.4, rest_at: 0.2}

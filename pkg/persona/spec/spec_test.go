@@ -1,0 +1,120 @@
+package spec
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+const (
+	agents = "testdata/agents"
+	root   = "testdata/personas"
+)
+
+func known(id string) bool {
+	_, err := os.Stat("testdata/agents/" + id)
+	return err == nil
+}
+
+func loadClean(t *testing.T) (Persona, *Crew, map[string]Archetype) {
+	t.Helper()
+	p, err := LoadPersona(agents, "pirate-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadCrew(root, p.Crew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := LoadArchetypes(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p, &c, a
+}
+
+func hasField(ps []Problem, field string) bool {
+	for _, p := range ps {
+		if p.Field == field {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLoadDraftPirate1(t *testing.T) {
+	p, err := LoadPersona(agents, "pirate-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Prompt.Name != "Billy Blackbeard" {
+		t.Errorf("name = %q", p.Prompt.Name)
+	}
+	if p.Policy.Speech["system"].MaxPerDay != 6 || p.Policy.MoveWeights["hunt_wildlife"] != 0.8 {
+		t.Errorf("policy not loaded: %+v", p.Policy)
+	}
+	if _, err := LoadDoctrine(root, "spark"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestLintPromptBudget(t *testing.T) {
+	p, c, a := loadClean(t)
+	p.Prompt.Origin = strings.Repeat("word ", 400)
+	if !hasField(Lint(p, c, a, known), "prompt") {
+		t.Error("expected prompt budget problem")
+	}
+}
+
+func TestLintCrewBudget(t *testing.T) {
+	p, c, a := loadClean(t)
+	c.Card = strings.Repeat("word ", 250)
+	if !hasField(Lint(p, c, a, known), "crew.card") {
+		t.Error("expected crew budget problem")
+	}
+}
+
+func TestLintUnknownRelationship(t *testing.T) {
+	p, c, a := loadClean(t)
+	p.Relationships["pirate-99"] = "ghost"
+	if !hasField(Lint(p, c, a, known), "relationships.pirate-99") {
+		t.Error("expected unknown relationship problem")
+	}
+}
+
+func TestLintMoveNotAllowedForArchetype(t *testing.T) {
+	p, c, a := loadClean(t)
+	p.Policy.MoveWeights["preach_at"] = 0.5
+	if !hasField(Lint(p, c, a, known), "policy.move_weights.preach_at") {
+		t.Error("expected move problem")
+	}
+}
+
+func TestLintExamplesCount(t *testing.T) {
+	p, c, a := loadClean(t)
+	p.Prompt.Examples = p.Prompt.Examples[:4]
+	if !hasField(Lint(p, c, a, known), "prompt.examples") {
+		t.Error("expected too-few problem")
+	}
+	p.Prompt.Examples = make([]string, 9)
+	if !hasField(Lint(p, c, a, known), "prompt.examples") {
+		t.Error("expected too-many problem")
+	}
+}
+
+func TestLintCleanDraftHasNoProblems(t *testing.T) {
+	for _, id := range []string{"pirate-1", "prophet-1"} {
+		p, err := LoadPersona(agents, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := LoadCrew(root, p.Crew)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, _ := LoadArchetypes(root)
+		if ps := Lint(p, &c, a, known); len(ps) != 0 {
+			t.Errorf("%s: %+v", id, ps)
+		}
+	}
+}
