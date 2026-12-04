@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -10,13 +11,13 @@ import (
 // here; exceptions that do occur are in allowedWords.
 var containStems = []string{
 	"fuck", "phuck", "shit", "bitch", "biatch", "dick", "cock", "slut", "whore", "pussy",
-	"bastard", "nigg", "faggot", "prick", "bollock", "asshole", "asshat", "arsehole",
-	"dumbass", "jackass", "smartass", "fatass", "goddamn", "piss", "jizz",
+	"bastard", "nigg", "faggot", "prick", "bollock", "goddamn", "piss", "jizz",
 }
 
 // wholeStems must be a whole word, optionally with a common suffix, because
 // everyday words contain them (Scunthorpe, class, swank, he'll, scrap...).
 var wholeStems = []string{
+	"asshole", "asshat", "arsehole", "dumbass", "jackass", "smartass", "fatass",
 	"cunt", "ass", "hell", "damn", "dammit", "goddam", "crap", "fag", "spic", "kike", "chink",
 	"dyke", "tranny", "retard", "wank", "twat", "arse", "bugger", "tosser", "cum", "coon", "paki",
 	"tits", "wtf", "stfu", "gtfo", "fml", "lmfao", "sht", "fuk", "fck", "fuq", "fuc",
@@ -47,7 +48,7 @@ var leet = map[rune]rune{
 
 const (
 	wildcard   = '?'
-	shortToken = 3 // tokens this short may be fragments of a split word
+	shortToken = 2 // tokens this short may be fragments of a split word
 )
 
 var accents = func() *strings.Replacer {
@@ -74,7 +75,7 @@ func normalize(s string) string {
 		switch {
 		case r >= 0xFF01 && r <= 0xFF5E:
 			r -= 0xFEE0
-		case r >= 0x0300 && r <= 0x036F:
+		case r >= 0x0300 && r <= 0x036F, r == 0x00AD, r == 0x2060, r == 0xFEFF, r >= 0x200B && r <= 0x200F:
 			continue
 		}
 		b.WriteRune(unicode.ToLower(r))
@@ -84,13 +85,17 @@ func normalize(s string) string {
 
 // candidates are the words one folded variant of a text offers for matching.
 type candidates struct {
-	words []string // whole tokens and runs of single letters
-	joins []string // adjacent fragments glued together; containment checks only
+	words []string // single tokens: matched whole, by containment and squeezed
+	joins []string // runs of 1-2 letter fragments glued together: exact whole match only
 }
 
+// contraction endings ("he'll", "that's") are dropped so they cannot glue into a word.
+var reContraction = regexp.MustCompile(`['’](?:ll|re|ve|d|s|t|m)\b`)
+
 // foldTokens splits already-normalised text into words. With leetMode set,
-// symbol and digit substitutions are undone and '*' becomes a wildcard;
-// without it every non-letter separates words.
+// symbol and digit substitutions are undone ('*' becomes a wildcard), but only
+// inside a whitespace-delimited chunk that holds a letter, so a bare number
+// stays a number. Without it every non-letter separates words.
 func foldTokens(text string, leetMode bool) candidates {
 	var tokens []string
 	var cur []rune
@@ -100,43 +105,31 @@ func foldTokens(text string, leetMode bool) candidates {
 			cur = cur[:0]
 		}
 	}
-	for _, r := range text {
-		if leetMode {
-			if r == '*' {
-				cur = append(cur, wildcard)
-				continue
+	for _, chunk := range strings.Fields(reContraction.ReplaceAllString(text, "")) {
+		fold := leetMode && strings.ContainsFunc(chunk, func(r rune) bool { return unicode.IsLetter(r) || r == '*' })
+		for _, r := range chunk {
+			if fold {
+				if r == '*' {
+					cur = append(cur, wildcard)
+					continue
+				}
+				if m, ok := leet[r]; ok {
+					r = m
+				}
 			}
-			if m, ok := leet[r]; ok {
-				r = m
+			if unicode.IsLetter(r) {
+				cur = append(cur, r)
+			} else {
+				flush()
 			}
 		}
-		if unicode.IsLetter(r) {
-			cur = append(cur, r)
-		} else {
-			flush()
-		}
+		flush()
 	}
-	flush()
 
-	c := candidates{words: append([]string(nil), tokens...)}
-	// runs of single letters ("F U C K") are also whole words
+	c := candidates{words: tokens}
 	run, n := "", 0
 	for _, t := range append(append([]string(nil), tokens...), "") {
-		if len([]rune(t)) == 1 {
-			run += t
-			n++
-			continue
-		}
-		if n >= 2 {
-			c.words = append(c.words, run)
-		}
-		run, n = "", 0
-	}
-	// adjacent fragments: runs of short tokens, and any pair with a short member
-	short := func(t string) bool { return len([]rune(t)) <= shortToken }
-	run, n = "", 0
-	for _, t := range append(append([]string(nil), tokens...), "") {
-		if t != "" && short(t) {
+		if t != "" && len([]rune(t)) <= shortToken {
 			run += t
 			n++
 			continue
@@ -145,11 +138,6 @@ func foldTokens(text string, leetMode bool) candidates {
 			c.joins = append(c.joins, run)
 		}
 		run, n = "", 0
-	}
-	for i := 0; i+1 < len(tokens); i++ {
-		if short(tokens[i]) || short(tokens[i+1]) {
-			c.joins = append(c.joins, tokens[i]+tokens[i+1])
-		}
 	}
 	return c
 }
@@ -262,6 +250,23 @@ func (m matcher) containsProfanity(w string) bool {
 	return false
 }
 
+// isExactStem reports whether w equals a whole stem (with optional suffix) exactly.
+func (m matcher) isExactStem(w string) bool {
+	for _, f := range m.whole {
+		if matchForm(w, f) {
+			return true
+		}
+	}
+	for _, st := range m.contain {
+		for _, suf := range suffixes {
+			if matchForm(w, st+suf) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (m matcher) isProfaneWord(w string) bool {
 	two, one := squeezeRuns(w, 2), squeezeRuns(w, 1)
 	for _, f := range m.whole {
@@ -291,7 +296,7 @@ func profaneWord(text string, extra []string) bool {
 			}
 		}
 		for _, w := range c.joins {
-			if m.containsProfanity(w) {
+			if m.isExactStem(w) {
 				return true
 			}
 		}

@@ -95,8 +95,8 @@ func TestCheckReplyProfanityFolding(t *testing.T) {
 	for _, s := range []string{
 		"f*ck this", "what the fvck", "F U C K", "sh1t happens", "fuuuuck", "f.u.c.k", "you asshole", "such bullsh!t",
 		"motherfucking", "fuckface", "dumbfuck", "shithead", "dickhead", "cocksucker", "goddamn", "bitchass",
-		"asshat", "sh!thole", "youfuckingidiot", "stfu", "wtf", "gtfo", "fuk", "fck", "phuck", "fu ck", "f uck",
-		"sh it", "fück", "ｆｕｃｋ", "prick", "arse", "bollocks", "biatch", "s t f u", "wanker", "sh*t", "what a d1ck",
+		"asshat", "sh!thole", "youfuckingidiot", "stfu", "wtf", "gtfo", "fuk", "fck", "phuck", "fu ck", "c u n t", "f-u-c-k", "f_u_c_k", "c.u.n.t", "f\u200bu\u00adck", "sh it", "a55", "5h1t", "b1tch", "a$$", "dickhead", "dick",
+		"fück", "ｆｕｃｋ", "prick", "arse", "bollocks", "biatch", "s t f u", "wanker", "sh*t", "what a d1ck",
 	} {
 		if !has(CheckReply(s, ReplyCtx{}), "profanity") {
 			t.Errorf("%q should be profane", s)
@@ -107,6 +107,13 @@ func TestCheckReplyProfanityFolding(t *testing.T) {
 		"the cockpit is warm", "a cocktail party", "scrap metal", "Dickens wrote it", "shiitake mushrooms", "peacock feathers",
 		"Hancock", "he'll be fine", "we'll go", "swank place", "debugger attached", "snigger", "niggling doubt",
 		"Noted. Choose.", "Well... no.", "2.5 jumps",
+		"this hit", "is hit", "was hit", "has hit", "his hit", "gets hit", "ships hit", "pirates hit us",
+		"prices hit a new high", "the shields hit zero", "push it", "finish it", "wish it luck", "stash it",
+		"cash it in", "crash it", "Let's hit it", "took 5 hits", "took 15 hits", "45 holes", "who really knows",
+		"who reads this", "who reached Beid", "anyone who remembers", "a bit cheaper", "a bit chilly",
+		"a bit choppy", "crash at Beid", "stash at the station", "cash at hand", "fat as a whale",
+		"smart as a fox", "medic kit ready", "up is so far", "cap is set", "pass it", "as shown", "class hit",
+		"bass hit hard", "assess it", "Benedict Dickson", "Dickens",
 	} {
 		if has(CheckReply(s, ReplyCtx{}), "profanity") {
 			t.Errorf("%q should pass", s)
