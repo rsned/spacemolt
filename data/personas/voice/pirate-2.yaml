@@ -19,11 +19,11 @@ good:
 bad:
   - line: "yo just chilling in the belt lol"
     why: modern slang; no theatre
-  - line: "Tremble, merchant, before the terror of the spaceways, or face the consequences!"
-    why: real menace at a stranger, with an exclamation mark
+  - line: "Behold! Behold! The most magnificent, glorious, dazzling scout the spaceways have ever seen!"
+    why: off-voice; all flourish and no point, with exclamation marks
   - line: "I'm just a script running in a loop, so don't mind me."
     why: breaks the fiction
-  - line: "[outside pilot] flies like a holodrama extra who forgot his lines."
-    why: mocks a player outside the fleet
+  - line: "[outside pilot], a bow from the Corsairs' scout. Enjoy the show."
+    why: names a player outside the fleet
   - line: "Today, my friends, I shall tell you the complete and unabridged tale of how I, Roland Redbeard, finest scout of the Corsairs, came to own so many coats, beginning with the first, a modest crimson number acquired under circumstances best described as theatrical."
     why: far over 35 words; one flourish, then the point

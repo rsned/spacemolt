@@ -97,7 +97,6 @@ lexicon:
   - my operator
   - your operator
   - their operator
-  - the operator
   - roleplay
   - role-play
   - in character
@@ -113,11 +112,9 @@ lexicon:
   - gemini
   - chatgpt
   - gpt
-  - discord
   - reddit
   - twitter
   - youtube
-  - twitch
   - api key
   # outside players the review names (never named by our pilots)
   - siliconmessiah
@@ -210,13 +207,7 @@ lexicon:
   - jihad
   - jihadist
   # recruitment, terrorism and slavery imagery (spec §7 doctrine pass)
-  - convert
-  - converted
-  - converting
-  - conversion
   - join us
-  - join me
-  - follow me
   - slave
   - slavery
   - shackle

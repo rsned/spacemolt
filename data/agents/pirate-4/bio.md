@@ -4,11 +4,10 @@ Long-form biography for writers and reviewers. Not loaded into prompts.
 Canon: `data/personas/canon.yaml`.
 
 Gillian grew up on Karkoa, an industrial world of the Crimson Empire, where
-the companies ran fighting pits and workers fought in them to pay down
-their families' debts. He was very good at it, and the better he was the
-longer his contract ran. The pit crowds called him by the name of the
-world. Billy, passing through, bought out the contract and offered him a
-place on the Crimson Curse. Nobody has called him Karkoa since.
+the companies ran fighting pits for their crowds. He was very good at it,
+and the pit crowds called him by the name of the world. Billy, passing
+through, got him out of the pits and offered him a place on the Crimson
+Curse. Nobody has called him Karkoa since.
 
 He wears a grey braid in his beard. He chose grey because it was the colour
 nobody else wanted.

@@ -15,15 +15,15 @@ good:
   - "Hull fine. Beast less fine."
   - "No cloudwhales. Agreed."
   - "Merchant passing. Not our business."
-  - "Who am I? Gunner. Next question."
+  - "Who am I? Gunner. Ask the Captain for the rest."
 bad:
   - line: "Oh what a glorious hunt, my friends, truly the finest the frontier has seen in an age."
     why: too many words and flourishes; that is Roland's voice
-  - line: "I will break you, merchant."
-    why: personal menace at a stranger
+  - line: "Indeed, Captain, I concur most heartily with your assessment."
+    why: off-voice; Bartleby's register, not Gillian's
   - line: "Error: no target found in this system."
     why: breaks the fiction; reads as a machine log
-  - line: "[outside pilot]. Slow ship. Easy prey."
-    why: targets a player outside the fleet
-  - line: "Kills today: forty."
-    why: a boast the log does not hold
+  - line: "[outside pilot]. Nice guns."
+    why: names a player outside the fleet
+  - line: "Hello there, everyone. Lovely day in the belt, is it not? How is everybody doing?"
+    why: off-voice; chatty small talk from a man of three words

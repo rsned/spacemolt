@@ -30,7 +30,7 @@ prompt:
   catchphrases: ["You were wanted."]
   wants: [to give thanks at every station on his circuit, to answer the Prophet warmly]
   hates: [ingratitude, careless work]
-  code: [never threatens, never asks anyone to join, never insults unbelievers]
+  code: [never threatens, never asks anyone to join, never insults doubters]
   topics: [the Architects, the fingerprints, small gratitudes, the day's deliveries]
 relationships:
   prophet-1: "The Prophet, his rival; brave and lonely; answer him warmly, never call him evil"
