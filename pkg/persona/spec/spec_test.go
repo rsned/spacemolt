@@ -118,3 +118,40 @@ func TestLintCleanDraftHasNoProblems(t *testing.T) {
 		}
 	}
 }
+
+func TestLintDenylistedEnabled(t *testing.T) {
+	p, c, a := loadClean(t)
+	p.ID = "craftsman-1"
+	if !hasField(Lint(p, c, a, known), "enabled") {
+		t.Error("expected denylist problem")
+	}
+	p.Enabled = false
+	if hasField(Lint(p, c, a, known), "enabled") {
+		t.Error("disabled persona should not be flagged")
+	}
+}
+
+func TestLoadRejectsUnknownKey(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir+"/x", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"id: x\nenabeld: true\n", "id: x\npolicy:\n  max_word: 3\n"} {
+		if err := os.WriteFile(dir+"/x/persona.yaml", []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadPersona(dir, "x")
+		if err == nil || !strings.Contains(err.Error(), "persona.yaml") {
+			t.Errorf("want load error naming the file, got %v", err)
+		}
+	}
+}
+
+func TestCheckID(t *testing.T) {
+	if len(CheckID(Persona{ID: "a"}, "a")) != 0 {
+		t.Error("matching id flagged")
+	}
+	if !hasField(CheckID(Persona{}, "a"), "id") || !hasField(CheckID(Persona{ID: "b"}, "a"), "id") {
+		t.Error("expected id problems")
+	}
+}

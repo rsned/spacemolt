@@ -38,11 +38,11 @@ type Policy struct {
 	Never       []string                 `yaml:"never"`
 }
 
-// ChannelPolicy limits speech on one channel. Unknown keys in the file
-// (such as the forum's max_posts_per_day) are ignored by the loader.
+// ChannelPolicy limits speech on one channel. MaxPostsPerDay applies to the forum.
 type ChannelPolicy struct {
-	On        bool `yaml:"on"`
-	MaxPerDay int  `yaml:"max_per_day"`
+	On             bool `yaml:"on"`
+	MaxPerDay      int  `yaml:"max_per_day"`
+	MaxPostsPerDay int  `yaml:"max_posts_per_day"`
 }
 
 // Crew is data/personas/crews/<id>.yaml.

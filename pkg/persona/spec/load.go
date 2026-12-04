@@ -9,11 +9,15 @@ import (
 )
 
 func loadYAML(path string, out any) error {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	if err := yaml.Unmarshal(b, out); err != nil {
+	defer func() { _ = f.Close() }()
+	// KnownFields makes a misspelled or unknown key a load error.
+	dec := yaml.NewDecoder(f)
+	dec.KnownFields(true)
+	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil

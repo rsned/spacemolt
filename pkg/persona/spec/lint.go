@@ -2,8 +2,10 @@ package spec
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 
+	"github.com/rsned/spacemolt/pkg/persona/enroll"
 	"gopkg.in/yaml.v3"
 )
 
@@ -30,19 +32,22 @@ func Lint(p Persona, c *Crew, arch map[string]Archetype, known func(agentID stri
 		out = append(out, Problem{Pilot: p.ID, Field: field, Msg: fmt.Sprintf(format, args...)})
 	}
 
-	if b, err := yaml.Marshal(p.Prompt); err == nil {
-		if n := EstimateTokens(string(b)); n > MaxPromptTokens {
-			add("prompt", "prompt is ~%d tokens, budget %d", n, MaxPromptTokens)
-		}
+	if p.Enabled && slices.Contains(enroll.Denylist, p.ID) {
+		add("enabled", "%q is denylisted and must not have an enabled persona", p.ID)
+	}
+	if b, err := yaml.Marshal(p.Prompt); err != nil {
+		add("prompt", "cannot marshal prompt for budget check: %v", err)
+	} else if n := EstimateTokens(string(b)); n > MaxPromptTokens {
+		add("prompt", "prompt is ~%d tokens, budget %d", n, MaxPromptTokens)
 	}
 	if n := len(p.Prompt.Examples); n < MinExamples || n > MaxExamples {
 		add("prompt.examples", "%d examples, want %d-%d", n, MinExamples, MaxExamples)
 	}
 	if c != nil {
-		if b, err := yaml.Marshal(c); err == nil {
-			if n := EstimateTokens(string(b)); n > MaxCrewTokens {
-				add("crew.card", "crew %q is ~%d tokens, budget %d", c.ID, n, MaxCrewTokens)
-			}
+		if b, err := yaml.Marshal(c); err != nil {
+			add("crew.card", "cannot marshal crew %q for budget check: %v", c.ID, err)
+		} else if n := EstimateTokens(string(b)); n > MaxCrewTokens {
+			add("crew.card", "crew %q is ~%d tokens, budget %d", c.ID, n, MaxCrewTokens)
 		}
 	}
 
@@ -77,4 +82,16 @@ func Lint(p Persona, c *Crew, arch map[string]Archetype, known func(agentID stri
 		}
 	}
 	return out
+}
+
+// CheckID reports a Problem when a persona's id is empty or differs from the
+// directory (agent id) it was loaded from.
+func CheckID(p Persona, dirID string) []Problem {
+	switch {
+	case p.ID == "":
+		return []Problem{{Pilot: dirID, Field: "id", Msg: "id is empty"}}
+	case p.ID != dirID:
+		return []Problem{{Pilot: dirID, Field: "id", Msg: fmt.Sprintf("id %q does not match directory %q", p.ID, dirID)}}
+	}
+	return nil
 }

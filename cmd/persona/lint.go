@@ -56,6 +56,9 @@ func runLint(args []string) int {
 			report(spec.Problem{Pilot: id, Field: "file", Msg: err.Error()})
 			continue
 		}
+		for _, pr := range spec.CheckID(p, id) {
+			report(pr)
+		}
 		var crew *spec.Crew
 		if p.Crew != "" {
 			c, err := spec.LoadCrew(personasDir, p.Crew)
