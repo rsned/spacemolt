@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -30,6 +31,7 @@ func runEval(args []string) int {
 	cfgPath := fs.String("config", "", "persona service config to take ollama settings from (optional)")
 	url := fs.String("ollama-url", "", "ollama base url (default from config, else http://localhost:11434)")
 	name := fs.String("ollama-model", "", "ollama model (default from config)")
+	verbose := fs.Bool("verbose", false, "also print one row per case and model")
 	timeout := fs.Duration("timeout", evalMaxTimeout, "per-call timeout for local models (at most 120s)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -80,23 +82,43 @@ func runEval(args []string) int {
 		}
 	}
 	rep := eval.Run(context.Background(), cases, ms, load)
-	printEval(os.Stdout, rep)
+	printEval(os.Stdout, rep, *verbose)
+	for _, s := range rep.ByModel {
+		if s.SetupErrors > 0 {
+			fmt.Fprintf(os.Stderr, "persona eval: %d case(s) failed to set up\n", s.SetupErrors)
+			return 1
+		}
+	}
 	return 0
 }
 
-func printEval(w *os.File, rep eval.Report) {
+func printEval(w io.Writer, rep eval.Report, verbose bool) {
 	names := make([]string, 0, len(rep.ByModel))
 	for n := range rep.ByModel {
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "MODEL\tCASES\tCALLS\tCONTRACT\tGUARD\tEXPECT\tLATENCY")
+	_, _ = fmt.Fprintln(tw, "MODEL\tCASES\tCALLS\tCONTRACT\tGUARD\tEXPECT\tERRORS\tTIMEOUTS\tSETUP\tLATENCY")
 	for _, n := range names {
 		s := rep.ByModel[n]
-		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d/%d\t%d/%d\t%d/%d\t%s\n", n, s.Cases, s.Calls,
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d/%d\t%d/%d\t%d/%d\t%d\t%d\t%d\t%s\n", n, s.Cases, s.Calls,
 			s.ContractValid, s.Calls, s.GuardClean, s.Calls, s.ExpectPass, s.Cases,
-			s.MeanLatency.Round(time.Millisecond))
+			s.ModelErrors, s.Timeouts, s.SetupErrors, s.MeanLatency.Round(time.Millisecond))
+	}
+	_ = tw.Flush()
+	if !verbose {
+		return
+	}
+	_, _ = fmt.Fprintln(w)
+	tw = tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "CASE\tMODEL\tOUTCOME\tLATENCY")
+	for _, r := range rep.Results {
+		out := r.Outcome
+		if r.Detail != "" && (r.Outcome == eval.OutcomeSetupError || r.Outcome == eval.OutcomeModelError || r.Outcome == eval.OutcomeTimeout) {
+			out += " (" + r.Detail + ")"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Case, r.Model, out, r.Latency.Round(time.Millisecond))
 	}
 	_ = tw.Flush()
 }

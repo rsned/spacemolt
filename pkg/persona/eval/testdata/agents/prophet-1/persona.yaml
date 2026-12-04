@@ -3,6 +3,7 @@ id: prophet-1
 enabled: true
 archetype: prophet
 crew: covenant-of-the-eternal-spark
+doctrine: spark
 prompt:
   name: The Prophet
   aka: [the Voice of the Spark]

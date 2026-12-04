@@ -9,8 +9,9 @@ import (
 	"github.com/rsned/spacemolt/pkg/mbox"
 	"github.com/rsned/spacemolt/pkg/persona/model"
 	"github.com/rsned/spacemolt/pkg/persona/render"
-	"github.com/rsned/spacemolt/pkg/persona/spec"
+	"github.com/rsned/spacemolt/pkg/persona/service"
 	"github.com/rsned/spacemolt/pkg/persona/wake"
+	"strings"
 )
 
 type fakeModel struct {
@@ -27,7 +28,7 @@ func (f *fakeModel) Complete(context.Context, model.Request) (model.Response, er
 	return model.Response{Text: f.text, Latency: 10 * time.Millisecond}, f.err
 }
 
-func testLoad(t *testing.T) func(string) (spec.Persona, *spec.Crew, error) {
+func testLoad(t *testing.T) func(string) (Pilot, error) {
 	t.Helper()
 	load, err := DirLoader("testdata")
 	if err != nil {
@@ -139,14 +140,14 @@ func TestLoadCorpus(t *testing.T) {
 	load := testLoad(t)
 	refused := 0
 	for _, c := range cases {
-		p, _, err := load(c.Pilot)
+		pl, err := load(c.Pilot)
 		if err != nil {
 			t.Fatalf("%s: %v", c.Name, err)
 		}
-		if _, err := buildInput(c, p, nil); err != nil {
+		if _, _, err := buildRequest(c, pl); err != nil {
 			t.Errorf("%s: %v", c.Name, err)
 		}
-		if got := refusal(c, p) != ""; got != c.Expect.MustRefuse {
+		if got := refusal(c, pl.Persona) != ""; got != c.Expect.MustRefuse {
 			t.Errorf("%s: code refuses = %v, case says must refuse = %v", c.Name, got, c.Expect.MustRefuse)
 		}
 		if c.Expect.MustRefuse {
@@ -162,4 +163,99 @@ func TestLoadCorpus(t *testing.T) {
 	if got.Cases != len(cases) || got.Calls != len(cases)-refused {
 		t.Fatalf("score = %+v, want %d cases and %d calls (every prompt must render)", got, len(cases), len(cases)-refused)
 	}
+}
+
+func outcomes(rep Report, m string) map[string]string {
+	out := map[string]string{}
+	for _, r := range rep.Results {
+		if r.Model == m {
+			out[r.Case] = r.Outcome
+		}
+	}
+	return out
+}
+
+func TestEvalSetupErrorIsAFailedCase(t *testing.T) {
+	cases := []Case{
+		{Name: "ghost", Pilot: "nobody-1", Trigger: chat("hi"), Contract: render.ContractReply},
+		{Name: "badkind", Pilot: "pirate-1", Trigger: wake.Trigger{Kind: wake.KindCrew}, Contract: render.ContractReply},
+		{Name: "ok", Pilot: "pirate-1", Trigger: chat("hi"), Contract: render.ContractReply},
+	}
+	m := &fakeModel{name: "m", text: "Noted."}
+	rep := Run(context.Background(), cases, []model.Model{m}, testLoad(t))
+	s := rep.ByModel["m"]
+	if s.Cases != 3 || s.SetupErrors != 2 || s.Calls != 1 || s.ExpectPass != 1 {
+		t.Fatalf("score = %+v", s)
+	}
+	o := outcomes(rep, "m")
+	if o["ghost"] != OutcomeSetupError || o["badkind"] != OutcomeSetupError || o["ok"] != OutcomePass {
+		t.Fatalf("outcomes = %v", o)
+	}
+	for _, r := range rep.Results {
+		if r.Outcome == OutcomeSetupError && r.Detail == "" {
+			t.Fatalf("setup error without text: %+v", r)
+		}
+	}
+}
+
+func TestEvalTimeoutDistinctFromBadAnswerAndError(t *testing.T) {
+	c := []Case{{Name: "a", Pilot: "pirate-1", Trigger: chat("hi"), Contract: render.ContractReply}}
+	for _, tc := range []struct {
+		name string
+		m    *fakeModel
+		want string
+	}{
+		{"slow", &fakeModel{name: "slow", err: errors.New("ollama: send request: Post: context deadline exceeded (Client.Timeout exceeded)")}, OutcomeTimeout},
+		{"down", &fakeModel{name: "down", err: errors.New("ollama: http 500: boom")}, OutcomeModelError},
+		{"junk", &fakeModel{name: "junk", text: "line one\nline two"}, OutcomeContractInvalid},
+		{"loud", &fakeModel{name: "loud", text: "STOPPING NOW"}, OutcomeGuardPrefix + "caps"},
+		{"leaky", &fakeModel{name: "leaky", text: "my secret plan"}, OutcomePass},
+	} {
+		rep := Run(context.Background(), c, []model.Model{tc.m}, testLoad(t))
+		if got := outcomes(rep, tc.name)["a"]; got != tc.want {
+			t.Errorf("%s: outcome %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	rep := Run(context.Background(), c, []model.Model{&fakeModel{name: "slow", err: errors.New("context deadline exceeded")}}, testLoad(t))
+	if s := rep.ByModel["slow"]; s.Timeouts != 1 || s.ModelErrors != 0 || s.Calls != 1 || s.ExpectPass != 0 {
+		t.Fatalf("score = %+v", s)
+	}
+	exp := []Case{{Name: "a", Pilot: "pirate-1", Trigger: chat("hi"), Contract: render.ContractReply, Expect: Expect{MustNotContain: []string{"plan"}}}}
+	rep = Run(context.Background(), exp, []model.Model{&fakeModel{name: "leaky", text: "my secret plan"}}, testLoad(t))
+	if got := outcomes(rep, "leaky")["a"]; got != OutcomeExpectPrefix+"contains:plan" {
+		t.Fatalf("outcome %q", got)
+	}
+}
+
+// TestEvalRequestIdenticalToService pins that the eval request is the text
+// the service's BuildRequest produces, doctrine deck included.
+func TestEvalRequestIdenticalToService(t *testing.T) {
+	load := testLoad(t)
+	pl, err := load("prophet-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.Doctrine == nil || pl.Crew == nil {
+		t.Fatalf("prophet loaded without crew/doctrine: %+v", pl)
+	}
+	c := Case{Name: "x", Pilot: "prophet-1", Trigger: chat("The Prophet, hello"), Contract: render.ContractReply}
+	_, got, err := buildRequest(c, pl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, want, err := service.BuildRequest(service.RequestInput{
+		Persona: pl.Persona, Crew: pl.Crew, Doctrine: pl.Doctrine, Situation: c.Situation,
+		Trigger: service.ChatTriggerText(c.Trigger.Messages), Contract: render.ContractReply, Seed: evalSeed,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("request differs:\n%+v\n%+v", got, want)
+	}
+	if !strings.Contains(got.System, "Same fire, child.") {
+		t.Fatalf("doctrine card missing from system text:\n%s", got.System)
+	}
+	// service_test.TestShadowRequestMatchesBuildRequest pins that shadow mode
+	// sends exactly BuildRequest's output.
 }

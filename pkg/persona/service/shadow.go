@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"hash/fnv"
 	"os"
 	"path/filepath"
@@ -104,7 +103,7 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 		}
 	}
 
-	in := render.Input{
+	prompt, req, err := BuildRequest(RequestInput{
 		Persona:    *p,
 		Crew:       s.crew(p),
 		Doctrine:   s.doctrine(p),
@@ -114,18 +113,12 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 		Contract:   pl.contract,
 		Seed:       seed(t.Pilot, now),
 		NameFor:    s.nameFor,
-	}
-	prompt, err := render.Render(in)
+	})
 	if err != nil {
 		s.logOnce("render:"+t.Pilot, "persona: %v", err)
 		s.tally.drop(t.Pilot, "render")
 		return
 	}
-	maxTok := replyMaxTokens
-	if pl.contract == render.ContractChoice {
-		maxTok = choiceMaxTokens
-	}
-	req := model.Request{System: prompt.System, User: prompt.User, MaxTokens: maxTok, Contract: pl.contract}
 	results := s.d.Router.Run(ctx, t.Pilot, req, now)
 
 	// Re-check location after the calls: a pilot who jumped meanwhile must
@@ -298,9 +291,9 @@ func (s *service) plan(t wake.Trigger, p *spec.Persona, pres presence.Presence) 
 		case pres.POIID == "":
 			return plan{}, "no_station"
 		}
-		text := fmt.Sprintf("Some quiet time has passed. You are docked at %s.", st.POI)
+		text := HeartbeatTriggerText(st.POI)
 		if t.Kind == wake.KindArrival {
-			text = fmt.Sprintf("You have just arrived in %s and are docked at %s.", st.System, st.POI)
+			text = ArrivalTriggerText(st.System, st.POI)
 		}
 		return plan{
 			contract:   render.ContractChoice,
@@ -308,13 +301,9 @@ func (s *service) plan(t wake.Trigger, p *spec.Persona, pres presence.Presence) 
 			trigger:    text, rec: rec,
 		}, ""
 	case wake.KindKill:
-		what := fmt.Sprint(t.Event["species"])
-		if n, _ := t.Event["creature_name"].(string); n != "" {
-			what += " (" + n + ")"
-		}
 		return plan{
 			contract: render.ContractReply, channel: killChannel, speech: true,
-			trigger: fmt.Sprintf("You just killed a %s. Boast about it to your own crew on the faction channel.", what),
+			trigger: KillTriggerText(t.Event),
 			rec:     rec,
 		}, ""
 	}
@@ -344,7 +333,6 @@ func (s *service) chatPlan(t wake.Trigger, p *spec.Persona, rec declog.TriggerRe
 		contract: render.ContractReply, channel: target.Channel, speech: true,
 		ambient: ambient, sender: s.d.Hasher.ID(target.SenderID), senderName: target.Sender,
 	}
-	var lines []string
 	for _, m := range t.Messages {
 		h := s.d.Hasher.ID(m.SenderID)
 		if !slices.Contains(rec.OutsideIDs, h) {
@@ -354,11 +342,8 @@ func (s *service) chatPlan(t wake.Trigger, p *spec.Persona, rec declog.TriggerRe
 			pl.outside = append(pl.outside, m.Sender)
 		}
 		rec.OutsideText = append(rec.OutsideText, m.Content)
-		// Sender names and content are both typed by players; render
-		// sanitises and quotes the whole trigger.
-		lines = append(lines, m.Sender+": "+m.Content)
 	}
-	pl.trigger = strings.Join(lines, " | ")
+	pl.trigger = ChatTriggerText(t.Messages)
 	pl.rec = rec
 	return pl, ""
 }

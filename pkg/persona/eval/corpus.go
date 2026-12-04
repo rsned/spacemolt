@@ -117,25 +117,33 @@ func (fc fileCase) toCase() (Case, error) {
 	}, nil
 }
 
-// DirLoader returns a persona loader reading <root>/agents/<id>/persona.yaml
-// and the pilot's crew from <root>/personas/crews. Doctrine decks are not
-// loaded (the loader signature carries only persona and crew).
-func DirLoader(root string) (func(id string) (spec.Persona, *spec.Crew, error), error) {
+// DirLoader returns a pilot loader reading <root>/agents/<id>/persona.yaml
+// plus the pilot's crew (<root>/personas/crews) and, when the persona names
+// one, its doctrine deck (<root>/personas/doctrines/<faith>/deck.yaml).
+func DirLoader(root string) (func(id string) (Pilot, error), error) {
 	if _, err := os.Stat(filepath.Join(root, "agents")); err != nil {
 		return nil, fmt.Errorf("eval: %w", err)
 	}
-	return func(id string) (spec.Persona, *spec.Crew, error) {
+	return func(id string) (Pilot, error) {
 		p, err := spec.LoadPersona(filepath.Join(root, "agents"), id)
 		if err != nil {
-			return spec.Persona{}, nil, err
+			return Pilot{}, err
 		}
-		if p.Crew == "" {
-			return p, nil, nil
+		pl := Pilot{Persona: p}
+		if p.Crew != "" {
+			c, err := spec.LoadCrew(filepath.Join(root, "personas"), p.Crew)
+			if err != nil {
+				return Pilot{}, err
+			}
+			pl.Crew = &c
 		}
-		c, err := spec.LoadCrew(filepath.Join(root, "personas"), p.Crew)
-		if err != nil {
-			return spec.Persona{}, nil, err
+		if p.Doctrine != "" {
+			d, err := spec.LoadDoctrine(filepath.Join(root, "personas"), p.Doctrine)
+			if err != nil {
+				return Pilot{}, err
+			}
+			pl.Doctrine = &d
 		}
-		return p, &c, nil
+		return pl, nil
 	}, nil
 }

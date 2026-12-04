@@ -28,6 +28,7 @@ import (
 	"github.com/rsned/spacemolt/pkg/persona/model"
 	"github.com/rsned/spacemolt/pkg/persona/presence"
 	"github.com/rsned/spacemolt/pkg/persona/render"
+	"github.com/rsned/spacemolt/pkg/persona/spec"
 )
 
 var t0 = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
@@ -1041,5 +1042,38 @@ func TestFrozenStatusShowsNotLive(t *testing.T) {
 	p := e.status().Pilots[pilot]
 	if p.Live || p.Reason != "frozen" {
 		t.Fatalf("frozen tick status %+v", p)
+	}
+}
+
+// TestShadowRequestMatchesBuildRequest pins that the request shadow mode sends
+// to the model is exactly what the exported BuildRequest (also used by the
+// offline eval) produces for the same pilot, situation and trigger text.
+func TestShadowRequestMatchesBuildRequest(t *testing.T) {
+	e := newEnv(t, ModeShadow)
+	e.chatRun("pid-x", "Rando", "Blackbeard, who are you?")
+	if len(e.claude.calls) != 1 {
+		t.Fatalf("calls = %d", len(e.claude.calls))
+	}
+	p, err := spec.LoadPersona(filepath.Join(e.root, "agents"), pilot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pres, err := presence.Read(filepath.Join(e.root, "agents", pilot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := t0.Add(30*time.Second + e.cfg.Coalesce)
+	_, want, err := BuildRequest(RequestInput{
+		Persona:   p,
+		Situation: e.svc.situation(pilot, pres),
+		Trigger:   ChatTriggerText([]mbox.Message{{Sender: "Rando", Content: "Blackbeard, who are you?"}}),
+		Contract:  render.ContractReply, Seed: seed(pilot, now), NameFor: e.svc.nameFor,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := e.claude.calls[0]
+	if got.System != want.System || got.User != want.User || got.MaxTokens != want.MaxTokens {
+		t.Fatalf("shadow request differs from BuildRequest:\n--- got\n%s\n%s\n--- want\n%s\n%s", got.System, got.User, want.System, want.User)
 	}
 }
