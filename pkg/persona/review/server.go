@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -31,6 +33,8 @@ const (
 	maxBody    = 8 << 10
 	maxNote    = 500
 	listWindow = 24 * time.Hour
+	maxLine    = 1 << 20
+	maxRows    = 500
 	csp        = "default-src 'self'; style-src 'self' 'unsafe-inline'"
 )
 
@@ -44,38 +48,68 @@ var (
 
 	validLabels = []string{"good", "bad", "off_voice", "unsafe"}
 	// idShape matches declog.NewID output: UTC stamp, '.', nanoseconds, '-', hex.
-	idShape = regexp.MustCompile(`^[0-9T.\-a-f]{1,64}$`)
+	idShape = regexp.MustCompile(`^\d{8}T\d{6}\.\d{9}-[0-9a-f]{6}$`)
 )
 
 type server struct {
 	agentsDir string
 	pilots    []string
 	now       func() time.Time
+	hosts     map[string]bool // extra allowed Host names, lower case
 }
 
 // NewServer returns the review page handler reading <agentsDir>/<pilot>/
 // persona-decisions for each of pilots. Only those pilots can be labelled.
+//
+// Requests whose Host is not an IP literal or localhost are refused (DNS
+// rebinding guard); use NewServerWithHosts to allow other names.
 func NewServer(agentsDir string, pilots []string) http.Handler {
-	return newServer(agentsDir, pilots, time.Now)
+	return newServer(agentsDir, pilots, time.Now, nil)
 }
 
-func newServer(agentsDir string, pilots []string, now func() time.Time) http.Handler {
-	s := &server{agentsDir: agentsDir, pilots: slices.Clone(pilots), now: now}
+// NewServerWithHosts is NewServer that also accepts requests addressed to the
+// given host names (port ignored), for reaching the page by name on a LAN.
+func NewServerWithHosts(agentsDir string, pilots, allowHosts []string) http.Handler {
+	return newServer(agentsDir, pilots, time.Now, allowHosts)
+}
+
+func newServer(agentsDir string, pilots []string, now func() time.Time, allowHosts []string) http.Handler {
+	s := &server{agentsDir: agentsDir, pilots: slices.Clone(pilots), now: now, hosts: map[string]bool{}}
+	for _, h := range allowHosts {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			s.hosts[h] = true
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/{$}", s.handleList)
 	mux.HandleFunc("/summary", s.handleSummary)
 	mux.HandleFunc("/label", s.handleLabel)
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServerFS(static)))
-	return secure(mux)
+	return s.secure(mux)
 }
 
-func secure(next http.Handler) http.Handler {
+// hostAllowed reports whether the request Host is an IP literal, localhost or
+// an explicitly allowed name.
+func (s *server) hostAllowed(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	return net.ParseIP(host) != nil || host == "localhost" || s.hosts[host]
+}
+
+func (s *server) secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		if !s.hostAllowed(r.Host) {
+			http.Error(w, "host not allowed", http.StatusMisdirectedRequest)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -98,12 +132,12 @@ type data struct {
 
 func (s *server) knownPilot(p string) bool { return slices.Contains(s.pilots, p) }
 
-// load reads the dated files from the start of the current UTC month (or 24h
-// ago, whichever is earlier) through now.
-func (s *server) load() data {
+// load reads the dated files covering the last 24h through now, or from the
+// start of the current UTC month too when month is set (for spend).
+func (s *server) load(month bool) data {
 	now := s.now().UTC()
 	from := now.Add(-listWindow)
-	if ms := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC); ms.Before(from) {
+	if ms := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC); month && ms.Before(from) {
 		from = ms
 	}
 	var d data
@@ -149,40 +183,66 @@ func shortID(id string) string {
 // later in the stream replace earlier ones for the same id.
 func readRecords(r io.Reader, decs *[]declog.Decision, labels map[string]declog.Label) int {
 	bad := 0
-	br := bufio.NewReader(r)
+	br := bufio.NewReaderSize(r, 64<<10)
 	for {
-		line, err := br.ReadBytes('\n')
-		if line = bytes.TrimSpace(line); len(line) > 0 {
-			var head struct {
-				Type string `json:"type"`
-			}
-			if json.Unmarshal(line, &head) != nil {
-				bad++
-			} else {
-				switch head.Type {
-				case "decision":
-					var d declog.Decision
-					if json.Unmarshal(line, &d) != nil || d.ID == "" {
-						bad++
-					} else {
-						*decs = append(*decs, d)
-					}
-				case "label":
-					var l declog.Label
-					if json.Unmarshal(line, &l) != nil || l.ID == "" {
-						bad++
-					} else if old, ok := labels[l.ID]; !ok || !l.At.Before(old.At) {
-						labels[l.ID] = l
-					}
-				default:
-					bad++
-				}
-			}
+		line, tooLong, err := readLine(br)
+		if tooLong {
+			bad++
+		} else if line = bytes.TrimSpace(line); len(line) > 0 {
+			bad += parseLine(line, decs, labels)
 		}
 		if err != nil {
 			return bad
 		}
 	}
+}
+
+// readLine returns the next line, or tooLong (with the rest of the line
+// discarded) when it exceeds maxLine bytes.
+func readLine(br *bufio.Reader) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, e := br.ReadSlice('\n')
+		if !tooLong {
+			if len(line)+len(chunk) > maxLine {
+				tooLong, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if errors.Is(e, bufio.ErrBufferFull) {
+			continue
+		}
+		return line, tooLong, e
+	}
+}
+
+// parseLine handles one non-empty record line, returning 1 when unusable.
+func parseLine(line []byte, decs *[]declog.Decision, labels map[string]declog.Label) int {
+	var head struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(line, &head) != nil {
+		return 1
+	}
+	switch head.Type {
+	case "decision":
+		var d declog.Decision
+		if json.Unmarshal(line, &d) != nil || d.ID == "" {
+			return 1
+		}
+		*decs = append(*decs, d)
+	case "label":
+		var l declog.Label
+		if json.Unmarshal(line, &l) != nil || l.ID == "" {
+			return 1
+		}
+		if old, ok := labels[l.ID]; !ok || !l.At.Before(old.At) {
+			labels[l.ID] = l
+		}
+	default:
+		return 1
+	}
+	return 0
 }
 
 func (s *server) render(w http.ResponseWriter, name string, v any) {
@@ -201,7 +261,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pilot, tier := r.URL.Query().Get("pilot"), r.URL.Query().Get("tier")
-	d := s.load()
+	d := s.load(false)
 	var rows []row
 	tiers := map[string]bool{}
 	for _, x := range d.rows {
@@ -210,6 +270,10 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, x)
 		}
 	}
+	cut := len(rows) > maxRows
+	if cut {
+		rows = rows[:maxRows]
+	}
 	tierList := make([]string, 0, len(tiers))
 	for t := range tiers {
 		tierList = append(tierList, t)
@@ -217,7 +281,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(tierList)
 	s.render(w, "list.html", map[string]any{
 		"Rows": rows, "Pilots": s.pilots, "Tiers": tierList,
-		"Pilot": pilot, "Tier": tier, "BadLines": d.badLines,
+		"Pilot": pilot, "Tier": tier, "BadLines": d.badLines, "Cut": cut,
 	})
 }
 
@@ -233,7 +297,7 @@ func (s *server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	d := s.load()
+	d := s.load(true)
 	now := s.now().UTC()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)

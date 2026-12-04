@@ -23,7 +23,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	dir := t.TempDir()
-	return &fixture{dir: dir, h: newServer(dir, []string{"alpha", "beta"}, func() time.Time { return testNow })}
+	return &fixture{dir: dir, h: newServer(dir, []string{"alpha", "beta"}, func() time.Time { return testNow }, []string{"review.lan"})}
 }
 
 func (f *fixture) add(t *testing.T, pilot string, at time.Time, rec any) {
@@ -41,13 +41,16 @@ func dec(id, pilot, tier string, at time.Time) declog.Decision {
 func (f *fixture) get(t *testing.T, target string) (int, string, http.Header) {
 	t.Helper()
 	rr := httptest.NewRecorder()
-	f.h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, target, nil))
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.Host = "127.0.0.1:8095"
+	f.h.ServeHTTP(rr, req)
 	return rr.Code, rr.Body.String(), rr.Header()
 }
 
 func (f *fixture) post(t *testing.T, body string, mod func(*http.Request)) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/label", strings.NewReader(body))
+	req.Host = "127.0.0.1:8095"
 	req.Header.Set("Content-Type", "application/json")
 	if mod != nil {
 		mod(req)
@@ -142,6 +145,9 @@ func TestLabelRejects(t *testing.T) {
 		"unknown pilot": labelBody(okID, "gamma", "good", ""),
 		"traversal":     labelBody(okID, "../alpha", "good", ""),
 		"bad id":        labelBody("../../x", "alpha", "good", ""),
+		"id dash":       labelBody("-", "alpha", "good", ""),
+		"id dots":       labelBody("...", "alpha", "good", ""),
+		"id fff":        labelBody("fff", "alpha", "good", ""),
 		"empty id":      labelBody("", "alpha", "good", ""),
 		"long note":     labelBody(okID, "alpha", "good", strings.Repeat("x", 501)),
 		"unknown field": `{"id":"` + okID + `","pilot":"alpha","label":"good","extra":1}`,
@@ -185,7 +191,9 @@ func TestLabelOversizeBodyRejected(t *testing.T) {
 func TestLabelMethodAndContentType(t *testing.T) {
 	f := newFixture(t)
 	rr := httptest.NewRecorder()
-	f.h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/label", nil))
+	req := httptest.NewRequest(http.MethodGet, "/label", nil)
+	req.Host = "127.0.0.1:8095"
+	f.h.ServeHTTP(rr, req)
 	if rr.Code != 405 {
 		t.Errorf("GET /label: %d", rr.Code)
 	}
@@ -252,7 +260,7 @@ func TestOutsideTextEscaped(t *testing.T) {
 			t.Errorf("%s: want only the static script tag, got %d", target, n)
 		}
 		if hdr.Get("Content-Security-Policy") != "default-src 'self'; style-src 'self' 'unsafe-inline'" ||
-			hdr.Get("X-Content-Type-Options") != "nosniff" || hdr.Get("Referrer-Policy") != "no-referrer" {
+			hdr.Get("X-Content-Type-Options") != "nosniff" || hdr.Get("Referrer-Policy") != "no-referrer" || hdr.Get("X-Frame-Options") != "DENY" {
 			t.Errorf("%s: security headers %v", target, hdr)
 		}
 	}
@@ -287,5 +295,94 @@ func TestStaticScriptServed(t *testing.T) {
 	code, body, hdr := f.get(t, "/static/review.js")
 	if code != 200 || body == "" || !strings.Contains(hdr.Get("Content-Type"), "javascript") {
 		t.Errorf("static js: %d %q", code, hdr.Get("Content-Type"))
+	}
+}
+
+func TestHostAllowlist(t *testing.T) {
+	f := newFixture(t)
+	body := labelBody("20261204T100000.000000000-abcdef", "alpha", "good", "")
+	do := func(method, path, host string) int {
+		var rd *strings.Reader
+		if method == http.MethodPost {
+			rd = strings.NewReader(body)
+		} else {
+			rd = strings.NewReader("")
+		}
+		req := httptest.NewRequest(method, path, rd)
+		req.Host = host
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://"+host)
+		rr := httptest.NewRecorder()
+		f.h.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	for _, bad := range []string{"evil.example:8095", "evil.example", "review.lan.evil.example"} {
+		for _, rt := range [][2]string{{"GET", "/"}, {"GET", "/summary"}, {"POST", "/label"}, {"GET", "/static/review.js"}} {
+			if c := do(rt[0], rt[1], bad); c != http.StatusMisdirectedRequest {
+				t.Errorf("%s %s Host %s: %d", rt[0], rt[1], bad, c)
+			}
+		}
+	}
+	for _, ok := range []string{"127.0.0.1:8095", "[::1]:8095", "[::1]", "localhost:8095", "192.168.1.20:8095", "10.0.0.5", "review.lan:8095", "Review.LAN"} {
+		for _, rt := range [][2]string{{"GET", "/"}, {"GET", "/summary"}, {"POST", "/label"}} {
+			if c := do(rt[0], rt[1], ok); c != 200 {
+				t.Errorf("%s %s Host %s: %d", rt[0], rt[1], ok, c)
+			}
+		}
+	}
+}
+
+func TestOverlongLineSkippedAndCounted(t *testing.T) {
+	f := newFixture(t)
+	id := declog.NewID(testNow.Add(-time.Hour))
+	f.add(t, "alpha", testNow, dec(id, "alpha", "ambient", testNow.Add(-time.Hour)))
+	p := filepath.Join(f.dir, "alpha", declog.DecisionsDir, "2026-12-04.jsonl")
+	fh, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fh.WriteString(strings.Repeat("x", maxLine+10) + "\n")
+	_ = fh.Close()
+	id2 := declog.NewID(testNow.Add(-30 * time.Minute))
+	f.add(t, "alpha", testNow, dec(id2, "alpha", "ambient", testNow.Add(-30*time.Minute)))
+	_, body, _ := f.get(t, "/")
+	if !strings.Contains(body, "out-"+id) || !strings.Contains(body, "out-"+id2) {
+		t.Error("records around the overlong line lost")
+	}
+	if !strings.Contains(body, `data-bad-lines="1"`) {
+		t.Errorf("overlong line not counted: %s", body)
+	}
+}
+
+func TestListRowCap(t *testing.T) {
+	f := newFixture(t)
+	for i := range maxRows + 5 {
+		at := testNow.Add(-time.Duration(i+1) * time.Second)
+		f.add(t, "alpha", at, dec(declog.NewID(at), "alpha", "ambient", at))
+	}
+	_, body, _ := f.get(t, "/")
+	if n := strings.Count(body, "<tr data-id="); n != maxRows {
+		t.Errorf("rows rendered: %d", n)
+	}
+	if !strings.Contains(body, "newest 500") {
+		t.Error("cut notice missing")
+	}
+}
+
+func TestListLoadsOnlyLast24h(t *testing.T) {
+	f := newFixture(t)
+	old := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	f.add(t, "alpha", old, dec(declog.NewID(old), "alpha", "ambient", old))
+	p := filepath.Join(f.dir, "alpha", declog.DecisionsDir, "2026-12-01.jsonl")
+	if err := os.WriteFile(p, []byte("garbage\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := f.get(t, "/")
+	if !strings.Contains(body, `data-bad-lines="0"`) {
+		t.Error("list read a file older than 24h")
+	}
+	_, body, _ = f.get(t, "/summary")
+	if !strings.Contains(body, `data-bad-lines="1"`) {
+		t.Error("summary should read the month")
 	}
 }

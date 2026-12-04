@@ -17,5 +17,5 @@ input.note{width:9rem}
 footer{margin-top:1rem;color:#666;font-size:12px}
 </style></head><body>
 <nav><a href="/">Decisions</a><a href="/summary">Summary</a></nav>{{end}}
-{{define "foot"}}<footer data-bad-lines="{{.BadLines}}">Skipped unreadable log lines: {{.BadLines}}</footer>
+{{define "foot"}}<footer data-bad-lines="{{.BadLines}}">Skipped unreadable log lines: {{.BadLines}}{{if .Cut}}. Showing only the newest 500 rows; use the filters to narrow.{{end}}</footer>
 </body></html>{{end}}
