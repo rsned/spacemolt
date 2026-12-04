@@ -134,9 +134,16 @@ func (l *Log) Append(now time.Time, rec any) error {
 	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if err = os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
 	name := filepath.Join(dir, now.UTC().Format(dateLayout)+".jsonl")
 	f, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
+		return err
+	}
+	if err = f.Chmod(0o600); err != nil {
+		_ = f.Close()
 		return err
 	}
 	if _, err = f.Write(b); err != nil {

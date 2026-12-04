@@ -315,13 +315,16 @@ func TestAppendStampsTypeAndRejectsUnsupported(t *testing.T) {
 		}
 	}
 	lines := readLines(t, filepath.Join(dir, DecisionsDir, "2026-12-01.jsonl"))
+	if len(lines) != 3 {
+		t.Fatalf("want 3 lines, got %d", len(lines))
+	}
 	for i, want := range []string{"decision", "decision", "label"} {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(lines[i]), &m); err != nil || m["type"] != want {
 			t.Errorf("line %d type = %v, want %s", i, m["type"], want)
 		}
 	}
-	for _, bad := range []any{map[string]any{"type": "x"}, "s", (*Decision)(nil)} {
+	for _, bad := range []any{map[string]any{"type": "x"}, "s", (*Decision)(nil), (*Label)(nil)} {
 		if err := l.Append(now, bad); err == nil {
 			t.Errorf("Append(%T) = nil, want error", bad)
 		}
@@ -361,14 +364,52 @@ func TestLogModesPrivate(t *testing.T) {
 	f := filepath.Join(d, "2026-08-01.jsonl")
 	for path, want := range map[string]os.FileMode{d: 0o700, f: 0o600} {
 		fi, err := os.Stat(path)
-		if err != nil || fi.Mode().Perm() != want {
-			t.Errorf("%s mode = %v (%v), want %v", path, fi.Mode().Perm(), err, want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != want {
+			t.Errorf("%s mode = %v, want %v", path, fi.Mode().Perm(), want)
 		}
 	}
 	if _, err := Purge(dir, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(f); fi.Mode().Perm() != 0o600 {
+	fi, err := os.Stat(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
 		t.Errorf("after purge mode = %v", fi.Mode().Perm())
+	}
+}
+
+func TestAppendTightensExistingModes(t *testing.T) {
+	dir := t.TempDir()
+	d := filepath.Join(dir, DecisionsDir)
+	if err := os.Mkdir(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(d, "2026-08-01.jsonl")
+	if err := os.WriteFile(f, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(d, 0o755); err != nil { // defeat umask
+		t.Fatal(err)
+	}
+	if err := os.Chmod(f, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 8, 1, 1, 0, 0, 0, time.UTC)
+	if err := NewLog(dir).Append(now, sampleDecision(now)); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{d: 0o700, f: 0o600} {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != want {
+			t.Errorf("%s mode = %v, want %v", path, fi.Mode().Perm(), want)
+		}
 	}
 }
