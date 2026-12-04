@@ -30,7 +30,10 @@ type Trigger struct {
 	System   string
 	POI      string
 	Messages []mbox.Message
-	Event    map[string]any
+	// Omitted is how many older messages of the batch were dropped to keep
+	// Messages at wake.MaxMessages.
+	Omitted int
+	Event   map[string]any
 	// Outside is true when the trigger's messages come from a sender who is
 	// not part of our own fleet.
 	Outside bool

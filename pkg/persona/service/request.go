@@ -61,12 +61,21 @@ func KillTriggerText(event map[string]any) string {
 	return fmt.Sprintf("You just killed a %s. Boast about it to your own crew on the faction channel.", what)
 }
 
-// ArrivalTriggerText describes arriving docked at a station.
+// ArrivalTriggerText describes arriving docked at a station. poi is the
+// station's display name, or "" when none is known.
 func ArrivalTriggerText(system, poi string) string {
-	return fmt.Sprintf("You have just arrived in %s and are docked at %s.", system, poi)
+	return fmt.Sprintf("You have just arrived in %s and are docked at %s.", system, stationName(poi))
 }
 
-// HeartbeatTriggerText describes a quiet moment docked at a station.
+// HeartbeatTriggerText describes a quiet moment docked at a station. poi is
+// the station's display name, or "" when none is known.
 func HeartbeatTriggerText(poi string) string {
-	return fmt.Sprintf("Some quiet time has passed. You are docked at %s.", poi)
+	return fmt.Sprintf("Some quiet time has passed. You are docked at %s.", stationName(poi))
+}
+
+func stationName(poi string) string {
+	if poi == "" {
+		return "a station"
+	}
+	return poi
 }

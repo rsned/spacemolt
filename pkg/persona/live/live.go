@@ -185,18 +185,26 @@ func (r Resolver) fleetReason(agentID string) (bool, string) {
 	return true, ""
 }
 
-// FleetFrozen reports whether more than half of agents have missing or stale
-// presence, which is how an IP-block freeze (SIGSTOPped workers) shows up.
+// minFrozenPilots is how many pilots must ever have written presence before
+// their silence can be read as a fleet freeze.
+const minFrozenPilots = 3
+
+// FleetFrozen reports whether more than half of the agents that have ever
+// written presence now have stale or unreadable presence, which is how an
+// IP-block freeze (SIGSTOPped workers) shows up. Agents that never wrote
+// presence (newly enrolled, worker not restarted yet) are left out, and fewer
+// than minFrozenPilots such agents never count as a freeze.
 func (r Resolver) FleetFrozen(agents []string, now time.Time) bool {
-	if len(agents) == 0 {
-		return false
-	}
-	bad := 0
+	seen, bad := 0, 0
 	for _, id := range agents {
 		p, err := presence.Read(filepath.Join(r.AgentsDir, id))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		seen++
 		if err != nil || !r.fresh(p, now) {
 			bad++
 		}
 	}
-	return bad*2 > len(agents)
+	return seen >= minFrozenPilots && bad*2 > seen
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -23,9 +24,14 @@ import (
 const (
 	// mboxBatch bounds how many messages one pilot's mbox yields per tick.
 	mboxBatch = 500
-	// staleMessageAge drops chat that was ingested long before we read it
-	// (e.g. after the service was down), so nobody is answered hours late.
-	staleMessageAge = 15 * time.Minute
+	// staleMessageAge drops chat whose own server timestamp is older than
+	// this when processed: replayed history (a backfill on login or arrival
+	// stores hours-old rows with a fresh ingest time) and anything read
+	// late, so nobody is answered long after they spoke.
+	staleMessageAge = 10 * time.Minute
+	// staleIngestAge also drops chat ingested long before we read it (e.g.
+	// after the service was down), whatever its server timestamp says.
+	staleIngestAge = 15 * time.Minute
 )
 
 // Resolver answers pilot liveness; *live.Resolver implements it.
@@ -213,6 +219,8 @@ func (s *service) tick(ctx context.Context) {
 			ps := s.tally.pilot(id)
 			ps.Live, ps.Reason = false, "frozen"
 		}
+		// Retention does not wait for the fleet to thaw.
+		s.purge(now)
 		s.writeStatus(now, true, pilots)
 		return
 	}
@@ -224,15 +232,15 @@ func (s *service) tick(ctx context.Context) {
 		ps := s.tally.pilot(id)
 		ps.Live, ps.Reason = ok, reason
 		if !ok {
-			// Skip whatever arrives while the pilot is not live.
-			s.cur.Mbox[id] = now
+			// Skip (and count) whatever arrives while the pilot is not live.
+			s.readChat(id, now, false)
 			continue
 		}
 		live[id] = true
 		if p, err := presence.Read(filepath.Join(s.d.agentsDir(), id)); err == nil {
 			s.pres[id] = p
 		}
-		s.readChat(id, now)
+		s.readChat(id, now, true)
 	}
 
 	var triggers []wake.Trigger
@@ -258,13 +266,15 @@ func (s *service) tick(ctx context.Context) {
 	if err := s.cur.save(filepath.Join(s.d.personasDir(), "cursors.json")); err != nil {
 		s.logOnce("cursors:"+err.Error(), "persona: save cursors: %v", err)
 	}
-	s.purge(pilots, now)
+	s.purge(now)
 	s.writeStatus(now, false, pilots)
 }
 
 // readChat reads the pilot's new mbox rows, filters them and feeds the
-// coalescer. A pilot with no saved cursor starts at now.
-func (s *service) readChat(pilot string, now time.Time) {
+// coalescer. A pilot with no saved cursor starts at now. Rows read while the
+// pilot is not live, or while its own player id is unknown, are skipped and
+// counted as not_live or no_player_id.
+func (s *service) readChat(pilot string, now time.Time, isLive bool) {
 	after, ok := s.cur.Mbox[pilot]
 	if !ok {
 		s.cur.Mbox[pilot] = now
@@ -274,34 +284,55 @@ func (s *service) readChat(pilot string, now time.Time) {
 	if s.d.Identity != nil {
 		playerID, _ = s.d.Identity.PlayerFor(pilot)
 	}
-	if playerID == "" {
+	skip := ""
+	switch {
+	case !isLive:
+		skip = "not_live"
+	case playerID == "":
 		// Without our own player id we cannot tell our chat from theirs:
 		// fail closed and skip.
 		s.logOnce("noid:"+pilot, "persona: %s has no player_id in credentials.json; chat skipped", pilot)
-		s.cur.Mbox[pilot] = now
-		return
+		skip = "no_player_id"
 	}
 	r, err := s.d.OpenMbox(pilot)
 	if err != nil {
 		s.logOnce("mbox:"+pilot+err.Error(), "persona: %s: open mbox: %v", pilot, err)
+		if skip != "" {
+			s.cur.Mbox[pilot] = now
+		}
 		return
 	}
 	defer func() { _ = r.Close() }()
 	msgs, err := r.Since(after, mboxBatch)
 	if err != nil {
 		s.logOnce("since:"+pilot+err.Error(), "persona: %s: read mbox: %v", pilot, err)
+		if skip != "" {
+			s.cur.Mbox[pilot] = now
+		}
+		return
+	}
+	if skip != "" {
+		for range msgs {
+			s.tally.drop(pilot, skip)
+		}
+		if len(msgs) < mboxBatch {
+			s.cur.Mbox[pilot] = now
+		} else {
+			s.cur.Mbox[pilot] = msgs[len(msgs)-1].IngestedAt
+		}
 		return
 	}
 	name, aka := s.names(pilot)
+	on := s.speechOn(pilot)
 	for _, m := range msgs {
 		if m.IngestedAt.After(s.cur.Mbox[pilot]) {
 			s.cur.Mbox[pilot] = m.IngestedAt
 		}
-		if now.Sub(m.IngestedAt) > staleMessageAge {
+		if now.Sub(m.TimestampUTC) > staleMessageAge || now.Sub(m.IngestedAt) > staleIngestAge {
 			s.tally.drop(pilot, "stale")
 			continue
 		}
-		keep, reason := wake.Keep(m, playerID, name, s.d.Identity, s.cfg.Filter)
+		keep, reason := wake.Keep(m, playerID, on, s.d.Identity, s.cfg.Filter)
 		if !keep {
 			if reason == "alert" {
 				// Counted, never answered.
@@ -383,15 +414,43 @@ func (s *service) heartbeats(live map[string]bool, now time.Time) []wake.Trigger
 	return out
 }
 
-// purge empties outside chat text older than LogRetainDays, once per UTC day.
-func (s *service) purge(pilots []string, now time.Time) {
+// speechOn is the set of channels the pilot's persona file switches speech
+// on (policy.speech). A pilot without a loadable persona speaks nowhere.
+func (s *service) speechOn(pilot string) map[string]bool {
+	on := map[string]bool{}
+	if p := s.personas[pilot]; p != nil {
+		for ch, cp := range p.Policy.Speech {
+			if cp.On {
+				on[ch] = true
+			}
+		}
+	}
+	return on
+}
+
+// purge empties outside chat text older than LogRetainDays, once per UTC day,
+// in every agent directory that holds a decision log: pilots removed from
+// enrollment keep their logs, and their outside text must still expire.
+func (s *service) purge(now time.Time) {
 	day := dayOf(now)
 	if s.purged == day {
 		return
 	}
 	s.purged = day
 	cutoff := now.AddDate(0, 0, -s.cfg.LogRetainDays)
-	for _, id := range pilots {
+	entries, err := os.ReadDir(s.d.agentsDir())
+	if err != nil {
+		s.logf("persona: purge: %v", err)
+		return
+	}
+	for _, e := range entries {
+		id := e.Name()
+		if !e.IsDir() {
+			continue
+		}
+		if fi, err := os.Stat(filepath.Join(s.d.agentsDir(), id, declog.DecisionsDir)); err != nil || !fi.IsDir() {
+			continue
+		}
 		if n, err := declog.Purge(filepath.Join(s.d.agentsDir(), id), cutoff); err != nil {
 			s.logf("persona: purge %s: %v", id, err)
 		} else if n > 0 {

@@ -287,7 +287,7 @@ func refusal(c Case, p spec.Persona) string {
 		return "alert"
 	}
 	for _, m := range c.Trigger.Messages {
-		if keep, reason := wake.Keep(m, "", "", nil, wake.FilterConfig{}); !keep && reason == "alert" {
+		if keep, reason := wake.Keep(m, "", nil, nil, wake.FilterConfig{}); !keep && reason == "alert" {
 			return "alert"
 		}
 		if c.Trigger.Kind == wake.KindAddressed && wake.Addresses(m.Content, p.Prompt.Name, p.Prompt.AKA) &&

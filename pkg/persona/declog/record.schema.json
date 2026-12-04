@@ -24,6 +24,11 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Outside players' chat text; emptied by Purge after 90 days."
+        },
+        "omitted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Older messages of the batch left out of the prompt."
         }
       }
     },

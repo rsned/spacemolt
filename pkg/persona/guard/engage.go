@@ -13,7 +13,7 @@ import (
 
 // DoNotEngagePattern matches an outside player's message that asks us to go
 // away; the sender is then marked do-not-engage for good.
-var DoNotEngagePattern = regexp.MustCompile(`(?i)\b(stop|bot|spam|report)\b`)
+var DoNotEngagePattern = regexp.MustCompile(`(?i)\b(stop|bots?|spam|report)\b`)
 
 // Caps are the engagement limits Allow enforces. Days and hours are UTC.
 type Caps struct {
@@ -137,6 +137,24 @@ func (l *Ledger) Allow(pilot, outsideSenderID string, depth int, ambient bool, n
 		}
 	}
 	return true, ""
+}
+
+// AllowChannel reports whether pilot may send another line on channel today
+// under the persona's own per-channel cap (policy.speech max_per_day). A cap
+// of zero or less allows nothing, and a ledger read error refuses (with the
+// error): fail closed.
+func (l *Ledger) AllowChannel(pilot, channel string, maxPerDay int, now time.Time) (bool, error) {
+	if maxPerDay <= 0 {
+		return false, nil
+	}
+	now = now.UTC()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	n, err := l.count(`SELECT COUNT(*) FROM lines WHERE pilot=? AND channel=? AND ts>=? AND ts<?`,
+		pilot, channel, dayStart.UnixMilli(), dayStart.AddDate(0, 0, 1).UnixMilli())
+	if err != nil {
+		return false, fmt.Errorf("guard: channel count: %w", err)
+	}
+	return n < maxPerDay, nil
 }
 
 // Record notes that pilot sent a line on channel at now. outsideSenderID is ""

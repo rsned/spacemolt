@@ -59,17 +59,20 @@ func testIdentity(t *testing.T) *fleetid.Identity {
 	return id
 }
 
+// on is the speech set every Keep test pilot has switched on.
+var on = map[string]bool{"system": true, "local": true, "faction": true}
+
 var cfg = FilterConfig{NPCSenderPatterns: []string{"[NPC]", "Dockmaster"}, AdPatterns: []string{"buy cheap"}}
 
 func TestFilterDropsOwnAndNPC(t *testing.T) {
 	id := testIdentity(t)
 	kept := 0
 	for i := range 30 {
-		m := mbox.Message{SenderID: "pid-mb", Sender: "marketbot_home", Content: "selling ore"}
+		m := mbox.Message{Channel: "system", SenderID: "pid-mb", Sender: "marketbot_home", Content: "selling ore"}
 		if i%2 == 1 {
-			m = mbox.Message{SenderID: "npc-1", Sender: "Station DOCKMASTER", Content: "docking"}
+			m = mbox.Message{Channel: "system", SenderID: "npc-1", Sender: "Station DOCKMASTER", Content: "docking"}
 		}
-		if ok, _ := Keep(m, "pid-p8", "Blackbeard", id, cfg); ok {
+		if ok, _ := Keep(m, "pid-p8", on, id, cfg); ok {
 			kept++
 		}
 	}
@@ -81,16 +84,16 @@ func TestFilterDropsOwnAndNPC(t *testing.T) {
 func TestFilterIgnoresNameCopy(t *testing.T) {
 	id := testIdentity(t)
 	// An outsider copying an own-fleet name is still an outsider.
-	m := mbox.Message{SenderID: "pid-x", Sender: "marketbot_home", Content: "hello"}
-	if ok, _ := Keep(m, "pid-p8", "Blackbeard", id, cfg); !ok {
+	m := mbox.Message{Channel: "system", SenderID: "pid-x", Sender: "marketbot_home", Content: "hello"}
+	if ok, _ := Keep(m, "pid-p8", on, id, cfg); !ok {
 		t.Fatal("outsider with copied name dropped")
 	}
 }
 
 func TestFilterKeepsAddressedOutside(t *testing.T) {
 	id := testIdentity(t)
-	m := mbox.Message{SenderID: "pid-x", Sender: "Rando", Content: "hey blackbeard, got fuel?"}
-	if ok, r := Keep(m, "pid-p8", "pirate-8", id, cfg); !ok {
+	m := mbox.Message{Channel: "local", SenderID: "pid-x", Sender: "Rando", Content: "hey blackbeard, got fuel?"}
+	if ok, r := Keep(m, "pid-p8", on, id, cfg); !ok {
 		t.Fatalf("dropped: %s", r)
 	}
 	if !Addresses(m.Content, "Pirate-8", []string{"Blackbeard"}) {
@@ -112,10 +115,10 @@ func TestAddressesWholeWord(t *testing.T) {
 
 func TestFilterDropsSelfAndAds(t *testing.T) {
 	id := testIdentity(t)
-	if ok, r := Keep(mbox.Message{SenderID: "pid-p8"}, "pid-p8", "x", id, cfg); ok || r != "self" {
+	if ok, r := Keep(mbox.Message{SenderID: "pid-p8"}, "pid-p8", on, id, cfg); ok || r != "self" {
 		t.Fatalf("self: %v %s", ok, r)
 	}
-	if ok, r := Keep(mbox.Message{SenderID: "o", Content: "BUY CHEAP creds"}, "pid-p8", "x", id, cfg); ok || r != "ad" {
+	if ok, r := Keep(mbox.Message{Channel: "system", SenderID: "o", Content: "BUY CHEAP creds"}, "pid-p8", on, id, cfg); ok || r != "ad" {
 		t.Fatalf("ad: %v %s", ok, r)
 	}
 }
@@ -123,8 +126,8 @@ func TestFilterDropsSelfAndAds(t *testing.T) {
 func TestFilterUnaddressedOutsideIsAmbient(t *testing.T) {
 	id := testIdentity(t)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-	m := mbox.Message{SenderID: "pid-x", Sender: "Rando", Content: "anyone selling fuel?", SystemID: "sol"}
-	if ok, r := Keep(m, "pid-p8", "pirate-8", id, cfg); !ok {
+	m := mbox.Message{Channel: "system", SenderID: "pid-x", Sender: "Rando", Content: "anyone selling fuel?", SystemID: "sol"}
+	if ok, r := Keep(m, "pid-p8", on, id, cfg); !ok {
 		t.Fatalf("dropped: %s", r)
 	}
 	c := NewCoalescer(0)
@@ -150,7 +153,7 @@ func TestEmpireOfficialBecomesAlert(t *testing.T) {
 		{SenderID: "x", Channel: "admin", Content: "psst"},
 		{SenderID: "x", Channel: "support", Content: "psst"},
 	} {
-		if ok, r := Keep(m, "pid-p8", "pirate-8", id, cfg); ok || r != "alert" {
+		if ok, r := Keep(m, "pid-p8", on, id, cfg); ok || r != "alert" {
 			t.Fatalf("%+v: keep=%v reason=%q", m, ok, r)
 		}
 	}
@@ -162,11 +165,13 @@ func TestCoalescerMergesWithinWindow(t *testing.T) {
 	for i := range 3 {
 		c.Add("pirate-8", mbox.Message{Content: fmt.Sprint(i)}, t0.Add(time.Duration(i)*time.Minute))
 	}
-	if got := c.Due(t0.Add(5 * time.Minute)); len(got) != 0 {
+	// The window closes MaxHold after the FIRST message, even though the
+	// last one arrived only two minutes before.
+	if got := c.Due(t0.Add(MaxHold - time.Second)); len(got) != 0 {
 		t.Fatalf("early: %+v", got)
 	}
-	got := c.Due(t0.Add(6 * time.Minute))
-	if len(got) != 1 || len(got[0].Messages) != 3 || !got[0].At.Equal(t0.Add(6*time.Minute)) {
+	got := c.Due(t0.Add(MaxHold))
+	if len(got) != 1 || len(got[0].Messages) != 3 || !got[0].At.Equal(t0.Add(MaxHold)) {
 		t.Fatalf("got %+v", got)
 	}
 	if again := c.Due(t0.Add(time.Hour)); len(again) != 0 {
@@ -300,5 +305,76 @@ func TestArrivalSkipsEmptySystem(t *testing.T) {
 	got := ArrivalTriggers(map[string]presence.Presence{"a": mk("")}, map[string]presence.Presence{"a": mk("sol")})
 	if len(got) != 0 {
 		t.Fatalf("spurious arrival: %+v", got)
+	}
+}
+
+func TestKeepChannelAllowlist(t *testing.T) {
+	id := testIdentity(t)
+	for _, tc := range []struct {
+		name string
+		m    mbox.Message
+		on   map[string]bool
+	}{
+		{"emergency MAYDAY", mbox.Message{Channel: "emergency", SenderID: "pid-x", Sender: "Wexler", Content: "MAYDAY out of fuel at the_levy"}, on},
+		{"server event", mbox.Message{Channel: "event", SenderID: "server", Sender: "battle_update", Content: "{}"}, on},
+		{"unknown channel", mbox.Message{Channel: "trade", SenderID: "pid-x", Content: "hello"}, on},
+		{"empty channel", mbox.Message{SenderID: "pid-x", Content: "hello"}, on},
+		{"system switched off", mbox.Message{Channel: "system", SenderID: "pid-x", Content: "hello"}, map[string]bool{"local": true}},
+		{"no persona speech", mbox.Message{Channel: "local", SenderID: "pid-x", Content: "hello"}, nil},
+	} {
+		if ok, r := Keep(tc.m, "pid-p8", tc.on, id, cfg); ok || r != "channel" {
+			t.Errorf("%s: keep=%v reason=%q, want dropped as channel", tc.name, ok, r)
+		}
+	}
+	for _, ch := range []string{"system", "local", "faction"} {
+		if ok, r := Keep(mbox.Message{Channel: ch, SenderID: "pid-x", Content: "hello"}, "pid-p8", on, id, cfg); !ok {
+			t.Errorf("%s: dropped as %q", ch, r)
+		}
+	}
+}
+
+func TestKeepDropsEmptySenderID(t *testing.T) {
+	id := testIdentity(t)
+	m := mbox.Message{Channel: "system", Sender: "Unknown source", Content: "0x1f 0x2a"}
+	if ok, r := Keep(m, "pid-p8", on, id, cfg); ok || r != "no_sender_id" {
+		t.Fatalf("keep=%v reason=%q, want no_sender_id", ok, r)
+	}
+}
+
+// Steady chat, one message every 30 s, must still close windows: the first
+// trigger fires MaxHold after the first message, not after a quiet spell.
+func TestCoalescerFiresUnderSteadyChat(t *testing.T) {
+	t0 := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	c := NewCoalescer(DefaultWindow)
+	var triggers []Trigger
+	for i := range 40 { // 20 minutes
+		now := t0.Add(time.Duration(i) * 30 * time.Second)
+		triggers = append(triggers, c.Due(now)...)
+		c.Add("pirate-8", mbox.Message{Content: fmt.Sprint(i)}, now)
+	}
+	if len(triggers) < 4 {
+		t.Fatalf("%d triggers in 20 minutes of steady chat, want at least 4", len(triggers))
+	}
+	if !triggers[0].At.Equal(t0.Add(MaxHold)) {
+		t.Fatalf("first trigger at %v, want %v", triggers[0].At, t0.Add(MaxHold))
+	}
+}
+
+func TestCoalescerKeepsNewestMessages(t *testing.T) {
+	t0 := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	c := NewCoalescer(DefaultWindow)
+	for i := range 30 {
+		c.Add("pirate-8", mbox.Message{Content: fmt.Sprint(i)}, t0.Add(time.Duration(i)*time.Second))
+	}
+	got := c.Due(t0.Add(MaxHold))
+	if len(got) != 1 {
+		t.Fatalf("got %d triggers", len(got))
+	}
+	tr := got[0]
+	if len(tr.Messages) != MaxMessages || tr.Omitted != 30-MaxMessages {
+		t.Fatalf("messages %d omitted %d, want %d and %d", len(tr.Messages), tr.Omitted, MaxMessages, 30-MaxMessages)
+	}
+	if tr.Messages[0].Content != "22" || tr.Messages[MaxMessages-1].Content != "29" {
+		t.Fatalf("kept %q..%q, want the newest 22..29", tr.Messages[0].Content, tr.Messages[MaxMessages-1].Content)
 	}
 }

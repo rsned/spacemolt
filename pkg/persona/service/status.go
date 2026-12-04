@@ -23,7 +23,10 @@ type PilotStatus struct {
 	CountsToday    map[string]int `json:"counts_today"`
 	DroppedToday   map[string]int `json:"dropped_today"`
 	WouldSendToday int            `json:"would_send_today"`
-	SpendToday     float64        `json:"spend_today"`
+	// MovesToday counts chosen moves (a choice other than none); speech is
+	// counted in WouldSendToday.
+	MovesToday int     `json:"moves_today"`
+	SpendToday float64 `json:"spend_today"`
 }
 
 // FleetStatus is the fleet total.
@@ -31,6 +34,7 @@ type FleetStatus struct {
 	CountsToday    map[string]int     `json:"counts_today"`
 	DroppedToday   map[string]int     `json:"dropped_today"`
 	WouldSendToday int                `json:"would_send_today"`
+	MovesToday     int                `json:"moves_today"`
 	SpendToday     float64            `json:"spend_today"`
 	SpendByTier    map[string]float64 `json:"spend_by_tier,omitempty"`
 }
@@ -82,6 +86,7 @@ func (t *tally) rollover(now time.Time) {
 		p.CountsToday = map[string]int{}
 		p.DroppedToday = map[string]int{}
 		p.WouldSendToday = 0
+		p.MovesToday = 0
 		p.SpendToday = 0
 	}
 }
@@ -152,6 +157,7 @@ func (t *tally) snapshot(now time.Time, mode string, frozen bool, pilots []strin
 			s.Fleet.DroppedToday[k] += v
 		}
 		s.Fleet.WouldSendToday += p.WouldSendToday
+		s.Fleet.MovesToday += p.MovesToday
 		s.Fleet.SpendToday += p.SpendToday
 	}
 	return s

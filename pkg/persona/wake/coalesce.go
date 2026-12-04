@@ -7,11 +7,20 @@ import (
 	"github.com/rsned/spacemolt/pkg/mbox"
 )
 
-// DefaultWindow is the default coalescing window.
-const DefaultWindow = 4 * time.Minute
+const (
+	// DefaultWindow is the default coalescing window.
+	DefaultWindow = 4 * time.Minute
+	// MaxHold is the longest a batch waits: its trigger is emitted at most
+	// MaxHold after the batch's first message, even while chat continues.
+	MaxHold = 4 * time.Minute
+	// MaxMessages is how many of a batch's newest messages a trigger carries;
+	// older ones are dropped and counted in Trigger.Omitted.
+	MaxMessages = 8
+)
 
 // Coalescer merges a pilot's kept messages that arrive close together into a
-// single trigger, emitted once the window has passed since the last message.
+// single trigger, emitted once the window has passed since the last message
+// or MaxHold has passed since the first, whichever is sooner.
 type Coalescer struct {
 	// Names looks up a pilot's display name and aliases, used to tag a
 	// trigger addressed or ambient. Nil means every trigger is ambient.
@@ -22,8 +31,9 @@ type Coalescer struct {
 }
 
 type pend struct {
-	msgs []mbox.Message
-	last time.Time
+	msgs        []mbox.Message
+	first, last time.Time
+	omitted     int
 }
 
 // NewCoalescer returns a Coalescer; a window <= 0 means DefaultWindow.
@@ -38,10 +48,14 @@ func NewCoalescer(window time.Duration) *Coalescer {
 func (c *Coalescer) Add(pilot string, m mbox.Message, now time.Time) {
 	p := c.pending[pilot]
 	if p == nil {
-		p = &pend{}
+		p = &pend{first: now}
 		c.pending[pilot] = p
 	}
 	p.msgs = append(p.msgs, m)
+	if n := len(p.msgs) - MaxMessages; n > 0 {
+		p.msgs = append(p.msgs[:0:0], p.msgs[n:]...)
+		p.omitted += n
+	}
 	p.last = now
 }
 
@@ -51,6 +65,9 @@ func (c *Coalescer) Due(now time.Time) []Trigger {
 	var out []Trigger
 	for pilot, p := range c.pending {
 		at := p.last.Add(c.window)
+		if hold := p.first.Add(MaxHold); hold.Before(at) {
+			at = hold
+		}
 		if at.After(now) {
 			continue
 		}
@@ -58,7 +75,7 @@ func (c *Coalescer) Due(now time.Time) []Trigger {
 		t := Trigger{
 			Kind: KindAmbient, Pilot: pilot, At: at,
 			System: last.SystemID, POI: last.POIID,
-			Messages: p.msgs, Outside: true,
+			Messages: p.msgs, Omitted: p.omitted, Outside: true,
 		}
 		if c.Names != nil {
 			name, aka := c.Names(pilot)

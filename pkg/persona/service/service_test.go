@@ -44,6 +44,7 @@ type fakeModel struct {
 	judgeCalls int
 	reply      string
 	judgeSays  string
+	choiceSays string
 	onCall     func()
 }
 
@@ -70,6 +71,9 @@ func (m *fakeModel) Complete(_ context.Context, r model.Request) (model.Response
 	}
 	if r.Contract == render.ContractChoice {
 		text = `{"thought": "rest a while", "choice": "none"}`
+		if m.choiceSays != "" {
+			text = m.choiceSays
+		}
 	}
 	return model.Response{Text: text, InputTokens: 300, OutputTokens: 12, Model: m.name}, nil
 }
@@ -138,6 +142,10 @@ relationships:
   pirate-2: "first mate, loyal to a fault"
 policy:
   max_words: 30
+  speech:
+    system: {on: true, max_per_day: 6}
+    local: {on: true, max_per_day: 6}
+    faction: {on: true, max_per_day: 6}
 `
 
 func writeFile(t *testing.T, path, body string) {
@@ -473,11 +481,8 @@ func TestNotLivePilotSkipped(t *testing.T) {
 	e.chatRun("pid-x", "Rando", "Blackbeard, who are you?")
 	e.tick(t0.Add(e.cfg.Heartbeat * 2))
 	e.noModelCalls()
-	if e.opens != 0 {
-		t.Fatalf("mbox opened %d times for a non-live pilot", e.opens)
-	}
 	p := e.status().Pilots[pilot]
-	if p.Live || p.Reason != "stale_presence" {
+	if p.Live || p.Reason != "stale_presence" || p.DroppedToday["not_live"] != 1 {
 		t.Fatalf("status %+v", p)
 	}
 	// Chat that arrived while not live is not replayed once live again.
@@ -981,7 +986,9 @@ func TestLocationComparesIDsNotDisplayNames(t *testing.T) {
 			}
 		}
 	})
-	t.Run("empty id at re-check is moved", func(t *testing.T) {
+	// Presence without ids (an older worker binary) fails closed under
+	// its own reason, not as a move.
+	t.Run("empty id at re-check is no_location_ids", func(t *testing.T) {
 		e := newEnv(t, ModeShadow)
 		e.claude.onCall = func() {
 			e.writePresence(presence.Presence{Status: control.Status{System: "Sol", POI: "sol_station", Docked: true}})
@@ -992,7 +999,7 @@ func TestLocationComparesIDsNotDisplayNames(t *testing.T) {
 			t.Fatalf("decisions %+v", ds)
 		}
 		for _, d := range ds {
-			if d.WouldSend || d.DropReason != "moved" {
+			if d.WouldSend || d.DropReason != "no_location_ids" {
 				t.Fatalf("%+v", d)
 			}
 		}
@@ -1000,7 +1007,7 @@ func TestLocationComparesIDsNotDisplayNames(t *testing.T) {
 	for _, tc := range []struct {
 		name, presSys string
 		wantCall      bool
-	}{{"kill, not moved", "sol", true}, {"kill, moved", "beid", false}} {
+	}{{"kill, not moved", "sol", true}, {"kill, moved: faction boast reaches everywhere", "beid", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, ModeShadow)
 			db := createKillDB(t, ":memory:")

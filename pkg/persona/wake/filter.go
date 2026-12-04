@@ -2,6 +2,7 @@ package wake
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/rsned/spacemolt/pkg/mbox"
@@ -15,10 +16,18 @@ type FilterConfig struct {
 	AdPatterns        []string
 }
 
+// ChatChannels are the only channels a persona may ever answer on. Anything
+// else (emergency distress broadcasts, the worker's stored "event" pushes, a
+// channel the server adds later) is never chat.
+var ChatChannels = []string{"system", "local", "faction", "private"}
+
 // Keep reports whether m is worth considering for a reply by the pilot, with
 // the reason it was kept ("outside") or dropped. Ownership is decided by
-// SenderID, never by sender name.
-func Keep(m mbox.Message, pilotPlayerID, _ string, id *fleetid.Identity, cfg FilterConfig) (keep bool, reason string) {
+// SenderID, never by sender name. on is the set of channels the pilot's
+// persona switches speech on (policy.speech); a message on any other channel,
+// or on one outside ChatChannels, is dropped as "channel". Private, admin and
+// support messages and empire notices are alerts before any of that.
+func Keep(m mbox.Message, pilotPlayerID string, on map[string]bool, id *fleetid.Identity, cfg FilterConfig) (keep bool, reason string) {
 	switch {
 	case pilotPlayerID != "" && m.SenderID == pilotPlayerID:
 		return false, "self"
@@ -27,9 +36,18 @@ func Keep(m mbox.Message, pilotPlayerID, _ string, id *fleetid.Identity, cfg Fil
 	case m.EmpireOfficial:
 		return false, "alert"
 	}
-	switch strings.ToLower(m.Channel) {
+	ch := strings.ToLower(m.Channel)
+	switch ch {
 	case "private", "admin", "support":
 		return false, "alert"
+	}
+	if !slices.Contains(ChatChannels, ch) || !on[ch] {
+		return false, "channel"
+	}
+	if m.SenderID == "" {
+		// Every empty id would share one identity (one hash, one ledger
+		// row); such broadcasts are not a person to answer.
+		return false, "no_sender_id"
 	}
 	if containsAny(m.Sender, cfg.NPCSenderPatterns) {
 		return false, "npc"

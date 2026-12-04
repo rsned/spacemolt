@@ -32,6 +32,9 @@ type TriggerRec struct {
 	OutsideIDs []string `json:"outside_ids,omitempty"`
 	// OutsideText is those players' chat text; Purge empties it.
 	OutsideText []string `json:"outside_text,omitempty"`
+	// Omitted is how many older messages of the batch were left out of the
+	// prompt (only the newest wake.MaxMessages are rendered).
+	Omitted int `json:"omitted,omitempty"`
 }
 
 // Decision is the log line for one persona decision.

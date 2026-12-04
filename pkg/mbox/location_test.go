@@ -1,10 +1,12 @@
 package mbox
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/rsned/spacemolt/internal/protocol"
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
 )
 
@@ -153,5 +155,50 @@ func TestIngesterStampsLocation(t *testing.T) {
 	}
 	if got.SystemID != "sys-a" || got.POIID != "poi-b" {
 		t.Fatalf("location = %q/%q, want sys-a/poi-b", got.SystemID, got.POIID)
+	}
+}
+
+// A backfill replays history from wherever it was said; the ship's current
+// location says nothing about it, so backfilled rows carry no stamp.
+func TestBackfillDoesNotStampLocation(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "mbox.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	ing := NewIngester(s)
+	ing.SetLocator(func() (string, string) { return "sys-now", "poi-now" })
+	ing.withSink = func(ctx context.Context, sink *protocol.Response) context.Context {
+		return context.WithValue(ctx, testSinkKey{}, sink)
+	}
+	fc := &racingClient{page: []serverapi.ChatMessage{makeMsg("old-1", "local", time.Now().UTC().Add(-3*time.Hour))}}
+	if _, err = ing.Backfill(context.Background(), fc, BackfillOptions{Channels: []string{"local"}, MaxPerChannel: 10}); err != nil {
+		t.Fatalf("Backfill: %v", err)
+	}
+	got, err := s.Get("old-1")
+	if err != nil || got == nil {
+		t.Fatalf("Get: %v, %v", got, err)
+	}
+	if got.SystemID != "" || got.POIID != "" || got.Source != "backfill" {
+		t.Fatalf("backfilled row = %q/%q source %q, want no location and source backfill", got.SystemID, got.POIID, got.Source)
+	}
+}
+
+func TestPolledHistoryNotStamped(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "mbox.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	ing := NewIngester(s)
+	ing.SetLocator(func() (string, string) { return "sys-now", "poi-now" })
+	ing.HandlePolled(serverapi.ChatMessage{ID: "polled-1", Channel: "system", SenderID: "p", Sender: "P", Content: "hi",
+		TimestampUTC: time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)})
+	got, err := s.Get("polled-1")
+	if err != nil || got == nil {
+		t.Fatalf("Get: %v, %v", got, err)
+	}
+	if got.SystemID != "" || got.POIID != "" {
+		t.Fatalf("polled row stamped %q/%q", got.SystemID, got.POIID)
 	}
 }

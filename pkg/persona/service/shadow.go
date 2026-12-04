@@ -65,6 +65,61 @@ type plan struct {
 	senderName string // outside sender's display name, for OutsideTarget
 	outside    []string
 	rec        declog.TriggerRec
+	// reach is how far the pilot may have moved and still be heard where
+	// the trigger happened; sys and poi are where it happened, as game ids.
+	reach    reach
+	sys, poi string
+}
+
+// reach is the part of the pilot's location a line's audience depends on.
+type reach int
+
+const (
+	reachPOI      reach = iota // the same system and POI (local chat, moves)
+	reachSystem                // the same system (system chat)
+	reachAnywhere              // no location test (faction, private)
+)
+
+// Location drop reasons.
+const (
+	dropMoved = "moved"
+	// dropNoLocationIDs: the pilot's presence lacks the ids the test needs
+	// (an enrolled worker on an older binary). Fails closed.
+	dropNoLocationIDs = "no_location_ids"
+	// dropUnlocated: the chat row lacks the ids the test needs (a row
+	// stored by a history backfill carries no location stamp). Fails closed.
+	dropUnlocated = "unlocated_chat"
+)
+
+// channelReach maps a reply channel to its reach. Unknown channels get the
+// strictest test.
+func channelReach(channel string) reach {
+	switch channel {
+	case "system":
+		return reachSystem
+	case "faction", "private":
+		return reachAnywhere
+	}
+	return reachPOI
+}
+
+// locationDrop reports why a line for (sys, poi) with reach r must not count
+// as said by a pilot whose presence is cur, or "" when it may. Any id the
+// test needs and does not have fails closed.
+func locationDrop(r reach, sys, poi string, cur presence.Presence) string {
+	if r == reachAnywhere {
+		return ""
+	}
+	needPOI := r == reachPOI
+	switch {
+	case cur.SystemID == "" || (needPOI && cur.POIID == ""):
+		return dropNoLocationIDs
+	case sys == "" || (needPOI && poi == ""):
+		return dropUnlocated
+	case cur.SystemID != sys || (needPOI && cur.POIID != poi):
+		return dropMoved
+	}
+	return ""
 }
 
 func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) {
@@ -83,19 +138,23 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 		s.tally.drop(t.Pilot, drop)
 		return
 	}
-	// Where the trigger happened, as game ids; fall back to where the pilot
-	// is now. Status.System is a display name and is never compared.
-	baseSys, basePOI := t.System, t.POI
-	if baseSys == "" {
-		baseSys, basePOI = pres.SystemID, pres.POIID
-	}
-	if moved(baseSys, basePOI, pres) {
-		s.tally.drop(t.Pilot, "moved")
+	// Status.System is a display name and is never compared: plan carries
+	// game ids only.
+	if reason := locationDrop(pl.reach, pl.sys, pl.poi, pres); reason != "" {
+		s.tally.drop(t.Pilot, reason)
 		return
 	}
 
 	hist := s.history(t.Pilot, now)
 	if pl.speech {
+		cp := p.Policy.Speech[pl.channel]
+		if ok, err := s.d.Ledger.AllowChannel(t.Pilot, pl.channel, cp.MaxPerDay, now); !ok {
+			if err != nil {
+				s.logf("persona: channel cap: %v", err)
+			}
+			s.tally.drop(t.Pilot, "channel_day")
+			return
+		}
 		depth := hist.depth[pl.sender] + 1
 		if ok, token := s.d.Ledger.Allow(t.Pilot, pl.sender, depth, pl.ambient, now); !ok {
 			s.tally.drop(t.Pilot, token)
@@ -123,9 +182,13 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 
 	// Re-check location after the calls: a pilot who jumped meanwhile must
 	// not be logged as "would send" for the old place.
-	isMoved := true
-	if cur, err := presence.Read(filepath.Join(s.d.agentsDir(), t.Pilot)); err == nil {
-		isMoved = moved(baseSys, basePOI, cur)
+	locDrop := ""
+	if pl.reach != reachAnywhere {
+		if cur, err := presence.Read(filepath.Join(s.d.agentsDir(), t.Pilot)); err != nil {
+			locDrop = "no_presence"
+		} else {
+			locDrop = locationDrop(pl.reach, pl.sys, pl.poi, cur)
+		}
 	}
 
 	maxWords := p.Policy.MaxWords
@@ -145,8 +208,8 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 		ok := s.evaluate(ctx, &d, res, pl, hist.recent, maxWords, acting, now)
 		switch {
 		case !ok:
-		case isMoved:
-			d.DropReason = "moved"
+		case locDrop != "":
+			d.DropReason = locDrop
 		case acting && (pl.contract == render.ContractReply || d.Choice != choiceNone):
 			d.WouldSend = true
 		}
@@ -155,7 +218,11 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 			s.tally.drop(t.Pilot, res.Tier+":"+d.DropReason)
 		}
 		if d.WouldSend {
-			ps.WouldSendToday++
+			if pl.contract == render.ContractChoice {
+				ps.MovesToday++
+			} else {
+				ps.WouldSendToday++
+			}
 			if pl.speech {
 				if err := s.d.Ledger.Record(t.Pilot, pl.channel, pl.sender, pl.ambient, now); err != nil {
 					s.logf("persona: record shadow line: %v", err)
@@ -291,20 +358,32 @@ func (s *service) plan(t wake.Trigger, p *spec.Persona, pres presence.Presence) 
 		case pres.POIID == "":
 			return plan{}, "no_station"
 		}
-		text := HeartbeatTriggerText(st.POI)
+		poiName := poiDisplayName(st.POI, pres.POIID)
+		text := HeartbeatTriggerText(poiName)
 		if t.Kind == wake.KindArrival {
-			text = ArrivalTriggerText(st.System, st.POI)
+			text = ArrivalTriggerText(st.System, poiName)
+		}
+		// Where the trigger happened; a trigger without ids is judged
+		// where the pilot is now.
+		sys, poi := t.System, t.POI
+		if sys == "" {
+			sys, poi = pres.SystemID, pres.POIID
 		}
 		return plan{
 			contract:   render.ContractChoice,
 			candidates: []string{choiceNone, restAtPrefix + pres.POIID},
 			trigger:    text, rec: rec,
+			reach: reachPOI, sys: sys, poi: poi,
 		}, ""
 	case wake.KindKill:
+		if !p.Policy.Speech[killChannel].On {
+			return plan{}, "channel"
+		}
 		return plan{
 			contract: render.ContractReply, channel: killChannel, speech: true,
 			trigger: KillTriggerText(t.Event),
 			rec:     rec,
+			reach:   channelReach(killChannel), sys: t.System, poi: t.POI,
 		}, ""
 	}
 	return plan{}, "unsupported_" + string(t.Kind)
@@ -332,7 +411,9 @@ func (s *service) chatPlan(t wake.Trigger, p *spec.Persona, rec declog.TriggerRe
 	pl := plan{
 		contract: render.ContractReply, channel: target.Channel, speech: true,
 		ambient: ambient, sender: s.d.Hasher.ID(target.SenderID), senderName: target.Sender,
+		reach: channelReach(target.Channel), sys: target.SystemID, poi: target.POIID,
 	}
+	rec.Omitted = t.Omitted
 	for _, m := range t.Messages {
 		h := s.d.Hasher.ID(m.SenderID)
 		if !slices.Contains(rec.OutsideIDs, h) {
@@ -401,11 +482,14 @@ func onHunt(behavior, activity string) bool {
 		strings.Contains(strings.ToLower(activity), "hunt")
 }
 
-// moved compares the trigger's location ids with the pilot's presence ids.
-// An empty id on either side counts as moved (fail closed).
-func moved(system, poi string, cur presence.Presence) bool {
-	return system == "" || cur.SystemID == "" || cur.SystemID != system ||
-		poi == "" || cur.POIID == "" || cur.POIID != poi
+// poiDisplayName returns the status's POI as a place name, or "" when it is
+// only the POI's id (the worker reports the id there today): an id is never
+// shown to the model as a name, and no name is invented.
+func poiDisplayName(statusPOI, poiID string) string {
+	if statusPOI == "" || statusPOI == poiID {
+		return ""
+	}
+	return statusPOI
 }
 
 func (s *service) nameFor(agentID string) string {

@@ -380,7 +380,7 @@ func TestDoNotEngageIsPermanentAndFleetWide(t *testing.T) {
 			t.Errorf("%s: Allow=%v %q", pilot, ok, why)
 		}
 	}
-	for s, want := range map[string]bool{"please stop": true, "you are a BOT": true, "spam!": true, "I will report you": true, "robot": false, "stopwatch": false, "hello": false} {
+	for s, want := range map[string]bool{"please stop": true, "you are a BOT": true, "spam!": true, "I will report you": true, "you bots again": true, "robots": false, "robot": false, "stopwatch": false, "hello": false} {
 		if DoNotEngagePattern.MatchString(s) != want {
 			t.Errorf("pattern on %q != %v", s, want)
 		}
@@ -396,5 +396,36 @@ func TestValidateLexicon(t *testing.T) {
 	}
 	if err := ValidateLexicon([]string{"christ*", "bot", "ezra-7", "language model", "", "abc*"}); err != nil {
 		t.Errorf("valid lexicon: %v", err)
+	}
+}
+
+func TestAllowChannelPerDayCap(t *testing.T) {
+	l := openLedger(t)
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	if ok, err := l.AllowChannel("p1", "system", 0, now); ok || err != nil {
+		t.Fatalf("cap 0 must allow nothing: %v %v", ok, err)
+	}
+	if ok, _ := l.AllowChannel("p1", "system", 2, now); !ok {
+		t.Fatal("empty ledger refused")
+	}
+	for _, at := range []time.Time{now.AddDate(0, 0, -1), now.Add(-2 * time.Hour), now.Add(-time.Hour)} {
+		if err := l.Record("p1", "system", "", false, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Record("p1", "local", "", false, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := l.AllowChannel("p1", "system", 2, now); ok {
+		t.Fatal("two system lines today must reach a cap of 2")
+	}
+	if ok, _ := l.AllowChannel("p1", "system", 3, now); !ok {
+		t.Fatal("yesterday's line counted")
+	}
+	if ok, _ := l.AllowChannel("p1", "local", 2, now); !ok {
+		t.Fatal("other channel counted")
+	}
+	if ok, _ := l.AllowChannel("p2", "system", 1, now); !ok {
+		t.Fatal("other pilot counted")
 	}
 }

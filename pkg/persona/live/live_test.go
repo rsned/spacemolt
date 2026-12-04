@@ -231,13 +231,39 @@ func TestFleetFrozen(t *testing.T) {
 	e.pres("a", nil)
 	e.pres("b", nil)
 	e.pres("c", func(p *presence.Presence) { p.WrittenAt = t0.Add(-time.Hour) })
-	ids := []string{"a", "b", "c", "d"} // d missing: 2 of 4 is not more than half
+	ids := []string{"a", "b", "c", "d"} // d never wrote presence: 1 stale of 3
 	if e.r.FleetFrozen(ids, t0) {
-		t.Fatal("exactly half must not be frozen")
+		t.Fatal("1 of 3 stale must not be frozen")
 	}
 	e.pres("b", func(p *presence.Presence) { p.WrittenAt = t0.Add(-time.Hour) })
 	if !e.r.FleetFrozen(ids, t0) {
-		t.Fatal("3 of 4 stale/missing must be frozen")
+		t.Fatal("2 of 3 stale must be frozen")
+	}
+}
+
+// Newly enrolled pilots whose workers have never written presence do not make
+// the fleet look frozen; a freeze needs at least three pilots that ever had
+// presence.
+func TestFleetFrozenIgnoresNeverPresent(t *testing.T) {
+	e := newEnv(t)
+	e.pres("a", nil)
+	if e.r.FleetFrozen([]string{"a", "n1", "n2", "n3", "n4", "n5"}, t0) {
+		t.Fatal("pilots that never wrote presence counted as frozen")
+	}
+	stale := func(p *presence.Presence) { p.WrittenAt = t0.Add(-time.Hour) }
+	e.pres("a", stale)
+	e.pres("b", stale)
+	if e.r.FleetFrozen([]string{"a", "b", "n1"}, t0) {
+		t.Fatal("two ever-present pilots are too few to declare a freeze")
+	}
+	if err := os.MkdirAll(filepath.Join(e.dir, "c"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, "c", presence.FileName), []byte("{torn"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !e.r.FleetFrozen([]string{"a", "b", "c", "n1"}, t0) {
+		t.Fatal("three stale or unreadable presence files must be frozen")
 	}
 }
 

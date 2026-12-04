@@ -51,8 +51,8 @@ func (ing *Ingester) SetSelfID(id string) {
 }
 
 // SetLocator registers a function returning the agent's current system and
-// POI ids; it is called at ingest time to stamp each stored message. Pass nil
-// to disable.
+// POI ids; it is called at ingest time to stamp each pushed or polled message
+// (backfilled history is never stamped). Pass nil to disable.
 func (ing *Ingester) SetLocator(f func() (systemID, poiID string)) {
 	ing.locMu.Lock()
 	ing.locator = f
@@ -253,7 +253,8 @@ func (ing *Ingester) backfillChannel(ctx context.Context, client BackfillClient,
 				msg.Channel = channel
 			}
 
-			ing.stamp(&msg)
+			// No location stamp: history was said wherever it was said,
+			// not where the ship is now. Only pushes are stamped.
 			inserted, err := ing.store.Ingest(msg)
 			if err != nil {
 				return cr, fmt.Errorf("ingest: %w", err)
@@ -354,7 +355,10 @@ func (ing *Ingester) ingestAPI(msg serverapi.ChatMessage, source string) {
 		now := time.Now().UTC()
 		m.SpamAt = &now
 	}
-	ing.stamp(&m)
+	if source == "push" {
+		// A push is said now, where the ship is; polled history is not.
+		ing.stamp(&m)
+	}
 	if _, err := ing.store.Ingest(m); err != nil {
 		ing.logger.Printf("%s ingest error: %v", effectiveSource, err)
 	}
