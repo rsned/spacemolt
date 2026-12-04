@@ -8,6 +8,7 @@ func TestParseReplyStripsQuotesAndPrefix(t *testing.T) {
 		{"  \"Noted.\"\n", "Noted."},
 		{"Billy: Noted.", "Noted."},
 		{"plain reply", "plain reply"},
+		{"Noted.\n", "Noted."},
 	}
 	for _, tc := range tests {
 		got, err := ParseReply(tc.in, 10)
@@ -18,7 +19,8 @@ func TestParseReplyStripsQuotesAndPrefix(t *testing.T) {
 }
 
 func TestParseReplyRejectsMultiline(t *testing.T) {
-	for _, in := range []string{"one\ntwo", "one\r\ntwo", "Billy: a\n\nb"} {
+	for _, in := range []string{"one\ntwo", "one\r\ntwo", "Billy: a\n\nb", "Billy:\nhello",
+		"a\u2028b", "a\u2029b", "a\x00b", "a\vb", "a\fb", "a\u0085b"} {
 		if got, err := ParseReply(in, 10); err == nil {
 			t.Errorf("ParseReply(%q) = %q, want error", in, got)
 		}

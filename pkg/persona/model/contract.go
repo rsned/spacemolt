@@ -8,11 +8,12 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // speakerPrefix matches a leading "Name:" a model sometimes adds: one token
 // with no spaces, followed by a colon and whitespace (or end of text).
-var speakerPrefix = regexp.MustCompile(`^[\p{L}\p{N}_-]{1,32}:(?:\s+|$)`)
+var speakerPrefix = regexp.MustCompile(`^[\p{L}\p{N}_-]{1,32}:(?:[ \t]+|$)`)
 
 // ParseReply turns raw model text into exactly one chat line. It repairs only
 // surrounding whitespace, surrounding quotes and a leading "Name:" prefix; an
@@ -25,13 +26,19 @@ func ParseReply(text string, maxWords int) (string, error) {
 	if s == "" {
 		return "", errors.New("reply is empty")
 	}
-	if strings.ContainsAny(s, "\r\n") {
-		return "", errors.New("reply has more than one line")
+	if strings.ContainsFunc(s, isLineBreakOrControl) {
+		return "", errors.New("reply contains a line break or control character")
 	}
 	if n := len(strings.Fields(s)); n > maxWords {
 		return "", fmt.Errorf("reply has %d words, limit %d", n, maxWords)
 	}
 	return s, nil
+}
+
+// isLineBreakOrControl reports control characters (including \n, \r, \v, \f,
+// NUL and U+0085) and the Unicode line/paragraph separators.
+func isLineBreakOrControl(r rune) bool {
+	return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
 }
 
 // trimQuotes removes one pair of matching surrounding double quotes.
