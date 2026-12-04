@@ -35,8 +35,12 @@ outside players as rivals).
    spend limit as backstop. **$25/month cap**.
 4. Pilot cohort first: pirate batch A + prophet-1 + prophet-2, then the
    merchant coalition. Widen only after cost and behaviour are measured.
-5. **Forum is out of scope** (a later feature, once we understand how it is
-   supposed to work; the server says forum is out-of-character).
+5. **Forum is a later feature**, once we understand how it is supposed to
+   work. The rules concern is settled: on 2026-12-04 the game's developer
+   said they will fix the forum rules and that our characters should "feel
+   free to chat and post how it likes, many other players post in
+   character". Forum posts are mutations, so they will run at a worker safe
+   point under the execution mutex, not from the chat goroutine.
 6. Pirates get a nemesis: a **merchant coalition** of trader-1, -3, -4, -5,
    -6, played against them with the game's real piracy mechanics (§8).
    Fighters join later as escorts.
