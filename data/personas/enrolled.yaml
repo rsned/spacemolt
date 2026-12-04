@@ -1,0 +1,11 @@
+# Pilots enrolled in the persona layer (allowlist). craftsman-1 and
+# the_banker are compiled-in denylist entries and are never enrolled even if
+# listed here. The service re-reads this file every tick.
+pilots:
+  - pirate-1
+  - pirate-2
+  - pirate-3
+  - pirate-4
+  - pirate-5
+  - prophet-1
+  - prophet-2

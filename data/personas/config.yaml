@@ -1,0 +1,69 @@
+# Persona service config (cmd/persona count|shadow --config data/personas/config.yaml).
+# The subcommand sets the mode; "mode" here is the default. Nothing in this
+# plan sends anything to the game.
+mode: count
+
+tick: 30s       # loop period
+coalesce: 4m    # quiet window before a burst of chat becomes one trigger
+heartbeat: 3h   # per-pilot heartbeat trigger
+
+knowledge_db: data/spacemolt-knowledge.db   # opened read-only (kill triggers)
+status_path: data/personas/persona-status.json
+log_retain_days: 90                         # outside chat text purged after this
+
+# Acting tier per pilot id; "default" covers everyone else.
+acting:
+  default: claude
+  prophet-2: gemini
+
+# Keys come only from the environment: ANTHROPIC_API_KEY, GEMINI_API_KEY.
+# A tier whose key is missing is disabled at startup with a warning.
+claude:
+  model: claude-haiku-5-5
+gemini:
+  # The operator sets the Gemini model id AND adds its row under prices
+  # before use; until then prophet-2's acting tier is skipped (no_model /
+  # no_price).
+  model: ""
+
+ollama:
+  base_url: http://localhost:11434
+  model: ""        # operator sets the local model name; empty = local tier off
+  keep_alive: 30m
+  num_ctx: 4096
+
+# USD per million tokens. Re-check before go-live.
+prices:
+  claude-haiku-5-5: {in_per_mtok: 0.10, out_per_mtok: 0.50, as_of: "2026-11-03"}
+
+ledger:
+  daily_usd: {claude: 0.80, gemini: 0.80}
+  rollover_days: 3
+  per_pilot_daily_usd: 0.25
+
+# Engagement caps (UTC days); counted in shadow exactly as if sent.
+caps:
+  per_pilot_day: 6
+  per_pilot_hour: 2
+  min_gap: 10m
+  fleet_day: 40
+  per_sender_day: 4
+  max_depth: 3
+  ambient_per_pilot: 2
+
+# Case-insensitive substrings. These are short starter lists: phase 0 (count
+# mode) exists to tune them from the dropped/kept counts in persona-status.json.
+filter:
+  npc_sender_patterns:
+    - "[NPC]"
+    - "Dockmaster"
+    - "Station Control"
+    - "Traffic Control"
+  ad_patterns:
+    - "buy cheap"
+    - "best prices"
+    - "discord.gg"
+    - "visit my shop"
+
+# Extra banned terms for replies (case-insensitive substrings).
+lexicon: []

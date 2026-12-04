@@ -1,0 +1,227 @@
+// Package service runs the persona layer's loop. In this plan it never sends
+// anything to the game: count mode tallies what would wake each pilot's
+// persona, and shadow mode also asks the models what they would say and logs
+// it to the decision log.
+package service
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/rsned/spacemolt/pkg/persona/budget"
+	"github.com/rsned/spacemolt/pkg/persona/guard"
+	"github.com/rsned/spacemolt/pkg/persona/model"
+	"github.com/rsned/spacemolt/pkg/persona/wake"
+)
+
+// Modes.
+const (
+	ModeCount  = "count"
+	ModeShadow = "shadow"
+)
+
+// DefaultConfigPath is the shipped config, relative to the repo root.
+const DefaultConfigPath = "data/personas/config.yaml"
+
+// Config is the service configuration.
+type Config struct {
+	Mode          string
+	Tick          time.Duration
+	Coalesce      time.Duration
+	Heartbeat     time.Duration
+	Claude        model.ClaudeConfig
+	Gemini        model.GeminiConfig
+	Acting        map[string]string
+	Ollama        model.OllamaConfig
+	Prices        map[string]budget.Price
+	Ledger        budget.LedgerConfig
+	Caps          guard.Caps
+	Filter        wake.FilterConfig
+	Lexicon       []string
+	KnowledgeDB   string
+	StatusPath    string
+	LogRetainDays int
+}
+
+// DefaultConfig returns the built-in defaults.
+func DefaultConfig() Config {
+	return Config{
+		Mode:          ModeCount,
+		Tick:          30 * time.Second,
+		Coalesce:      4 * time.Minute,
+		Heartbeat:     3 * time.Hour,
+		Claude:        model.ClaudeConfig{Model: "claude-haiku-5-5"},
+		Acting:        map[string]string{"default": model.TierClaude},
+		Ollama:        model.OllamaConfig{BaseURL: "http://localhost:11434"},
+		Prices:        budget.DefaultPrices(),
+		Ledger:        budget.DefaultLedgerConfig(),
+		Caps:          guard.DefaultCaps(),
+		KnowledgeDB:   "data/spacemolt-knowledge.db",
+		StatusPath:    "data/personas/persona-status.json",
+		LogRetainDays: 90,
+	}
+}
+
+// ActingTier returns the acting tier for pilot: its own entry in Acting, else
+// the "default" entry, else "claude".
+func (c Config) ActingTier(pilot string) string {
+	if t := c.Acting[pilot]; t != "" {
+		return t
+	}
+	if t := c.Acting["default"]; t != "" {
+		return t
+	}
+	return model.TierClaude
+}
+
+// fileConfig is the YAML shape of config.yaml.
+type fileConfig struct {
+	Mode          string               `yaml:"mode"`
+	Tick          time.Duration        `yaml:"tick"`
+	Coalesce      time.Duration        `yaml:"coalesce"`
+	Heartbeat     time.Duration        `yaml:"heartbeat"`
+	KnowledgeDB   string               `yaml:"knowledge_db"`
+	StatusPath    string               `yaml:"status_path"`
+	LogRetainDays int                  `yaml:"log_retain_days"`
+	Acting        map[string]string    `yaml:"acting"`
+	Claude        fileAPIModel         `yaml:"claude"`
+	Gemini        fileAPIModel         `yaml:"gemini"`
+	Ollama        fileOllama           `yaml:"ollama"`
+	Prices        map[string]filePrice `yaml:"prices"`
+	Ledger        fileLedger           `yaml:"ledger"`
+	Caps          fileCaps             `yaml:"caps"`
+	Filter        fileFilter           `yaml:"filter"`
+	Lexicon       []string             `yaml:"lexicon"`
+}
+
+type fileAPIModel struct {
+	Model   string        `yaml:"model"`
+	BaseURL string        `yaml:"base_url"`
+	Timeout time.Duration `yaml:"timeout"`
+}
+
+type fileOllama struct {
+	BaseURL   string        `yaml:"base_url"`
+	Model     string        `yaml:"model"`
+	KeepAlive string        `yaml:"keep_alive"`
+	NumCtx    int           `yaml:"num_ctx"`
+	Timeout   time.Duration `yaml:"timeout"`
+	Think     bool          `yaml:"think"`
+	UseFormat bool          `yaml:"use_format"`
+}
+
+type filePrice struct {
+	InPerMTok  float64 `yaml:"in_per_mtok"`
+	OutPerMTok float64 `yaml:"out_per_mtok"`
+	AsOf       string  `yaml:"as_of"`
+}
+
+type fileLedger struct {
+	DailyUSD         map[string]float64 `yaml:"daily_usd"`
+	RolloverDays     int                `yaml:"rollover_days"`
+	PerPilotDailyUSD float64            `yaml:"per_pilot_daily_usd"`
+}
+
+type fileCaps struct {
+	PerPilotDay     int           `yaml:"per_pilot_day"`
+	PerPilotHour    int           `yaml:"per_pilot_hour"`
+	MinGap          time.Duration `yaml:"min_gap"`
+	FleetDay        int           `yaml:"fleet_day"`
+	PerSenderDay    int           `yaml:"per_sender_day"`
+	MaxDepth        int           `yaml:"max_depth"`
+	AmbientPerPilot int           `yaml:"ambient_per_pilot"`
+}
+
+type fileFilter struct {
+	NPCSenderPatterns []string `yaml:"npc_sender_patterns"`
+	AdPatterns        []string `yaml:"ad_patterns"`
+}
+
+func toFile(c Config) fileConfig {
+	f := fileConfig{
+		Mode: c.Mode, Tick: c.Tick, Coalesce: c.Coalesce, Heartbeat: c.Heartbeat,
+		KnowledgeDB: c.KnowledgeDB, StatusPath: c.StatusPath, LogRetainDays: c.LogRetainDays,
+		Acting:  map[string]string{},
+		Claude:  fileAPIModel{Model: c.Claude.Model, BaseURL: c.Claude.BaseURL, Timeout: c.Claude.Timeout},
+		Gemini:  fileAPIModel{Model: c.Gemini.Model, BaseURL: c.Gemini.BaseURL, Timeout: c.Gemini.Timeout},
+		Ollama:  fileOllama{BaseURL: c.Ollama.BaseURL, Model: c.Ollama.Model, KeepAlive: c.Ollama.KeepAlive, NumCtx: c.Ollama.NumCtx, Timeout: c.Ollama.Timeout, Think: c.Ollama.Profile.Think, UseFormat: c.Ollama.Profile.UseFormat},
+		Prices:  map[string]filePrice{},
+		Ledger:  fileLedger{DailyUSD: map[string]float64{}, RolloverDays: c.Ledger.RolloverDays, PerPilotDailyUSD: c.Ledger.PerPilotDailyUSD},
+		Caps:    fileCaps(c.Caps),
+		Filter:  fileFilter{NPCSenderPatterns: c.Filter.NPCSenderPatterns, AdPatterns: c.Filter.AdPatterns},
+		Lexicon: c.Lexicon,
+	}
+	for k, v := range c.Acting {
+		f.Acting[k] = v
+	}
+	for k, v := range c.Prices {
+		f.Prices[k] = filePrice{InPerMTok: v.InPerMTok, OutPerMTok: v.OutPerMTok, AsOf: v.AsOf}
+	}
+	for k, v := range c.Ledger.DailyUSD {
+		f.Ledger.DailyUSD[k] = v
+	}
+	return f
+}
+
+func fromFile(f fileConfig) Config {
+	c := Config{
+		Mode: f.Mode, Tick: f.Tick, Coalesce: f.Coalesce, Heartbeat: f.Heartbeat,
+		KnowledgeDB: f.KnowledgeDB, StatusPath: f.StatusPath, LogRetainDays: f.LogRetainDays,
+		Acting: f.Acting,
+		Claude: model.ClaudeConfig{Model: f.Claude.Model, BaseURL: f.Claude.BaseURL, Timeout: f.Claude.Timeout},
+		Gemini: model.GeminiConfig{Model: f.Gemini.Model, BaseURL: f.Gemini.BaseURL, Timeout: f.Gemini.Timeout},
+		Ollama: model.OllamaConfig{
+			BaseURL: f.Ollama.BaseURL, Model: f.Ollama.Model, KeepAlive: f.Ollama.KeepAlive,
+			NumCtx: f.Ollama.NumCtx, Timeout: f.Ollama.Timeout,
+			Profile: model.Profile{Think: f.Ollama.Think, UseFormat: f.Ollama.UseFormat},
+		},
+		Prices:  map[string]budget.Price{},
+		Ledger:  budget.LedgerConfig{DailyUSD: f.Ledger.DailyUSD, RolloverDays: f.Ledger.RolloverDays, PerPilotDailyUSD: f.Ledger.PerPilotDailyUSD},
+		Caps:    guard.Caps(f.Caps),
+		Filter:  wake.FilterConfig{NPCSenderPatterns: f.Filter.NPCSenderPatterns, AdPatterns: f.Filter.AdPatterns},
+		Lexicon: f.Lexicon,
+	}
+	for k, v := range f.Prices {
+		c.Prices[k] = budget.Price{InPerMTok: v.InPerMTok, OutPerMTok: v.OutPerMTok, AsOf: v.AsOf}
+	}
+	return c
+}
+
+// LoadConfig reads the YAML config at path over DefaultConfig. A key that is
+// absent keeps its default; an unknown key is an error. Map entries (acting,
+// prices, ledger.daily_usd) are merged into the defaults.
+func LoadConfig(path string) (Config, error) {
+	f := toFile(DefaultConfig())
+	fh, err := os.Open(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("persona config: %w", err)
+	}
+	defer func() { _ = fh.Close() }()
+	dec := yaml.NewDecoder(fh)
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
+		return Config{}, fmt.Errorf("persona config %s: %w", path, err)
+	}
+	c := fromFile(f)
+	return c, c.Validate()
+}
+
+// Validate checks the values the loop depends on.
+func (c Config) Validate() error {
+	switch {
+	case c.Mode != ModeCount && c.Mode != ModeShadow:
+		return fmt.Errorf("persona config: mode %q, want %q or %q", c.Mode, ModeCount, ModeShadow)
+	case c.Tick <= 0, c.Coalesce <= 0, c.Heartbeat <= 0:
+		return errors.New("persona config: tick, coalesce and heartbeat must be positive")
+	case c.LogRetainDays <= 0:
+		return errors.New("persona config: log_retain_days must be positive")
+	case c.StatusPath == "":
+		return errors.New("persona config: status_path is empty")
+	}
+	return nil
+}
