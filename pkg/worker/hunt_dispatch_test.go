@@ -237,11 +237,11 @@ func TestParseHuntExplore(t *testing.T) {
 	if err != nil || len(got) != 0 {
 		t.Fatalf("empty spec = %v, %v; want empty map, nil", got, err)
 	}
-	got, err = ParseHuntExplore("provision=0.15,return=0.05")
+	got, err = ParseHuntExplore("provision=0.15,return=0.05,target=0.15")
 	if err != nil {
 		t.Fatalf("valid spec: %v", err)
 	}
-	if len(got) != 2 || got[huntdecide.KindProvision] != 0.15 || got[huntdecide.KindReturn] != 0.05 {
+	if len(got) != 3 || got[huntdecide.KindProvision] != 0.15 || got[huntdecide.KindReturn] != 0.05 || got[huntdecide.KindTarget] != 0.15 {
 		t.Errorf("valid spec = %v", got)
 	}
 	for _, bad := range []string{"ground=0.1", "return", "return=2", "return=-0.1", "return=x", "return=NaN", "return=Inf", "provision=-Inf"} {

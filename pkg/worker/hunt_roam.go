@@ -49,7 +49,10 @@ type huntRoam struct {
 	NeedDry    map[string]int    `json:"need_dry,omitempty"`
 	NeedFails  map[string]int    `json:"need_fails,omitempty"`
 	NeedGaveUp map[string]string `json:"need_gave_up,omitempty"`
-	UpdatedUTC string            `json:"updated_utc,omitempty"`
+	// HomeBoardUTC is when a home-grounds sortie last ended at a station
+	// with a mission board instead of at home (huntHomeSortieEndsAtBoard).
+	HomeBoardUTC string `json:"home_board_utc,omitempty"`
+	UpdatedUTC   string `json:"updated_utc,omitempty"`
 }
 
 // huntRoamPath is <agentsDir>/<agentID>/hunt_roam.json, agentsDir defaulting
@@ -148,6 +151,13 @@ const (
 	// huntHomeGroundJumps bounds the home grounds: cloverfield itself and
 	// empire-policed systems within this many jumps of it.
 	huntHomeGroundJumps = 3
+	// huntHomeBoardEvery is how often a hunter working the home grounds ends
+	// a sortie at a mission-board station to read the board, instead of at
+	// Conjunction Junction, which has none. Until 2026-12-03 every home
+	// sortie ended at First Step: four hunters burned about 24,000 credits
+	// of fuel a day each on that commute and banked 2,500 parts there that
+	// nothing collects.
+	huntHomeBoardEvery = 2 * time.Hour
 
 	// The kinds huntNextMove returns.
 	huntMoveStation = "station"
@@ -551,4 +561,27 @@ func huntTravelToHomeGround(ctx context.Context, deps HuntDeps, out io.Writer, e
 		}
 	}
 	return "", huntNoGround("no wildlife POI known on the home grounds")
+}
+
+// huntHomeSortieEndsAtBoard reports whether a home-grounds sortie ending now
+// should fly to a mission-board station rather than home: true when the last
+// one to do so was huntHomeBoardEvery or longer ago (or never), in which case
+// this one is recorded as the latest.
+func huntHomeSortieEndsAtBoard(deps HuntDeps, out io.Writer) bool {
+	r := huntLoadRoam(deps, out)
+	now := huntNow(deps)
+	if last, err := time.Parse(time.RFC3339, r.HomeBoardUTC); err == nil && now.Sub(last) < huntHomeBoardEvery {
+		return false
+	}
+	r.HomeBoardUTC = rfc(now)
+	huntSaveRoam(deps, out, r)
+	return true
+}
+
+// huntEndHomeSortieAtHome flies a hunter whose home-grounds sortie is over
+// back to Conjunction Junction and docks: the parts are banked and gifted
+// from there, and the next home sortie starts without a commute.
+func huntEndHomeSortieAtHome(ctx context.Context, deps HuntDeps, out io.Writer, who string) error {
+	fmt.Fprintf(out, "hunt[%s]: home grounds sortie over; docking at Conjunction Junction\n", who) //nolint:errcheck
+	return huntFlyTo(ctx, deps, out, true, huntHomeSystem, huntHomePOI)
 }

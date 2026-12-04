@@ -26,6 +26,11 @@ const (
 	// huntDefaultAmmoCreditCap is the most credits one provisioning may spend
 	// on ammunition when HuntDeps.AmmoCreditCap is zero.
 	huntDefaultAmmoCreditCap = 5000.0
+	// huntAmmoPriceCeilingFactor caps an ammo listing at this many times the
+	// item's catalog base value. From 2026-11-23 to 12-03 the fleet's routine
+	// buys ran up to 4.6 times base (ferrous slug cases at 69 against 15); the
+	// one outlier was standard rounds at 100 against 6 at Node Alpha.
+	huntAmmoPriceCeilingFactor = 5.0
 	// huntCreditFloor is never spent on ammunition: it is for fuel and repair.
 	huntCreditFloor = 1000.0
 	// huntProvisionDefault is the reloads provisioned per ammo-fed weapon.
@@ -461,7 +466,20 @@ func Hunt(ctx context.Context, deps HuntDeps) error {
 		}
 	}
 	if needRecovery {
-		if err := huntRecoverToStation(ctx, deps, out, state.System.ID); err != nil {
+		// A home-grounds sortie ends at home, where its parts are banked for
+		// the collector, except once every huntHomeBoardEvery, when it ends
+		// at the nearest station with a board so the board gets read. A
+		// damaged ship always takes the nearest empire station: Conjunction
+		// Junction has no repair service.
+		goHome := sortie != nil && huntSortieJobStub(sortie).home &&
+			sortie.PendingResult != huntdecide.ResultReturnedDamaged && !huntHomeSortieEndsAtBoard(deps, out)
+		var err error
+		if goHome {
+			err = huntEndHomeSortieAtHome(ctx, deps, out, who)
+		} else {
+			err = huntRecoverToStation(ctx, deps, out, state.System.ID)
+		}
+		if err != nil {
 			if huntEscapeBattle(ctx, deps, out, who, "relocating to a station", err) {
 				return nil
 			}
@@ -795,6 +813,7 @@ grounds:
 			reach := huntFiringReach(ctx, deps)
 			if err := deps.Client.Hunt(ctx, c.CreatureID); err != nil {
 				fmt.Fprintf(out, "hunt: engage %s failed: %v\n", c.CreatureID, err) //nolint:errcheck
+				huntEngageFailedOutcome(deps, s, fight.seq, c, fight.pursuit, err)
 				attempts++
 				continue
 			}

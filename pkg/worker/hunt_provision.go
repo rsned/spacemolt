@@ -9,6 +9,7 @@ import (
 
 	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/huntdecide"
+	"github.com/rsned/spacemolt/pkg/knowledge"
 	"github.com/rsned/spacemolt/pkg/reload"
 )
 
@@ -253,6 +254,22 @@ func huntProvisionStock(ctx context.Context, deps HuntDeps, out io.Writer, who s
 
 	needs := huntAmmoNeeds(lo, reloads, held, lookup)
 	var listings []game.MarketListing
+	// cheapest is huntCheapestListings under the price ceiling. Each refused
+	// listing is logged once.
+	refused := map[string]bool{}
+	cheapest := func(need huntAmmoNeed) []game.MarketListing {
+		return slices.DeleteFunc(huntCheapestListings(listings, need, lookup), func(l game.MarketListing) bool {
+			ceiling := huntAmmoPriceCeiling(ctx, deps.KB, l.ItemID)
+			if ceiling <= 0 || l.PricePerUnit <= ceiling {
+				return false
+			}
+			if key := fmt.Sprintf("%s@%v", l.ItemID, l.PricePerUnit); !refused[key] {
+				refused[key] = true
+				fmt.Fprintf(out, "hunt[%s]: not buying %s at %.0f: over the %.0f ceiling\n", who, l.ItemID, l.PricePerUnit, ceiling) //nolint:errcheck
+			}
+			return true
+		})
+	}
 	marketRead, marketOK := false, false
 	ensureMarket := func() bool {
 		if !marketRead {
@@ -279,7 +296,7 @@ func huntProvisionStock(ctx context.Context, deps HuntDeps, out io.Writer, who s
 		// The loaded item is preferred only while something here can supply
 		// it; otherwise another fitting item from storage, else the market's
 		// cheapest, keeps the hunter armed.
-		if item != "" && held[item] <= 0 && (!ensureMarket() || len(huntCheapestListings(listings, need, lookup)) == 0) {
+		if item != "" && held[item] <= 0 && (!ensureMarket() || len(cheapest(need)) == 0) {
 			item = huntBestStoredAmmo(held, need.AmmoType, lookup)
 			need.ItemID = item
 		}
@@ -309,7 +326,7 @@ func huntProvisionStock(ctx context.Context, deps HuntDeps, out io.Writer, who s
 		if !ensureMarket() {
 			continue
 		}
-		cheap := huntCheapestListings(listings, need, lookup)
+		cheap := cheapest(need)
 		if len(cheap) == 0 {
 			continue
 		}
@@ -349,6 +366,20 @@ func huntProvisionStock(ctx context.Context, deps HuntDeps, out io.Writer, who s
 	}
 	rec.paid = spent
 	return rec
+}
+
+// huntAmmoPriceCeiling is the most a hunter pays for one unit of itemID:
+// huntAmmoPriceCeilingFactor times its catalog base value. 0 means no ceiling,
+// for an item the catalog does not price.
+func huntAmmoPriceCeiling(ctx context.Context, kb knowledge.Base, itemID string) float64 {
+	if kb == nil || itemID == "" {
+		return 0
+	}
+	item, err := kb.GetItem(ctx, itemID)
+	if err != nil || item == nil || item.BaseValue <= 0 {
+		return 0
+	}
+	return huntAmmoPriceCeilingFactor * float64(item.BaseValue)
 }
 
 // weaponsOfType counts the fitted weapons that take ammoType.

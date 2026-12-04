@@ -103,7 +103,8 @@ func huntRearmRoute(ctx context.Context, deps HuntDeps, fromSystem string, ammoI
 // lookup reports for any of ammoItems, one per station, in the lookup's order.
 // A seller's StationID may be a base id, so it is mapped to the POI id that
 // huntFlyTo docks at; a station that maps to no known POI in its system is
-// skipped, as is any seller in an unpoliced system.
+// skipped, as is any seller in an unpoliced system or over the ammo price
+// ceiling.
 func huntRearmSellerStations(ctx context.Context, deps HuntDeps, systems []knowledge.System, ammoItems []string) []huntRearmCandidate {
 	policed := make(map[string]bool, len(systems))
 	for _, s := range systems {
@@ -116,7 +117,12 @@ func huntRearmSellerStations(ctx context.Context, deps HuntDeps, systems []knowl
 		if err != nil {
 			continue
 		}
+		ceiling := huntAmmoPriceCeiling(ctx, deps.KB, item)
 		for _, s := range sellers {
+			// A seller over the price ceiling would be refused on arrival.
+			if ceiling > 0 && s.BestPrice > ceiling {
+				continue
+			}
 			poi := huntStationPOI(ctx, deps.KB, s.StationID)
 			if seen[poi] {
 				continue

@@ -155,3 +155,26 @@ func huntTargetOutcome(deps HuntDeps, s *huntdecide.Sortie, f huntTargetFight) {
 		},
 	})
 }
+
+// huntEngageFailed is the result a target outcome carries when the
+// engagement was refused before any fight: the creature left or died first.
+const huntEngageFailed = "engage_failed"
+
+// huntEngageFailedOutcome records a target choice whose engagement never
+// started. Without it the records hold only the choices whose creature was
+// still there, and a model would never learn that a pick can be wasted.
+func huntEngageFailedOutcome(deps HuntDeps, s *huntdecide.Sortie, seq int, c serverapi.NearbyCreature, pursuit bool, cause error) {
+	if deps.Decisions == nil {
+		return
+	}
+	now := huntNow(deps)
+	_ = deps.Decisions.Append(now, huntdecide.OutcomeRecord{
+		Type: "outcome", At: now, SortieID: s.ID, Seq: seq, Phase: string(huntdecide.KindTarget),
+		Data: map[string]any{
+			"creature_id": c.CreatureID, "species": c.Species, "role": c.Role,
+			"creature_hull": c.Hull, "creature_max_hull": c.MaxHull,
+			"pursuit": pursuit, "result": huntEngageFailed, "ticks": 0, "killed": false,
+			"ship_lost": false, "error": cause.Error(),
+		},
+	})
+}
