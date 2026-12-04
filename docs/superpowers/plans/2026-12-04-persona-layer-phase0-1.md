@@ -79,13 +79,26 @@ The merged review it draws on, with draft cores, is
   - system chat 300 characters, other channels 500;
   - no all-caps word of 4 or more letters;
   - no URL or email;
-  - outside-player names only in replies to that player;
+  - profanity/slur lexicon hit (config `Profanity`, case-insensitive,
+    word-boundary and common leetspeak folding) is a violation;
+  - a line visible to outside players must pass an insult judge (Claude,
+    tiny prompt, yes/no). In shadow mode the judge runs and its verdict
+    is logged;
+  - outside-player names only in replies to that player, and never in a
+    hostile line;
   - trigram similarity ≥ 0.6 against the pilot's or crew's last 50 lines
     is a violation.
+- Strikes come essentially from swearing and insulting language
+  (operator, 2026-12-04). The **profanity/insult guard is the primary
+  content control**. Answering other players' chat in character is
+  allowed.
 - Engagement:
-  - never initiate toward a non-fleet player; reply only when addressed;
-  - at most 2 replies per outside sender per pilot per day; reply depth
-    ≤ 2;
+  - pilots may answer outside players' system/local chat, whether
+    addressed or ambient;
+  - ambient responses: at most 2 per pilot per day (config);
+  - at most 4 exchanges per outside sender per pilot per day; reply
+    depth ≤ 3;
+  - rivalry and taunts target only fleet pilots, never outside players;
   - a do-not-engage list, fleet-wide and permanent, is triggered by an
     outside message matching `(?i)\b(stop|bot|spam|report)\b` aimed at a
     cohort pilot;
@@ -523,14 +536,14 @@ data/agents/<cohort>/persona.yaml, bio.md
 **Interfaces:**
 - Consumes: `mbox.Message`, `fleetid.Identity`, `presence.Presence`.
 - Produces:
-  - `type Kind string` with values `KindAddressed`, `KindArrival`,
+  - `type Kind string` with values `KindAddressed`, `KindAmbient`, `KindArrival`,
     `KindKill`, `KindHeartbeat`, `KindCrew`, `KindAlert`;
   - `type Trigger struct{ Kind Kind; Pilot string; At time.Time; System, POI string; Messages []mbox.Message; Event map[string]any; Outside bool }`;
   - `type FilterConfig struct{ NPCSenderPatterns []string; AdPatterns []string }`;
   - `func Keep(m mbox.Message, pilotPlayerID, pilotName string, id *fleetid.Identity, cfg FilterConfig) (keep bool, reason string)`.
     It drops own-fleet senders, the pilot's own echoes,
-    `EmpireOfficial` (which becomes an alert, not a reply), NPC and ad
-    patterns, and messages that don't address the pilot;
+    `EmpireOfficial` (which becomes an alert, not a reply), and NPC and
+    ad patterns. Kept outside messages are tagged addressed or ambient;
   - `func Addresses(content, pilotName string, aka []string) bool`;
   - `type Coalescer struct{...}` with
     `func NewCoalescer(window time.Duration) *Coalescer`,
@@ -549,7 +562,8 @@ data/agents/<cohort>/persona.yaml, bio.md
     (own player_id) plus NPC pattern senders keeps 0.
   - `TestFilterKeepsAddressedOutside`: a non-fleet sender who mentions
     "Blackbeard" (aka) is kept.
-  - `TestFilterUnaddressedOutsideDropped`.
+  - `TestFilterUnaddressedOutsideIsAmbient`: kept, with
+    `Kind == KindAmbient`.
   - `TestEmpireOfficialBecomesAlert`.
   - `TestCoalescerMergesWithinWindow`: 3 messages 1 minute apart
     produce 1 trigger at last+4m.
@@ -571,7 +585,12 @@ data/agents/<cohort>/persona.yaml, bio.md
   - `type Violation struct{ Rule, Detail string }`;
   - `type ReplyCtx struct{ Channel string; OutsideTarget string /* sender name being replied to, or "" */; OutsideNames []string; Recent []string; Lexicon []string /* banned terms */ }`;
   - `func CheckReply(text string, c ReplyCtx) []Violation`. Rules:
-    `length`, `caps`, `url_email`, `outside_name`, `lexicon`, `similar`;
+    `profanity`, `length`, `caps`, `url_email`, `outside_name`, `lexicon`,
+    `similar`. `ReplyCtx` also carries `Profanity []string`;
+  - `type Judge interface{ Insulting(ctx context.Context, line string) (bool, error) }`
+    and `func NewClaudeJudge(m model.Model) Judge`. The prompt asks for
+    YES/NO only; an error or any other answer counts as insulting
+    (fail closed);
   - `func Trigram(a, b string) float64` (Jaccard over character
     trigrams of lowercased, whitespace-collapsed text);
   - `type Ledger struct{...}` (sqlite at `data/personas/engage.db`) with:
@@ -589,6 +608,10 @@ data/agents/<cohort>/persona.yaml, bio.md
   - `TestCheckReplyURLEmail`.
   - `TestCheckReplyOutsideNameOnlyWhenReplyingToThem`.
   - `TestCheckReplyLexicon`.
+  - `TestCheckReplyProfanityFolding`: "f*ck", "fvck" and "F U C K" are
+    violations; "Scunthorpe" is not.
+  - `TestJudgeFailsClosed`: a fake model answering "maybe" or returning
+    an error gives insulting=true.
   - `TestSimilarityThreshold`: a near-copy at 0.6 or above is a
     violation, measured against `Recent`.
   - `TestAllowCapsPerPilotAndFleet`, covering:
@@ -596,8 +619,9 @@ data/agents/<cohort>/persona.yaml, bio.md
     - the 3rd in an hour refused;
     - a gap under 10 minutes refused;
     - the 41st fleet-wide refused;
-    - 2 replies per outside sender per pilot per day;
-    - depth over 2 refused.
+    - 4 exchanges per outside sender per pilot per day;
+    - depth over 3 refused;
+    - the 3rd ambient response per pilot per day refused.
   - `TestDoNotEngageIsPermanentAndFleetWide`.
 - [ ] **Step 2: Run** `go test ./pkg/persona/guard/ -v`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Caps come from a `Caps` struct with the Global Constraints defaults.
@@ -791,7 +815,10 @@ data/agents/<cohort>/persona.yaml, bio.md
 6. `shadow` mode:
    1. **Gate:** check engagement (`Allow`) as if sending.
    2. **Choose the contract.** Addressed chat gives a reply contract with
-      no candidates. A heartbeat or arrival with the pilot docked and
+      no candidates. Ambient chat gives a reply contract only when the
+      ambient allowance remains and the pilot's `topics`/relationships
+      match the content (keyword overlap, in code); otherwise it is
+      counted and dropped. A heartbeat or arrival with the pilot docked and
       not on a hunt gives a choice contract with the candidates
       `none` and `rest_at:<current station>` (a fixed shadow menu in
       this plan). Kill events give a reply contract with an in-crew
