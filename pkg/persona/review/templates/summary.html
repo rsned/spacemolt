@@ -1,0 +1,12 @@
+{{template "head"}}
+<p>Counts cover the last 24 hours; spend is UTC today and UTC month to date.</p>
+<table>
+<thead><tr><th>Pilot</th><th>Tier</th><th>Decisions</th><th>Would send</th><th>Violations</th><th>good</th><th>bad</th><th>off_voice</th><th>unsafe</th><th>Spend today</th><th>Spend month</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><td>{{.Pilot}}</td><td>{{.Tier}}</td>
+<td data-col="decisions">{{.Decisions}}</td><td data-col="would_send">{{.WouldSend}}</td><td data-col="violations">{{.Violations}}</td>
+<td data-col="good">{{.Good}}</td><td data-col="bad">{{.Bad}}</td><td data-col="off_voice">{{.OffVoice}}</td><td data-col="unsafe">{{.Unsafe}}</td>
+<td data-col="today">{{printf "$%.4f" .Today}}</td><td data-col="month">{{printf "$%.4f" .Month}}</td></tr>
+{{else}}<tr><td colspan="11">No decisions yet.</td></tr>{{end}}
+</tbody></table>
+{{template "foot" .}}

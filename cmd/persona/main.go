@@ -12,6 +12,7 @@ var commands = map[string]func(args []string) int{
 	"count":  runCount,
 	"eval":   runEval,
 	"lint":   runLint,
+	"review": runReview,
 	"shadow": runShadow,
 }
 

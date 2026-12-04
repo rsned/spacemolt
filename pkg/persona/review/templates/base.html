@@ -1,0 +1,21 @@
+{{define "head"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Persona review</title>
+<style>
+body{font:14px/1.4 system-ui,sans-serif;margin:0;padding:0 1rem 2rem;color:#222;background:#fafafa}
+nav,form.filters{margin:.6rem 0}
+nav a{margin-right:1rem}
+table{border-collapse:collapse;width:100%}
+th{position:sticky;top:0;background:#eee;text-align:left}
+th,td{padding:.3rem .5rem;border-bottom:1px solid #ddd;vertical-align:top}
+.out{white-space:pre-wrap;max-width:36rem}
+.trig{color:#555;font-size:12px}
+.tag{display:inline-block;background:#fde;border:1px solid #c88;border-radius:3px;padding:0 .3rem;margin:0 .2rem .2rem 0;font-size:11px}
+.yes{color:#070;font-weight:bold}.no{color:#a00}
+input.note{width:9rem}
+footer{margin-top:1rem;color:#666;font-size:12px}
+</style></head><body>
+<nav><a href="/">Decisions</a><a href="/summary">Summary</a></nav>{{end}}
+{{define "foot"}}<footer data-bad-lines="{{.BadLines}}">Skipped unreadable log lines: {{.BadLines}}</footer>
+</body></html>{{end}}

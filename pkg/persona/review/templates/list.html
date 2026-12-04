@@ -1,0 +1,30 @@
+{{template "head"}}
+<form class="filters" method="get" action="/">
+<label>Pilot <input name="pilot" value="{{.Pilot}}" list="pilots"></label>
+<datalist id="pilots">{{range .Pilots}}<option value="{{.}}">{{end}}</datalist>
+<label>Tier <input name="tier" value="{{.Tier}}" list="tiers"></label>
+<datalist id="tiers">{{range .Tiers}}<option value="{{.}}">{{end}}</datalist>
+<button type="submit">Filter</button>
+</form>
+<table>
+<thead><tr><th>Time (UTC)</th><th>Pilot</th><th>Trigger</th><th>Tier</th><th>Output</th><th>Violations</th><th>Would send</th><th>Drop reason</th><th>Label</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr data-id="{{.ID}}" data-pilot="{{.Pilot}}">
+<td>{{.At.UTC.Format "01-02 15:04:05"}}</td>
+<td>{{.Pilot}}</td>
+<td>{{.Trigger.Kind}}{{with .Trigger.System}} @{{.}}{{end}}
+{{range .ShortIDs}}<div class="trig">from {{.}}</div>{{end}}
+{{range .Trigger.OutsideText}}<div class="trig">&ldquo;{{.}}&rdquo;</div>{{end}}</td>
+<td>{{.Tier}}</td>
+<td class="out">{{.Output}}</td>
+<td>{{range .Violations}}<span class="tag">{{.}}</span>{{end}}</td>
+<td>{{if .WouldSend}}<span class="yes">would send</span>{{else}}<span class="no">dropped</span>{{end}}</td>
+<td>{{.DropReason}}</td>
+<td><span class="status">{{.Label}}</span>{{with .Note}} <span class="trig">{{.}}</span>{{end}}<br>
+{{range .LabelOpts}}<button type="button" data-label="{{.}}">{{.}}</button> {{end}}
+<input class="note" maxlength="500" placeholder="note"></td>
+</tr>
+{{else}}<tr><td colspan="9">No decisions in the last 24 hours.</td></tr>{{end}}
+</tbody></table>
+<script src="/static/review.js"></script>
+{{template "foot" .}}
