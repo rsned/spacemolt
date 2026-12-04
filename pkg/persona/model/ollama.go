@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -94,7 +93,7 @@ func (o *Ollama) Complete(ctx context.Context, r Request) (Response, error) {
 	}
 	var out ollamaResponse
 	if err := postJSON(ctx, o.hc, o.cfg.BaseURL+"/api/chat", nil, body, &out); err != nil {
-		return Response{}, errors.New("ollama: " + err.Error())
+		return Response{}, fmt.Errorf("ollama: %w", err)
 	}
 	return Response{
 		Text:         out.Message.Content,

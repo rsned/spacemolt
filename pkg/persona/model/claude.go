@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -58,6 +59,7 @@ type claudeRequest struct {
 
 type claudeResponse struct {
 	Content []struct {
+		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"content"`
 	Usage struct {
@@ -66,7 +68,10 @@ type claudeResponse struct {
 	} `json:"usage"`
 }
 
-// Complete sends one user message and returns the first text block.
+// Complete sends one user message and returns the concatenation of every
+// "text" content block; other block types (thinking, redacted thinking and
+// anything unknown) are ignored. An answer with no text block is an error,
+// returned with the usage so the caller can settle what was billed.
 func (c *Claude) Complete(ctx context.Context, r Request) (Response, error) {
 	start := time.Now()
 	body := claudeRequest{
@@ -81,7 +86,7 @@ func (c *Claude) Complete(ctx context.Context, r Request) (Response, error) {
 		"anthropic-version": claudeAPIVersion,
 	}, body, &out)
 	if err != nil {
-		return Response{}, errors.New("claude: " + err.Error())
+		return Response{}, fmt.Errorf("claude: %w", err)
 	}
 	resp := Response{
 		InputTokens:  out.Usage.InputTokens,
@@ -89,9 +94,17 @@ func (c *Claude) Complete(ctx context.Context, r Request) (Response, error) {
 		Latency:      time.Since(start),
 		Model:        c.cfg.Model,
 	}
-	if len(out.Content) == 0 {
-		return resp, errors.New("claude: response has no content")
+	var text strings.Builder
+	found := false
+	for _, b := range out.Content {
+		if b.Type == "text" {
+			found = true
+			text.WriteString(b.Text)
+		}
 	}
-	resp.Text = out.Content[0].Text
+	if !found {
+		return resp, errors.New("claude: response has no text block")
+	}
+	resp.Text = text.String()
 	return resp, nil
 }

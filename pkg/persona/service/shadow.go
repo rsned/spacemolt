@@ -32,9 +32,9 @@ import (
 const (
 	replyMaxTokens  = 150
 	choiceMaxTokens = 200
-	// judgeMaxTokens and judgePromptTokens size the insult judge's reserve:
-	// its fixed instructions are roughly 120 tokens plus the line itself.
-	judgeMaxTokens    = 5
+	// judgePromptTokens sizes the insult judge's reserve with
+	// guard.JudgeMaxTokens: its fixed instructions are roughly 120 tokens
+	// plus the line itself.
 	judgePromptTokens = 120
 	// recentLines is how many of the pilot's would-send lines the similarity
 	// guard compares against; historyDays bounds how far back they are read.
@@ -48,8 +48,13 @@ const (
 
 // Violation tokens added by the service on top of guard.CheckReply's rules.
 const (
-	violationContract         = "contract"
-	violationInsult           = "insult"
+	violationContract = "contract"
+	violationInsult   = string(guard.VerdictInsult)
+	// violationJudgeError: the judge was called but failed or gave no
+	// usable verdict. Fails closed, counted apart from insults.
+	violationJudgeError = string(guard.VerdictJudgeError)
+	// violationJudgeUnavailable: no judge could be called (no Claude model,
+	// no price, budget refused).
 	violationJudgeUnavailable = "judge_unavailable"
 )
 
@@ -283,6 +288,11 @@ func (s *service) evaluate(ctx context.Context, d *declog.Decision, res budget.R
 	}
 	if len(d.Violations) > 0 {
 		d.DropReason = "guard"
+		// The judge runs only on an otherwise clean line, so a judge
+		// failure is the sole violation: count it under its own reason.
+		if v := d.Violations[0]; len(d.Violations) == 1 && (v == violationJudgeError || v == violationJudgeUnavailable) {
+			d.DropReason = v
+		}
 		return false
 	}
 	return true
@@ -290,8 +300,9 @@ func (s *service) evaluate(ctx context.Context, d *declog.Decision, res budget.R
 
 // judge runs the insult judge on line through the Claude model, reserving
 // and settling its spend under tier "claude" for pilot. It returns "" when
-// the line is clean, "insult", or "judge_unavailable" (fail closed), and the
-// settled cost.
+// the line is clean, "insult", "judge_error" (the call failed or the answer
+// had no verdict) or "judge_unavailable" (no call could be made) — the last
+// two fail closed — and the settled cost.
 func (s *service) judge(ctx context.Context, pilot, line string, now time.Time) (string, float64) {
 	r := s.d.Router
 	m := r.Acting[model.TierClaude]
@@ -302,43 +313,46 @@ func (s *service) judge(ctx context.Context, pilot, line string, now time.Time) 
 	if !ok {
 		return violationJudgeUnavailable, 0
 	}
-	est := price.Cost(spec.EstimateTokens(line)+judgePromptTokens, judgeMaxTokens)
+	est := price.Cost(spec.EstimateTokens(line)+judgePromptTokens, guard.JudgeMaxTokens)
 	id, ok, err := r.Ledger.Reserve(model.TierClaude, pilot, est, now)
 	if err != nil || !ok {
 		return violationJudgeUnavailable, 0
 	}
 	mm := &meteredModel{Model: m}
-	insulting, jerr := guard.NewClaudeJudge(mm).Insulting(ctx, line)
-	if jerr != nil && mm.resp.InputTokens == 0 && mm.resp.OutputTokens == 0 {
+	verdict, jerr := guard.NewClaudeJudge(mm).Verdict(ctx, line)
+	var cost float64
+	if !mm.called || (mm.err != nil && mm.resp.InputTokens == 0 && mm.resp.OutputTokens == 0) {
 		if err := r.Ledger.Release(id); err != nil {
 			s.logf("persona: release judge reservation: %v", err)
 		}
-		return violationJudgeUnavailable, 0
+	} else {
+		cost = price.Cost(mm.resp.InputTokens, mm.resp.OutputTokens)
+		if err := r.Ledger.Settle(id, cost); err != nil {
+			s.logf("persona: settle judge reservation: %v", err)
+		}
 	}
-	cost := price.Cost(mm.resp.InputTokens, mm.resp.OutputTokens)
-	if err := r.Ledger.Settle(id, cost); err != nil {
-		s.logf("persona: settle judge reservation: %v", err)
-	}
-	switch {
-	case jerr != nil:
-		s.logf("persona: %s judge: %v", pilot, jerr)
-		return violationJudgeUnavailable, cost
-	case insulting:
+	switch verdict {
+	case guard.VerdictClean:
+		return "", cost
+	case guard.VerdictInsult:
 		return violationInsult, cost
 	}
-	return "", cost
+	s.logf("persona: %s judge: %v", pilot, jerr)
+	return violationJudgeError, cost
 }
 
 // meteredModel remembers the last response so the judge's usage can be
 // settled (the Judge interface returns only a verdict).
 type meteredModel struct {
 	model.Model
-	resp model.Response
+	resp   model.Response
+	err    error
+	called bool
 }
 
 func (m *meteredModel) Complete(ctx context.Context, r model.Request) (model.Response, error) {
 	resp, err := m.Model.Complete(ctx, r)
-	m.resp = resp
+	m.resp, m.err, m.called = resp, err, true
 	return resp, err
 }
 

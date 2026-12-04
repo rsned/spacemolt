@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -84,7 +85,7 @@ func (g *Gemini) Complete(ctx context.Context, r Request) (Response, error) {
 	endpoint := g.cfg.BaseURL + "/v1beta/models/" + url.PathEscape(g.cfg.Model) + ":generateContent"
 	var out geminiResponse
 	if err := postJSON(ctx, g.hc, endpoint, map[string]string{"x-goog-api-key": g.key}, body, &out); err != nil {
-		return Response{}, errors.New("gemini: " + err.Error())
+		return Response{}, fmt.Errorf("gemini: %w", err)
 	}
 	u := out.UsageMetadata
 	resp := Response{

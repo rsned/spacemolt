@@ -9,8 +9,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -104,4 +106,17 @@ func timeoutOrDefault(d time.Duration) time.Duration {
 		return defaultTimeout
 	}
 	return d
+}
+
+// IsTimeout reports whether err is a client-side timeout: a context deadline
+// or a network timeout. The provider may still have billed such a call.
+func IsTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }

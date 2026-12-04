@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -191,10 +192,26 @@ func containsWord(text, word string) bool {
 	return re.MatchString(text)
 }
 
-// Judge decides whether a line reads as an insult. Implementations fail
-// closed: an error is reported alongside insulting=true.
+// Verdict is the insult judge's outcome.
+type Verdict string
+
+// Judge verdicts. VerdictJudgeError (call failed, empty or unparseable
+// answer) blocks the line like an insult does (fail closed), but is counted
+// apart so the shadow numbers show no phantom insults.
+const (
+	VerdictClean      Verdict = "clean"
+	VerdictInsult     Verdict = "insult"
+	VerdictJudgeError Verdict = "judge_error"
+)
+
+// JudgeMaxTokens is the judge's output allowance: room for a short preamble
+// before the one-word answer.
+const JudgeMaxTokens = 64
+
+// Judge decides whether a line reads as an insult. A VerdictJudgeError
+// always comes with a non-nil error saying why.
 type Judge interface {
-	Insulting(ctx context.Context, line string) (bool, error)
+	Verdict(ctx context.Context, line string) (Verdict, error)
 }
 
 type modelJudge struct{ m model.Model }
@@ -220,19 +237,41 @@ func sanitizeLine(s string) string {
 	}, s)
 }
 
-func (j modelJudge) Insulting(ctx context.Context, line string) (bool, error) {
+func (j modelJudge) Verdict(ctx context.Context, line string) (Verdict, error) {
 	var nonce [8]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return true, fmt.Errorf("guard: judge nonce: %w", err)
+		return VerdictJudgeError, fmt.Errorf("guard: judge nonce: %w", err)
 	}
 	tag := "line-" + hex.EncodeToString(nonce[:])
 	resp, err := j.m.Complete(ctx, model.Request{
 		System:    fmt.Sprintf(judgeSystemFmt, tag),
 		User:      "<" + tag + ">\n" + sanitizeLine(line) + "\n</" + tag + ">",
-		MaxTokens: 5,
+		MaxTokens: JudgeMaxTokens,
 	})
 	if err != nil {
-		return true, err
+		return VerdictJudgeError, err
 	}
-	return !strings.EqualFold(strings.TrimSpace(resp.Text), "no"), nil
+	return parseVerdict(resp.Text)
+}
+
+// parseVerdict reads the first word that is "yes" or "no", ignoring case and
+// punctuation. No such word is a judge error.
+func parseVerdict(text string) (Verdict, error) {
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		switch strings.ToLower(w) {
+		case "no":
+			return VerdictClean, nil
+		case "yes":
+			return VerdictInsult, nil
+		}
+	}
+	if strings.TrimSpace(text) == "" {
+		return VerdictJudgeError, errors.New("guard: judge answer is empty")
+	}
+	const show = 40
+	snip := []rune(strings.TrimSpace(text))
+	if len(snip) > show {
+		snip = snip[:show]
+	}
+	return VerdictJudgeError, fmt.Errorf("guard: judge answer has no yes/no: %q", string(snip))
 }
