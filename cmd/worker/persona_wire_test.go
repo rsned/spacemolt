@@ -104,7 +104,7 @@ func TestSweepOptionsUnchanged(t *testing.T) {
 func TestPresenceFromStatus(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	st := control.Status{System: "sol", Docked: true}
-	p := buildPresence(st, true, now)
+	p := buildPresence(st, true, true, now)
 	if p.PID != os.Getpid() {
 		t.Errorf("PID = %d, want %d", p.PID, os.Getpid())
 	}
@@ -116,6 +116,34 @@ func TestPresenceFromStatus(t *testing.T) {
 	}
 	if !p.Paused || !p.WrittenAt.Equal(now) || p.Status.System != "sol" || !p.Status.Docked {
 		t.Errorf("presence %+v does not carry paused/time/status", p)
+	}
+}
+
+// A pilot whose mbox is not wired (it failed to open, or the pilot has no
+// standing role) must not claim chat ingest.
+func TestPresenceWithoutIngest(t *testing.T) {
+	p := buildPresence(control.Status{}, false, false, time.Now())
+	if len(p.Capabilities) != 0 {
+		t.Errorf("Capabilities = %v, want none", p.Capabilities)
+	}
+}
+
+// An enrolled sweep pilot keeps the sweep's backfill exactly and gains
+// location stamps and the alerts file.
+func TestEnrolledSweepOptions(t *testing.T) {
+	dir := t.TempDir()
+	o := enrolledSweepMboxOptions(dir)
+	if !reflect.DeepEqual(o.backfill, sweepBackfillOptions()) {
+		t.Errorf("enrolled sweep backfill %+v, want %+v", o.backfill, sweepBackfillOptions())
+	}
+	if !o.locate {
+		t.Error("enrolled sweep options do not stamp location")
+	}
+	if want := filepath.Join(dir, personaAlertsFile); o.alertPath != want {
+		t.Errorf("alertPath = %q, want %q", o.alertPath, want)
+	}
+	if o.label != sweepMboxOptions().label {
+		t.Errorf("label = %q, want the sweep label", o.label)
 	}
 }
 
@@ -155,13 +183,13 @@ func TestBackfillSingleFlight(t *testing.T) {
 // The heartbeat publishes presence.json under the agent's own id.
 func TestHeartbeatWritesPresence(t *testing.T) {
 	dir := t.TempDir()
-	p := &personaWire{agentID: "pirate-2", agentDir: dir, logger: log.New(io.Discard, "", 0)}
+	p := &personaWire{agentID: "pirate-2", agentDir: dir, logger: log.New(io.Discard, "", 0), ingesting: true}
 	p.heartbeat(context.Background(), control.Status{System: "sol"}, false, "sol", time.Now())
 	got, err := presence.Read(dir)
 	if err != nil {
 		t.Fatalf("read presence: %v", err)
 	}
-	if got.AgentID != "pirate-2" || got.Status.System != "sol" {
+	if got.AgentID != "pirate-2" || got.Status.System != "sol" || !slices.Equal(got.Capabilities, []string{presence.CapChatIngest}) {
 		t.Errorf("presence %+v", got)
 	}
 }

@@ -608,16 +608,26 @@ func main() {
 			dispatch.ExploreStaleDays = *exploreStaleDays
 			dispatch.TowMode, dispatch.TowHomeStation = *towMode, *towHomeStation
 			if *role == "pathfinder_sweep" || *role == "frontier_explore" {
-				if closeMbox, _ := wireMbox(client, dispatch, *agentID, logger, sweepMboxOptions()); closeMbox != nil {
+				// An enrolled sweep pilot keeps the sweep's per-landing
+				// backfill and adds location stamps and alerts.
+				opts := sweepMboxOptions()
+				if persona != nil {
+					opts = enrolledSweepMboxOptions(persona.agentDir)
+				}
+				if closeMbox, _ := wireMbox(client, dispatch, *agentID, logger, opts); closeMbox != nil {
 					defer closeMbox()
+					if persona != nil {
+						persona.ingesting = true
+					}
 				}
 			} else if persona != nil {
 				closeMbox, backfill := wireMbox(client, dispatch, *agentID, logger, personaMboxOptions(persona.agentDir))
 				if closeMbox != nil {
 					defer closeMbox()
+					persona.ingesting = true
+					persona.backfill = backfill
+					persona.triggerBackfill(ctx) // the post-login pull
 				}
-				persona.backfill = backfill
-				persona.triggerBackfill(ctx) // the post-login pull
 			}
 			dispatch.FreightBootstrap = *freightBootstrap
 			dispatch.SecondmentPath = *secondmentPath

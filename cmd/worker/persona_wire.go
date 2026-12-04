@@ -43,6 +43,15 @@ func personaMboxOptions(agentDir string) mboxOptions {
 	}
 }
 
+// enrolledSweepMboxOptions is the sweep wiring for a persona-enrolled sweep
+// pilot: the sweep's own backfill, plus location stamps and alerts.
+func enrolledSweepMboxOptions(agentDir string) mboxOptions {
+	o := sweepMboxOptions()
+	o.locate = true
+	o.alertPath = filepath.Join(agentDir, personaAlertsFile)
+	return o
+}
+
 // isPersonaAlert reports whether msg is addressed to the pilot: a private,
 // admin or support message, or one an empire delivered officially.
 func isPersonaAlert(msg serverapi.ChatMessage) bool {
@@ -100,17 +109,22 @@ func (d *systemChangeDetector) Arrived(system string) bool {
 	return prev != "" && prev != system
 }
 
-// buildPresence is the presence snapshot for this process at now. AgentID is
-// left for the caller: control.Status carries no agent id.
-func buildPresence(status control.Status, paused bool, now time.Time) presence.Presence {
+// buildPresence is the presence snapshot for this process at now. It claims
+// chat_ingest only when ingesting is set, i.e. the mbox is wired and storing
+// pushes. AgentID is left for the caller: control.Status carries no agent id.
+func buildPresence(status control.Status, paused, ingesting bool, now time.Time) presence.Presence {
 	bi := buildinfo.Get()
+	caps := []string{}
+	if ingesting {
+		caps = append(caps, presence.CapChatIngest)
+	}
 	return presence.Presence{
 		PID:          os.Getpid(),
 		WrittenAt:    now,
 		Commit:       bi.Commit,
 		Dirty:        bi.CodeDirty,
 		Paused:       paused,
-		Capabilities: []string{presence.CapChatIngest},
+		Capabilities: caps,
 		Status:       status,
 	}
 }
@@ -121,9 +135,11 @@ type personaWire struct {
 	agentID  string
 	agentDir string
 	logger   *log.Logger
-	backfill func(context.Context) // nil when the mbox could not be opened
-	running  atomic.Bool
-	arrivals systemChangeDetector // touched only from the heartbeat loop
+	backfill func(context.Context) // nil when there is no arrival backfill
+	// ingesting is set once wireMbox opened the mbox and is storing pushes.
+	ingesting bool
+	running   atomic.Bool
+	arrivals  systemChangeDetector // touched only from the heartbeat loop
 }
 
 // triggerBackfill starts a chat backfill in the background unless one is
@@ -141,7 +157,7 @@ func (p *personaWire) triggerBackfill(ctx context.Context) {
 // heartbeat writes presence and, when the ship has arrived in a new system,
 // starts a backfill. Errors are logged, never fatal.
 func (p *personaWire) heartbeat(ctx context.Context, status control.Status, paused bool, system string, now time.Time) {
-	pr := buildPresence(status, paused, now)
+	pr := buildPresence(status, paused, p.ingesting, now)
 	pr.AgentID = p.agentID
 	if err := presence.Write(p.agentDir, pr); err != nil {
 		p.logger.Printf("warning: persona presence: %v", err)
