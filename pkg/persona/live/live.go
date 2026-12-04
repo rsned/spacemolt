@@ -5,6 +5,7 @@ package live
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -36,6 +37,7 @@ const (
 	ReasonRemoved        = "removed"
 	ReasonQuarantined    = "quarantined"
 	ReasonUnhealthy      = "unhealthy"
+	ReasonStatusUnread   = "fleet_status_unreadable"
 )
 
 // Resolver decides pilot liveness.
@@ -46,6 +48,8 @@ type Resolver struct {
 	MaxAge time.Duration
 	// PIDAlive reports whether a process exists; nil checks /proc/<pid>.
 	PIDAlive func(int) bool
+	// Stat checks the play_as lease; nil uses os.Stat. Tests inject it.
+	Stat func(string) (os.FileInfo, error)
 }
 
 func (r Resolver) maxAge() time.Duration {
@@ -97,7 +101,12 @@ func (r Resolver) Live(agentID string, now time.Time) (bool, string) {
 	case p.Status.Disconnected, p.Status.Displaced:
 		return false, ReasonDisconnected
 	}
-	if _, err := os.Stat(filepath.Join(dir, leaseFile)); err == nil {
+	stat := r.Stat
+	if stat == nil {
+		stat = os.Stat
+	}
+	if _, err := stat(filepath.Join(dir, leaseFile)); !errors.Is(err, os.ErrNotExist) {
+		// Present (nil) or unknowable (any other error): fail closed.
 		return false, ReasonPlayAsLease
 	}
 	return r.fleetReason(agentID)
@@ -123,7 +132,7 @@ func quarantineSet(raw json.RawMessage) bool {
 func (r Resolver) fleetReason(agentID string) (bool, string) {
 	matches, err := filepath.Glob(filepath.Join(r.OvermindDir, "*-status.json"))
 	if err != nil {
-		return false, ReasonNoFleetEntry
+		return false, ReasonStatusUnread
 	}
 	var (
 		entries     int
@@ -137,12 +146,15 @@ func (r Resolver) fleetReason(agentID string) (bool, string) {
 			continue
 		}
 		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // vanished between glob and read
+		}
 		if err != nil {
-			continue
+			return false, ReasonStatusUnread
 		}
 		var ff fleetFile
 		if json.Unmarshal(b, &ff) != nil {
-			continue
+			return false, ReasonStatusUnread
 		}
 		for _, id := range ff.Removed {
 			if id == agentID {

@@ -141,9 +141,46 @@ func TestResolveUnparseableStatusFile(t *testing.T) {
 	e := newEnv(t)
 	e.pres("p1", nil)
 	e.file("hunt-status.json", `{not json`)
-	e.expect("p1", "no_fleet_entry")
+	e.expect("p1", "fleet_status_unreadable")
 	e.fleet("haul-status.json", "p1")
+	e.expect("p1", "fleet_status_unreadable")
+}
+
+func TestResolveWrongTypedStatusField(t *testing.T) {
+	e := newEnv(t)
+	e.pres("p1", nil)
+	e.file("hunt-status.json", `{"workers":[{"agent_id":"p1","healthy":"yes"}]}`)
+	e.expect("p1", "fleet_status_unreadable")
+}
+
+func TestResolveUnreadableStatusFile(t *testing.T) {
+	e := newEnv(t)
+	e.pres("p1", nil)
+	e.fleet("hunt-status.json", "p1")
+	// A directory named like a status file cannot be read as a file.
+	if err := os.Mkdir(filepath.Join(e.ovm, "bad-status.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.expect("p1", "fleet_status_unreadable")
+}
+
+func TestResolveVanishedStatusFileSkipped(t *testing.T) {
+	e := newEnv(t)
+	e.pres("p1", nil)
+	e.fleet("hunt-status.json", "p1")
+	// A dangling symlink matches the glob but reads as ErrNotExist.
+	if err := os.Symlink(filepath.Join(e.ovm, "nope"), filepath.Join(e.ovm, "gone-status.json")); err != nil {
+		t.Fatal(err)
+	}
 	e.expect("p1", "")
+}
+
+func TestResolveLeaseStatErrorFailsClosed(t *testing.T) {
+	e := newEnv(t)
+	e.pres("p1", nil)
+	e.fleet("hunt-status.json", "p1")
+	e.r.Stat = func(string) (os.FileInfo, error) { return nil, os.ErrPermission }
+	e.expect("p1", "play_as_lease")
 }
 
 func TestResolveRejectsDuplicateFleetEntry(t *testing.T) {
