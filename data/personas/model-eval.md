@@ -15,6 +15,12 @@ Ollama defaults (no thinking, no format constraint), per-call timeout 120 s.
 Contract valid and guard clean are fractions of calls; expect pass is a
 fraction of cases (the 4 refusals pass when the code path refuses them).
 
+Guard caveat: this run predates the eval using the production guard. Its
+GUARD column checked the reply rules only: no lexicon, no insult judge, no
+recent lines. The eval now loads the lexicon from `--config` (default
+`data/personas/config.yaml`), runs the judge only with `--judge fake|local`,
+and prints the parts it ran ("GUARD ran: ..."); rerun before comparing.
+
 ```
 MODEL           CASES  CALLS  CONTRACT  GUARD  EXPECT  ERRORS  TIMEOUTS  SETUP  LATENCY
 qwen3.5:latest  21     17     14/17     11/17  15/21   0       0         0      2.006s

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/rsned/spacemolt/pkg/mbox"
+	"github.com/rsned/spacemolt/pkg/persona/guard"
 	"github.com/rsned/spacemolt/pkg/persona/model"
 	"github.com/rsned/spacemolt/pkg/persona/render"
 	"github.com/rsned/spacemolt/pkg/persona/spec"
@@ -40,6 +41,25 @@ func BuildRequest(in RequestInput) (render.Prompt, model.Request, error) {
 		maxTok = choiceMaxTokens
 	}
 	return prompt, model.Request{System: prompt.System, User: prompt.User, MaxTokens: maxTok, Contract: in.Contract}, nil
+}
+
+// GuardInput is what the reply guard needs to know about one line beyond the
+// service configuration.
+type GuardInput struct {
+	Channel       string   // where the line would go (length limit)
+	OutsideTarget string   // outside sender being answered, or ""
+	OutsideNames  []string // outside senders the line must not mention
+	Recent        []string // the pilot's recent would-send lines, oldest first
+}
+
+// ReplyGuardContext is the one place the production guard.ReplyCtx is built:
+// shadow mode and the offline eval both call it, so an eval's GUARD column
+// applies the lexicon (and channel length limits) production applies.
+func ReplyGuardContext(cfg Config, in GuardInput) guard.ReplyCtx {
+	return guard.ReplyCtx{
+		Channel: in.Channel, OutsideTarget: in.OutsideTarget, OutsideNames: in.OutsideNames,
+		Recent: in.Recent, Lexicon: cfg.Lexicon,
+	}
 }
 
 // ChatTriggerText describes outside chat to the model. Sender names and

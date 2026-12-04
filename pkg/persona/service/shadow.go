@@ -272,10 +272,9 @@ func (s *service) evaluate(ctx context.Context, d *declog.Decision, res budget.R
 		return false
 	}
 	d.Output = line
-	for _, v := range guard.CheckReply(line, guard.ReplyCtx{
-		Channel: pl.channel, OutsideTarget: pl.senderName, OutsideNames: pl.outside,
-		Recent: recent, Lexicon: s.cfg.Lexicon,
-	}) {
+	for _, v := range guard.CheckReply(line, ReplyGuardContext(s.cfg, GuardInput{
+		Channel: pl.channel, OutsideTarget: pl.senderName, OutsideNames: pl.outside, Recent: recent,
+	})) {
 		d.Violations = append(d.Violations, v.Rule)
 	}
 	// Local-tier lines are never candidates to send, so they are not judged.

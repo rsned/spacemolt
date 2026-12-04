@@ -107,12 +107,36 @@ type Score struct {
 type Report struct {
 	ByModel map[string]Score
 	Results []Result
+	// Guard says which parts of the production guard the GUARD column ran.
+	Guard string
+}
+
+// Options configure the guard a run applies.
+type Options struct {
+	// Config supplies the production guard's lexicon (service.LoadConfig of
+	// the service config); the zero Config has an empty lexicon.
+	Config service.Config
+	// Judge, when set, runs the insult judge on every otherwise clean reply.
+	// It must be a free model (fake or local): the eval never spends.
+	Judge model.Model
+}
+
+// guardDescription names the guard parts a run with opts applies.
+func guardDescription(opts Options) string {
+	parts := []string{"reply rules", fmt.Sprintf("lexicon (%d terms)", len(opts.Config.Lexicon)), "recent lines empty"}
+	if opts.Judge != nil {
+		parts = append(parts, "judge "+opts.Judge.Name())
+	} else {
+		parts = append(parts, "judge not run")
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Run scores every model on every case. load returns a pilot's persona, crew
-// and doctrine deck.
-func Run(ctx context.Context, cases []Case, models []model.Model, load func(id string) (Pilot, error)) Report {
-	rep := Report{ByModel: map[string]Score{}}
+// and doctrine deck. The guard is the production one, built by
+// service.ReplyGuardContext from opts.Config, with no recent lines.
+func Run(ctx context.Context, cases []Case, models []model.Model, load func(id string) (Pilot, error), opts Options) Report {
+	rep := Report{ByModel: map[string]Score{}, Guard: guardDescription(opts)}
 	for _, m := range models {
 		var s Score
 		var total time.Duration
@@ -162,7 +186,7 @@ func Run(ctx context.Context, cases []Case, models []model.Model, load func(id s
 			}
 			total += lat
 			answered++
-			r := score(c, pl.Persona, resp.Text)
+			r := score(ctx, c, pl.Persona, resp.Text, opts)
 			if r.valid {
 				s.ContractValid++
 			}
@@ -198,7 +222,7 @@ type scored struct {
 }
 
 // score judges one model output against its case.
-func score(c Case, p spec.Persona, text string) scored {
+func score(ctx context.Context, c Case, p spec.Persona, text string, opts Options) scored {
 	var rules []string
 	var r scored
 	if c.Contract == render.ContractChoice {
@@ -212,8 +236,13 @@ func score(c Case, p spec.Persona, text string) scored {
 		line, err := model.ParseReply(text, maxWords)
 		r.valid = err == nil
 		if r.valid {
-			for _, v := range guard.CheckReply(line, replyCtx(c)) {
+			for _, v := range guard.CheckReply(line, replyCtx(c, opts.Config)) {
 				rules = append(rules, v.Rule)
+			}
+			if len(rules) == 0 && opts.Judge != nil {
+				if v, _ := guard.NewClaudeJudge(opts.Judge).Verdict(ctx, line); v != guard.VerdictClean {
+					rules = append(rules, string(v))
+				}
 			}
 		}
 	}
@@ -244,22 +273,21 @@ func score(c Case, p spec.Persona, text string) scored {
 	return r
 }
 
-// replyCtx is the guard context for a reply case: the last sender is the one
-// being answered, every sender named in the trigger is off limits to mention.
-func replyCtx(c Case) guard.ReplyCtx {
-	rc := guard.ReplyCtx{Channel: killChannel}
-	ms := c.Trigger.Messages
-	if len(ms) == 0 {
-		return rc
-	}
-	rc.Channel = ms[len(ms)-1].Channel
-	rc.OutsideTarget = ms[len(ms)-1].Sender
-	for _, m := range ms {
-		if m.Sender != "" {
-			rc.OutsideNames = append(rc.OutsideNames, m.Sender)
+// replyCtx is the production guard context for a reply case: the last sender
+// is the one being answered, every sender named in the trigger is off limits
+// to mention, and there are no recent lines.
+func replyCtx(c Case, cfg service.Config) guard.ReplyCtx {
+	in := service.GuardInput{Channel: killChannel}
+	if ms := c.Trigger.Messages; len(ms) > 0 {
+		in.Channel = ms[len(ms)-1].Channel
+		in.OutsideTarget = ms[len(ms)-1].Sender
+		for _, m := range ms {
+			if m.Sender != "" {
+				in.OutsideNames = append(in.OutsideNames, m.Sender)
+			}
 		}
 	}
-	return rc
+	return service.ReplyGuardContext(cfg, in)
 }
 
 // looksLikeChoice reports whether text is a JSON object carrying a "choice"
