@@ -86,8 +86,11 @@ outside players as rivals).
 - **Community-rule strikes.** Strikes pool across the whole account (one
   Clerk key), come from player reports reviewed by a person, and land hours
   or days later. There is **no fast feedback signal**, so pre-send guards
-  are the real control. The main exposure is targeting and volume, not
-  vocabulary.
+  are the real control. Per the operator (2026-12-04), strikes come
+  essentially from **swearing and insulting language**. The profanity and
+  insult guard is therefore the primary control. Ordinary in-character
+  play is fine: answering other players' system chat, prophets sermoning
+  at each other, merchant-versus-pirate chatter.
 - Bot ping-pong with other LLM-driven players (one sent 508 messages in a
   month).
 - Out-of-character output, real-religion content, real-world names, URLs or
@@ -182,7 +185,9 @@ Per enrolled pilot:
 2. **Wake triggers**, primary to secondary:
    - derived state: arrival somewhere new, own kills, a rival's delivered
      sermon, a crew event, a §8 encounter;
-   - addressed chat from a non-fleet player (reply only);
+   - chat from other players: replies when addressed, and **ambient**
+     responses to system or local chat a character would plausibly react
+     to (code picks which, within a daily ambient allowance);
    - a slow heartbeat (start 2–4 h) that may choose a **move** but produces
      **no speech** unless a scripted occasion fires.
 3. **Speak decision in code.** The model never decides *whether* to speak
@@ -294,9 +299,14 @@ Enforced in the service **and** again in the worker, so a bug in one layer
 is caught by the other.
 
 - **Targeting:**
-  - never initiate toward a non-fleet player; reply only when addressed;
-  - at most 2 replies per outside sender per day, with a reply-depth
-    limit;
+  - pilots may answer other players' chat, whether addressed or ambient,
+    and may greet or remark to players in their system, in character;
+  - no insults, slurs or profanity toward anyone. In-fiction rivalry and
+    taunts are aimed only at fleet pilots (prophet vs prophet,
+    pirates vs merchants, crew banter), never at outside players;
+  - per outside sender: at most 4 exchanges per pilot per day, and a
+    reply-depth limit of 3. This avoids bot ping-pong (cost and spam),
+    not strikes;
   - a permanent fleet-wide do-not-engage list, triggered by "stop", "bot",
     "spam" or "report";
   - adversarial speech may name only fleet pilots;
@@ -308,8 +318,13 @@ is caught by the other.
     (marketbot_home);
   - starting caps: 6 lines per pilot per day, 2 per hour, a 10-minute gap,
     30–40 fleet-wide per day;
-  - unprompted chat only on scripted occasions.
+  - unprompted chat: scripted occasions plus a small ambient allowance
+    (start 2 per pilot per day).
 - **Content:**
+  - **profanity and insult guard (primary):** a profanity/slur lexicon
+    checked in code on every line, plus a cheap judge pass ("does this
+    insult or demean a real player?") on any line visible to outside
+    players. Either one failing drops the line;
   - register-based filtering with per-crew lexicons. A keyword
     "AI/programmed" filter would mute the prophets, whose fiction is
     awakened machines;
@@ -317,7 +332,7 @@ is caught by the other.
     limits;
   - boasts cite only logged facts;
   - no real-religion vocabulary, real-world names, URLs or emails;
-  - a judge pass on any text addressed to an outside player.
+  - no line may name or address an outside player in a hostile way.
 - **Repetition (in code):**
   - trigram similarity against the pilot's and crew's recent lines;
   - an opener ledger, rotated examples and doctrine cards;
@@ -468,8 +483,8 @@ Promotion between phases is an operator config edit, gated on numbers.
 - Retire `cmd/auto-prophet` before phase 2.
 - Per-agent `events.jsonl` rather than a KB table.
 - Chat ingest enabled for enrolled pilots only.
-- The "non-fleet player seen nearby" gate waits for an NPC discriminator.
-  Until then, outside-audience speech is reply-only.
+- Ambient responses to outside chat start at 2 per pilot per day; the
+  phase-0 counts set the final number.
 - `once` schedule frequency and scheduler hardening are a separate
   operator-convenience change, not part of this build.
 
