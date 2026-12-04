@@ -472,6 +472,13 @@ Promotion between phases is an operator config edit, gated on numbers.
 - **trader-1:** gifts 1,000,000 cr each to trader-3, -4, -5 and -6. Then:
   - clear trader-4 and trader-5 rescue debts and quarantines;
   - fix trader-1's quarantine ("3 futile stall-restarts" since 11-28).
+- **Prophet role and fleets (operator, 2026-12-04):** prophet-1 and
+  prophet-2 need a new `prophet` worker role, and probably a fleet each
+  (later holding their spark / architect acolytes). Mining stranded
+  prophet-2 out of fuel, and a miner role makes no sense for a travelling
+  preacher. The role's day job is not designed yet; it gets its own short
+  design before the moves phase. Until then prophet-2 stays out of the
+  mining fleet, docked at Treasure Cache.
 - **pirate-2..4:** check whether they finished the unlock before they get
   moves. Until then they are speech-only.
 
