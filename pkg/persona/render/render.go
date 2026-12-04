@@ -22,6 +22,7 @@ const MaxTokens = 1100
 
 const (
 	sampledExamples = 3
+	sampledCards    = 5
 	defaultMaxWords = 30
 )
 
@@ -85,6 +86,7 @@ func renderSystem(in Input) string {
 	line(&b, "Ship", pp.Ship)
 	line(&b, "Role", pp.Role)
 	line(&b, "Origin", pp.Origin)
+	line(&b, "Cover", Sanitize(pp.Cover))
 	list(&b, "Voice", pp.Voice)
 	if ex := sample(pp.Examples, sampledExamples, in.Seed); len(ex) > 0 {
 		b.WriteString("Example lines (match the style; do not repeat them):\n")
@@ -103,7 +105,7 @@ func renderSystem(in Input) string {
 	}
 	if d := in.Doctrine; d != nil && len(d.Cards) > 0 {
 		fmt.Fprintf(&b, "\nDoctrine (%s):\n", d.Faith)
-		for _, c := range d.Cards {
+		for _, c := range sample(d.Cards, sampledCards, in.Seed) {
 			fmt.Fprintf(&b, "- %s\n", c)
 		}
 	}

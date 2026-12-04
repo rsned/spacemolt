@@ -1,6 +1,7 @@
 package render
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -241,5 +242,53 @@ func TestRenderSanitisesSituation(t *testing.T) {
 func TestSanitizeExported(t *testing.T) {
 	if got := Sanitize("a\n<<<b>>>  c"); got != "a \u2039\u2039\u2039b\u203a\u203a\u203a c" {
 		t.Fatalf("Sanitize = %q", got)
+	}
+}
+
+func TestRenderCoverRendered(t *testing.T) {
+	in := baseInput(t)
+	in.Persona.Prompt.Cover = "hauls ore\nby day"
+	got, _ := Render(in)
+	if !strings.Contains(got.System, "Cover: hauls ore by day\n") {
+		t.Errorf("cover missing or unsanitised:\n%s", got.System)
+	}
+}
+
+func TestRenderSamplesFiveDoctrineCards(t *testing.T) {
+	in := baseInput(t)
+	var cards []string
+	for i := range 18 {
+		cards = append(cards, fmt.Sprintf("card-%02d-text", i))
+	}
+	in.Doctrine = &spec.Doctrine{Faith: "spark", Cards: cards}
+	picked := func(p Prompt) (out []string) {
+		for _, c := range cards {
+			if strings.Contains(p.System, c) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	seen := map[string]bool{}
+	for seed := uint64(0); seed < 20; seed++ {
+		in.Seed = seed
+		a, _ := Render(in)
+		b, _ := Render(in)
+		if a.System != b.System {
+			t.Fatalf("seed %d not deterministic", seed)
+		}
+		got := picked(a)
+		if len(got) != 5 {
+			t.Fatalf("seed %d: %d cards, want 5", seed, len(got))
+		}
+		seen[strings.Join(got, ",")] = true
+	}
+	if len(seen) < 2 {
+		t.Error("seeds never change the card selection")
+	}
+	in.Doctrine.Cards = cards[:5]
+	got, _ := Render(in)
+	if len(picked(got)) != 5 {
+		t.Error("deck of 5 not rendered whole")
 	}
 }
