@@ -422,13 +422,6 @@ watched; the service recreates it on its next start), or restart `fleet-watch` w
 `--persona-status=` (an empty value disables the watch). `--persona-stale` only changes the
 threshold.
 
-**Stopping it on purpose.** `fleet-watch` alerts once the status file is stale, so a service you
-stopped deliberately (the end of phase 0, or the freeze in step 8) alerts every pass until you
-tell the watcher. Either delete `data/personas/persona-status.json` (an absent file is not
-watched; the service recreates it on its next start), or restart `fleet-watch` with
-`--persona-status=` (an empty value disables the watch). `--persona-stale` only changes the
-threshold.
-
 **Enrolment rollout (operator checklist).** `data/personas/enrolled.yaml` ships as `pilots: []`.
 
 1. Build `bin/worker` from a clean commit (`git status` shows no `pkg/` or `cmd/` changes).
@@ -439,6 +432,14 @@ threshold.
    its `mbox.db` gains rows with `system_id`.
 5. Then add pirate-2..5 (and pirate-1 once rescued) and restart them the same way.
 
+What to expect while rolling out: an enrolled pilot with no running worker (prophet-2 has no
+fleet entry or worker today) shows `live: false` with reason `no_presence`, and never-started
+workers do not count towards a fleet freeze. In shadow mode every trigger of a pilot is dropped
+as `no_persona` until you set `enabled: true` in that pilot's `persona.yaml`; count mode counts
+regardless. A pilot only answers on the channels its persona's `policy.speech` switches on
+(drop reason `channel` otherwise; emergency broadcasts and stored server events always drop),
+at most `max_per_day` lines per channel (`channel_day`).
+
 **Phase 0 (count).** Run `bin/persona count` for 3–7 days. Read the counts in
 `persona-status.json`; set `heartbeat`, `coalesce` and `caps` in `config.yaml` from them and
 record the numbers in `data/personas/phase0-counts.md`.
@@ -447,6 +448,16 @@ record the numbers in `data/personas/phase0-counts.md`.
 criteria (spec §9): choice contract at least 98% valid; zero guard violations in would-send
 output; the operator's labels pass. Report spend per pilot-day. Phase 2 is planned only after
 that; nothing here ever sends to the game.
+
+**First shadow hour: confirm the judge parses (UNCONFIRMED against the live API).** The Claude
+client reads only `text` content blocks and sends no field to control thinking; whether
+`claude-haiku-5-5` answers the insult judge with a usable "yes"/"no" inside its 64-token
+allowance has not been checked against the real API. In the first live shadow hour, open the
+decision log (`data/agents/<id>/persona-decisions/<UTC date>.jsonl`) and
+`persona-status.json`: acting-tier rows must show clean lines as `would_send: true` and
+`dropped_today` must not be dominated by `claude:judge_error` (or `claude:model_error`, a reply
+with no text block). If they are, stop the service and fix the client before reading any
+phase 1 numbers.
 
 ---
 
@@ -632,11 +643,12 @@ Health snapshot: `data/overmind/fleet-watch-status.json`. It also watches the pe
 
 Order: **stop `cmd/persona` first, then the overminds, then the workers.** Stop the persona
 service with SIGTERM (it finishes its current tick), using the `/proc` scan from step 0a rather
-than `pgrep -f`:
+than `pgrep -f`. It matches `bin/persona` with or without arguments (and so also stops a running
+`persona review`), but not other binaries whose names merely start with `persona`:
 
 ```bash
-for d in /proc/[0-9]*; do c=$(tr '\0' ' ' < $d/cmdline 2>/dev/null); \
-  case "$c" in *bin/persona\ *) kill -TERM $(basename $d);; esac; done
+for d in /proc/[0-9]*; do c=$(tr '\0' ' ' < $d/cmdline 2>/dev/null); c=${c% }; \
+  case "$c" in *bin/persona|*bin/persona\ *) kill -TERM $(basename $d);; esac; done
 ```
 
 Then delete `data/personas/persona-status.json` so `fleet-watch` does not alert on the stopped

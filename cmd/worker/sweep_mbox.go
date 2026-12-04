@@ -102,6 +102,7 @@ func chatHandler(ing *mbox.Ingester, opts mboxOptions, logger *log.Logger) func(
 				logger.Printf("warning: persona alert: %v", err)
 			}
 		}
-		logger.Printf("chat [%s] %s: %s", msg.Channel, msg.Sender, msg.Content)
+		// Quoted: player text must not forge log lines or fleet-watch markers.
+		logger.Printf("chat [%q] %q: %q", msg.Channel, msg.Sender, msg.Content)
 	}
 }

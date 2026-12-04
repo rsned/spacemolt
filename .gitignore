@@ -228,3 +228,7 @@ data/personas/*.db-*
 data/personas/cursors.json
 data/personas/persona-status.json
 data/personas/log-salt
+# crash leftovers of the atomic temp+rename writes above
+data/agents/*/.presence-*.tmp
+data/personas/.cursors.json-*.tmp
+data/personas/.persona-status.json-*.tmp

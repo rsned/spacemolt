@@ -68,7 +68,8 @@ type personaAlert struct {
 	Content  string    `json:"content"`
 }
 
-// appendPersonaAlert appends msg to the alert log at path, stamped now.
+// appendPersonaAlert appends msg to the alert log at path, stamped now. The
+// file holds private messages with raw sender ids, so it is kept 0600.
 func appendPersonaAlert(path string, msg serverapi.ChatMessage) error {
 	b, err := json.Marshal(personaAlert{
 		At:       time.Now().UTC(),
@@ -80,9 +81,14 @@ func appendPersonaAlert(path string, msg serverapi.ChatMessage) error {
 	if err != nil {
 		return fmt.Errorf("marshal alert: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
+	}
+	// Tighten a file an older binary created 0644.
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("chmod %s: %w", path, err)
 	}
 	if _, err := f.Write(append(b, '\n')); err != nil {
 		_ = f.Close()
@@ -163,6 +169,9 @@ type personaWire struct {
 	ingesting bool
 	running   atomic.Bool
 	arrivals  systemChangeDetector // touched only from the heartbeat loop
+	// presenceFailing is set while presence writes fail, so the warning is
+	// logged on change of state, not every heartbeat. Heartbeat loop only.
+	presenceFailing bool
 }
 
 // triggerBackfill starts a chat backfill in the background unless one is
@@ -182,8 +191,14 @@ func (p *personaWire) triggerBackfill(ctx context.Context) {
 func (p *personaWire) heartbeat(ctx context.Context, status control.Status, paused bool, loc location, now time.Time) {
 	pr := buildPresence(status, loc, paused, p.ingesting, now)
 	pr.AgentID = p.agentID
-	if err := presence.Write(p.agentDir, pr); err != nil {
-		p.logger.Printf("warning: persona presence: %v", err)
+	err := presence.Write(p.agentDir, pr)
+	switch {
+	case err != nil && !p.presenceFailing:
+		p.presenceFailing = true
+		p.logger.Printf("warning: persona presence: %v (logged once until it recovers)", err)
+	case err == nil && p.presenceFailing:
+		p.presenceFailing = false
+		p.logger.Printf("persona presence: writing again")
 	}
 	if p.arrivals.Arrived(loc.System) {
 		p.triggerBackfill(ctx)
