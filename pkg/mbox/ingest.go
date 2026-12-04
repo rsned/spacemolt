@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rsned/spacemolt/internal/protocol"
+	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
 )
 
@@ -24,13 +26,18 @@ type Ingester struct {
 
 	locMu   sync.RWMutex
 	locator func() (systemID, poiID string)
+
+	// withSink attaches a per-call reply sink to a history request's
+	// context: game.WithResultSink in production, swappable in tests.
+	withSink func(context.Context, *protocol.Response) context.Context
 }
 
 // NewIngester creates an Ingester backed by the given Store.
 func NewIngester(store *Store) *Ingester {
 	return &Ingester{
-		store:  store,
-		logger: log.New(log.Default().Writer(), "[mbox] ", log.LstdFlags),
+		store:    store,
+		logger:   log.New(log.Default().Writer(), "[mbox] ", log.LstdFlags),
+		withSink: game.WithResultSink,
 	}
 }
 
@@ -171,13 +178,25 @@ func (ing *Ingester) backfillChannel(ctx context.Context, client BackfillClient,
 			payload["before"] = before
 		}
 
-		if err := client.GetChatHistory(ctx, channel, payload); err != nil {
+		// Read this request's own reply from a per-call sink. The shared
+		// _last slot is overwritten by every reply, so a role command that
+		// answers between ours and the read would be parsed as this page.
+		// Only a client that never fills the sink (the MCP client) falls
+		// back to _last.
+		var reply protocol.Response
+		if err := client.GetChatHistory(ing.withSink(ctx, &reply), channel, payload); err != nil {
 			return cr, fmt.Errorf("get_chat_history(%s): %w", channel, err)
 		}
-
-		// GetChatHistory now blocks via execQuery until the server reply
-		// has landed — read _last directly.
-		raw := client.GetRawJSON("_last")
+		var raw []byte
+		if reply.Type != "" || reply.Payload != nil {
+			b, err := json.Marshal(reply.Payload)
+			if err != nil {
+				return cr, fmt.Errorf("marshal %s reply: %w", channel, err)
+			}
+			raw = b
+		} else {
+			raw = client.GetRawJSON("_last")
+		}
 		if len(raw) == 0 {
 			break
 		}
