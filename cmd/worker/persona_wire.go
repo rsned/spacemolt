@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/buildinfo"
+	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
 	"github.com/rsned/spacemolt/pkg/mbox"
 	"github.com/rsned/spacemolt/pkg/overmind/control"
@@ -109,10 +110,30 @@ func (d *systemChangeDetector) Arrived(system string) bool {
 	return prev != "" && prev != system
 }
 
+// location is the ship's position as game ids.
+type location struct {
+	System, POI string
+}
+
+// currentLocation returns the ship's system and POI ids. State.CurrentSystem
+// is overloaded (player data writes the id, system data the display name), so
+// when it names the system described by SystemData the id is used; otherwise
+// CurrentSystem is trusted as is (SystemData may be stale mid-jump).
+func currentLocation(st *game.State) location {
+	if st == nil {
+		return location{}
+	}
+	sys := st.CurrentSystem
+	if id := st.System.ID; id != "" && (sys == "" || sys == id || sys == st.System.Name) {
+		sys = id
+	}
+	return location{System: sys, POI: st.CurrentPOI}
+}
+
 // buildPresence is the presence snapshot for this process at now. It claims
 // chat_ingest only when ingesting is set, i.e. the mbox is wired and storing
 // pushes. AgentID is left for the caller: control.Status carries no agent id.
-func buildPresence(status control.Status, paused, ingesting bool, now time.Time) presence.Presence {
+func buildPresence(status control.Status, loc location, paused, ingesting bool, now time.Time) presence.Presence {
 	bi := buildinfo.Get()
 	caps := []string{}
 	if ingesting {
@@ -125,6 +146,8 @@ func buildPresence(status control.Status, paused, ingesting bool, now time.Time)
 		Dirty:        bi.CodeDirty,
 		Paused:       paused,
 		Capabilities: caps,
+		SystemID:     loc.System,
+		POIID:        loc.POI,
 		Status:       status,
 	}
 }
@@ -156,13 +179,13 @@ func (p *personaWire) triggerBackfill(ctx context.Context) {
 
 // heartbeat writes presence and, when the ship has arrived in a new system,
 // starts a backfill. Errors are logged, never fatal.
-func (p *personaWire) heartbeat(ctx context.Context, status control.Status, paused bool, system string, now time.Time) {
-	pr := buildPresence(status, paused, p.ingesting, now)
+func (p *personaWire) heartbeat(ctx context.Context, status control.Status, paused bool, loc location, now time.Time) {
+	pr := buildPresence(status, loc, paused, p.ingesting, now)
 	pr.AgentID = p.agentID
 	if err := presence.Write(p.agentDir, pr); err != nil {
 		p.logger.Printf("warning: persona presence: %v", err)
 	}
-	if p.arrivals.Arrived(system) {
+	if p.arrivals.Arrived(loc.System) {
 		p.triggerBackfill(ctx)
 	}
 }

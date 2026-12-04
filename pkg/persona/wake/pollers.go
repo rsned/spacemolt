@@ -12,19 +12,20 @@ import (
 )
 
 // ArrivalTriggers returns an arrival trigger for each pilot present in both
-// snapshots whose system changed. A pilot missing from prev, or with an
-// unknown (empty) system on either side, yields nothing.
+// snapshots whose system id changed. A pilot missing from prev, or with an
+// unknown (empty) system id on either side, yields nothing. Ids are used, never
+// the Status display names, so triggers compare with chat and kill locations.
 func ArrivalTriggers(prev, cur map[string]presence.Presence) []Trigger {
 	var out []Trigger
 	for id, c := range cur {
 		p, ok := prev[id]
-		if !ok || c.Status.System == "" || p.Status.System == "" || c.Status.System == p.Status.System {
+		if !ok || c.SystemID == "" || p.SystemID == "" || c.SystemID == p.SystemID {
 			continue
 		}
 		out = append(out, Trigger{
 			Kind: KindArrival, Pilot: id, At: c.WrittenAt,
-			System: c.Status.System, POI: c.Status.POI,
-			Event: map[string]any{"from": p.Status.System},
+			System: c.SystemID, POI: c.POIID,
+			Event: map[string]any{"from": p.SystemID},
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Pilot < out[j].Pilot })

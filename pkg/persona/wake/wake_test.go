@@ -175,13 +175,14 @@ func TestCoalescerMergesWithinWindow(t *testing.T) {
 }
 
 func TestArrivalOnSystemChangeOnly(t *testing.T) {
+	// Status.System is a display name; arrivals key on the system id.
 	mk := func(sys string) presence.Presence {
-		return presence.Presence{Status: control.Status{System: sys}}
+		return presence.Presence{SystemID: sys, POIID: sys + "_station", Status: control.Status{System: "Name of " + sys}}
 	}
 	prev := map[string]presence.Presence{"a": mk("sol"), "b": mk("sol")}
 	cur := map[string]presence.Presence{"a": mk("sol"), "b": mk("beid"), "c": mk("lhs")}
 	got := ArrivalTriggers(prev, cur)
-	if len(got) != 1 || got[0].Pilot != "b" || got[0].System != "beid" || got[0].Kind != KindArrival {
+	if len(got) != 1 || got[0].Pilot != "b" || got[0].System != "beid" || got[0].POI != "beid_station" || got[0].Kind != KindArrival {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -293,7 +294,9 @@ func TestKillTriggersSameSecondAndFractional(t *testing.T) {
 }
 
 func TestArrivalSkipsEmptySystem(t *testing.T) {
-	mk := func(sys string) presence.Presence { return presence.Presence{Status: control.Status{System: sys}} }
+	mk := func(sys string) presence.Presence {
+		return presence.Presence{SystemID: sys, Status: control.Status{System: "Sol"}}
+	}
 	got := ArrivalTriggers(map[string]presence.Presence{"a": mk("")}, map[string]presence.Presence{"a": mk("sol")})
 	if len(got) != 0 {
 		t.Fatalf("spurious arrival: %+v", got)

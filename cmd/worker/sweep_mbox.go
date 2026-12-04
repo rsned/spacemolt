@@ -61,11 +61,10 @@ func wireMbox(client *game.Client, d *worker.WorkerDispatch, agentID string, log
 		// Safe from the push callbacks: game.Client invokes them with its
 		// state lock released, and GetState takes only a read lock.
 		ing.SetLocator(func() (string, string) {
-			st := client.GetState()
-			if st == nil {
-				return "", ""
-			}
-			return st.CurrentSystem, st.CurrentPOI
+			// The same ids presence carries, so the persona service can
+			// compare a message's location with the pilot's.
+			loc := currentLocation(client.GetState())
+			return loc.System, loc.POI
 		})
 	}
 	client.SetOnChatMessage(chatHandler(ing, opts, logger))

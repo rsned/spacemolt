@@ -20,14 +20,18 @@ const CapChatIngest = "chat_ingest"
 
 // Presence is the snapshot a worker publishes about itself.
 type Presence struct {
-	AgentID      string         `json:"agent_id"`
-	PID          int            `json:"pid"`
-	WrittenAt    time.Time      `json:"written_at"`
-	Commit       string         `json:"commit"`
-	Dirty        bool           `json:"dirty"`
-	Paused       bool           `json:"paused"`
-	Capabilities []string       `json:"capabilities"`
-	Status       control.Status `json:"status"`
+	AgentID      string    `json:"agent_id"`
+	PID          int       `json:"pid"`
+	WrittenAt    time.Time `json:"written_at"`
+	Commit       string    `json:"commit"`
+	Dirty        bool      `json:"dirty"`
+	Paused       bool      `json:"paused"`
+	Capabilities []string  `json:"capabilities"`
+	// SystemID and POIID are the ship's location as game ids. Status.System
+	// is a display name and must not be compared with ids from chat or kills.
+	SystemID string         `json:"system_id"`
+	POIID    string         `json:"poi_id"`
+	Status   control.Status `json:"status"`
 }
 
 // Write atomically replaces agentDir/presence.json: it writes a unique temp

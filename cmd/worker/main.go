@@ -887,7 +887,7 @@ func main() {
 					logger.Printf("warning: save known state: %v", saveErr)
 				}
 				if persona != nil {
-					persona.heartbeat(ctx, status, paused.Load(), nowState.CurrentSystem, time.Now())
+					persona.heartbeat(ctx, status, paused.Load(), currentLocation(nowState), time.Now())
 				}
 
 				if paused.Load() {

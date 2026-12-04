@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/buildinfo"
+	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
 	"github.com/rsned/spacemolt/pkg/mbox"
 	"github.com/rsned/spacemolt/pkg/overmind/control"
@@ -103,8 +104,8 @@ func TestSweepOptionsUnchanged(t *testing.T) {
 
 func TestPresenceFromStatus(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	st := control.Status{System: "sol", Docked: true}
-	p := buildPresence(st, true, true, now)
+	st := control.Status{System: "Sol", Docked: true}
+	p := buildPresence(st, location{System: "sol", POI: "sol_station"}, true, true, now)
 	if p.PID != os.Getpid() {
 		t.Errorf("PID = %d, want %d", p.PID, os.Getpid())
 	}
@@ -114,7 +115,10 @@ func TestPresenceFromStatus(t *testing.T) {
 	if !slices.Equal(p.Capabilities, []string{presence.CapChatIngest}) {
 		t.Errorf("Capabilities = %v", p.Capabilities)
 	}
-	if !p.Paused || !p.WrittenAt.Equal(now) || p.Status.System != "sol" || !p.Status.Docked {
+	if p.SystemID != "sol" || p.POIID != "sol_station" {
+		t.Errorf("ids %q/%q, want sol/sol_station", p.SystemID, p.POIID)
+	}
+	if !p.Paused || !p.WrittenAt.Equal(now) || p.Status.System != "Sol" || !p.Status.Docked {
 		t.Errorf("presence %+v does not carry paused/time/status", p)
 	}
 }
@@ -122,7 +126,7 @@ func TestPresenceFromStatus(t *testing.T) {
 // A pilot whose mbox is not wired (it failed to open, or the pilot has no
 // standing role) must not claim chat ingest.
 func TestPresenceWithoutIngest(t *testing.T) {
-	p := buildPresence(control.Status{}, false, false, time.Now())
+	p := buildPresence(control.Status{}, location{}, false, false, time.Now())
 	if len(p.Capabilities) != 0 {
 		t.Errorf("Capabilities = %v, want none", p.Capabilities)
 	}
@@ -184,12 +188,36 @@ func TestBackfillSingleFlight(t *testing.T) {
 func TestHeartbeatWritesPresence(t *testing.T) {
 	dir := t.TempDir()
 	p := &personaWire{agentID: "pirate-2", agentDir: dir, logger: log.New(io.Discard, "", 0), ingesting: true}
-	p.heartbeat(context.Background(), control.Status{System: "sol"}, false, "sol", time.Now())
+	p.heartbeat(context.Background(), control.Status{System: "Sol"}, false, location{System: "sol", POI: "sol_station"}, time.Now())
 	got, err := presence.Read(dir)
 	if err != nil {
 		t.Fatalf("read presence: %v", err)
 	}
-	if got.AgentID != "pirate-2" || got.Status.System != "sol" || !slices.Equal(got.Capabilities, []string{presence.CapChatIngest}) {
+	if got.AgentID != "pirate-2" || got.Status.System != "Sol" || got.SystemID != "sol" || got.POIID != "sol_station" || !slices.Equal(got.Capabilities, []string{presence.CapChatIngest}) {
 		t.Errorf("presence %+v", got)
+	}
+}
+
+// The location ids are the system id even when state.CurrentSystem holds the
+// display name (system-data responses overwrite it with the name).
+func TestCurrentLocationUsesIDs(t *testing.T) {
+	for _, c := range []struct {
+		cur, id, name, want string
+	}{
+		{"Sol", "sol", "Sol", "sol"},   // CurrentSystem overwritten by the name
+		{"sol", "sol", "Sol", "sol"},   // CurrentSystem from player data
+		{"beid", "sol", "Sol", "beid"}, // stale SystemData: trust CurrentSystem
+		{"", "sol", "Sol", "sol"},
+		{"", "", "", ""},
+	} {
+		st := &game.State{CurrentSystem: c.cur, CurrentPOI: "poi_1"}
+		st.System.ID, st.System.Name = c.id, c.name
+		got := currentLocation(st)
+		if got.System != c.want || got.POI != "poi_1" {
+			t.Errorf("currentLocation(%q, id %q, name %q) = %+v, want %q", c.cur, c.id, c.name, got, c.want)
+		}
+	}
+	if got := currentLocation(nil); got != (location{}) {
+		t.Errorf("nil state: %+v", got)
 	}
 }
