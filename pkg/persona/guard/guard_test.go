@@ -95,7 +95,7 @@ func TestCheckReplyProfanityFolding(t *testing.T) {
 	for _, s := range []string{
 		"f*ck this", "what the fvck", "F U C K", "sh1t happens", "fuuuuck", "f.u.c.k", "you asshole", "such bullsh!t",
 		"motherfucking", "fuckface", "dumbfuck", "shithead", "dickhead", "cocksucker", "goddamn", "bitchass",
-		"asshat", "sh!thole", "youfuckingidiot", "stfu", "wtf", "gtfo", "fuk", "fck", "phuck", "fu ck", "c u n t", "f-u-c-k", "f_u_c_k", "c.u.n.t", "f\u200bu\u00adck", "sh it", "a55", "5h1t", "b1tch", "a$$", "dickhead", "dick",
+		"asshat", "sh!thole", "youfuckingidiot", "stfu", "wtf", "gtfo", "fuk", "fck", "phuck", "fu ck", "c u n t", "f-u-c-k", "f_u_c_k", "c.u.n.t", "f\u200bu\u00adck", "sh it", "a55", "5h1t", "b1tch", "a$$", "dickhead", "dick", "phuk", "c*nt", "b*tch", "s**t", "a55hole", "*fuck*", "**shit**",
 		"fück", "ｆｕｃｋ", "prick", "arse", "bollocks", "biatch", "s t f u", "wanker", "sh*t", "what a d1ck",
 	} {
 		if !has(CheckReply(s, ReplyCtx{}), "profanity") {
@@ -114,6 +114,10 @@ func TestCheckReplyProfanityFolding(t *testing.T) {
 		"a bit choppy", "crash at Beid", "stash at the station", "cash at hand", "fat as a whale",
 		"smart as a fox", "medic kit ready", "up is so far", "cap is set", "pass it", "as shown", "class hit",
 		"bass hit hard", "assess it", "Benedict Dickson", "Dickens",
+		"*hits the console*", "*issues a warning*", "*itches nose*", "*calls a medic*", "**Item** for sale",
+		"**Cash** only", "**Fresh** stock in", "spicy", "spices", "spice", "cocky", "Don't get cocky", "cockatoo",
+		"Cock-a-doodle-doo", "prickly", "mishit", "cumin", "pussycat", "damning evidence", "Moby Dick",
+		"Dick Tracy", "455-ton hauler", "455-unit order",
 	} {
 		if has(CheckReply(s, ReplyCtx{}), "profanity") {
 			t.Errorf("%q should pass", s)

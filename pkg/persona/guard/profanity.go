@@ -10,7 +10,7 @@ import (
 // "shithead"), so only stems with no everyday word containing them belong
 // here; exceptions that do occur are in allowedWords.
 var containStems = []string{
-	"fuck", "phuck", "shit", "bitch", "biatch", "dick", "cock", "slut", "whore", "pussy",
+	"fuck", "phuck", "phuk", "shit", "bitch", "biatch", "dick", "cock", "slut", "whore", "pussy",
 	"bastard", "nigg", "faggot", "prick", "bollock", "goddamn", "piss", "jizz",
 }
 
@@ -33,7 +33,25 @@ var allowedWords = []string{
 	"cockpit", "cocktail", "peacock", "hancock", "hitchcock", "babcock", "cockburn", "wilcock",
 	"cockatoo", "cockatiel", "cockney", "cockroach", "woodcock", "shuttlecock", "cockerel",
 	"dickens", "dickson", "dickinson", "dickerson", "dickey", "shiitake", "shitake",
-	"snigger", "niggle", "niggling",
+	"snigger", "niggle", "niggling", "cocky", "cockier", "cockiest", "cockiness",
+	"prickly", "prickle", "prickles", "mishit", "pussycat", "pussycats",
+}
+
+// allowedPhrases are removed from the text before it is tokenised.
+var allowedPhrases = regexp.MustCompile(`cock-a-doodle|moby[\s-]*dick|dick\s+tracy`)
+
+// restrictedSuffixes limits the endings of stems that begin everyday words
+// (spice, cumin, damning); stems not listed use the full suffixes list.
+var restrictedSuffixes = map[string][]string{
+	"spic": {"", "s"}, "kike": {"", "s"}, "coon": {"", "s"}, "paki": {"", "s"},
+	"cum": {"", "s"}, "tits": {""}, "damn": {"", "s", "ed", "it"},
+}
+
+func suffixesFor(stem string) []string {
+	if r, ok := restrictedSuffixes[stem]; ok {
+		return r
+	}
+	return suffixes
 }
 
 // suffixes a whole stem may carry and still count as the same word.
@@ -105,10 +123,13 @@ func foldTokens(text string, leetMode bool) candidates {
 			cur = cur[:0]
 		}
 	}
-	for _, chunk := range strings.Fields(reContraction.ReplaceAllString(text, "")) {
-		fold := leetMode && strings.ContainsFunc(chunk, func(r rune) bool { return unicode.IsLetter(r) || r == '*' })
-		for _, r := range chunk {
-			if fold {
+	// A sub-token is a run of letters, digits and look-alike symbols. Symbol
+	// folding applies only to a sub-token holding a letter, so "455" stays a
+	// number; '*' is a wildcard only between letters ("f*ck"), never at an
+	// edge ("*waves*", "**bold**").
+	process := func(sub []rune) {
+		if leetMode && strings.ContainsFunc(string(sub), unicode.IsLetter) {
+			for _, r := range strings.Trim(string(sub), "*") {
 				if r == '*' {
 					cur = append(cur, wildcard)
 					continue
@@ -116,14 +137,37 @@ func foldTokens(text string, leetMode bool) candidates {
 				if m, ok := leet[r]; ok {
 					r = m
 				}
+				if unicode.IsLetter(r) {
+					cur = append(cur, r)
+				} else {
+					flush()
+				}
 			}
-			if unicode.IsLetter(r) {
-				cur = append(cur, r)
-			} else {
-				flush()
+		} else {
+			for _, r := range sub {
+				if unicode.IsLetter(r) {
+					cur = append(cur, r)
+				} else {
+					flush()
+				}
 			}
 		}
 		flush()
+	}
+	wordish := func(r rune) bool {
+		_, sym := leet[r]
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || sym || r == '*'
+	}
+	var sub []rune
+	for _, r := range reContraction.ReplaceAllString(text, "") + " " {
+		if wordish(r) {
+			sub = append(sub, r)
+			continue
+		}
+		if len(sub) > 0 {
+			process(sub)
+			sub = sub[:0]
+		}
 	}
 
 	c := candidates{words: tokens}
@@ -201,7 +245,7 @@ func newMatcher(extra []string) matcher {
 	}
 	addWhole := func(s string) {
 		long := len([]rune(squeezeRuns(s, 1))) >= 4
-		for _, suf := range suffixes {
+		for _, suf := range suffixesFor(s) {
 			m.whole = append(m.whole, s+suf)
 			if long {
 				m.wholeCollapsed = append(m.wholeCollapsed, squeezeRuns(s+suf, 1))
@@ -287,7 +331,7 @@ func (m matcher) isProfaneWord(w string) bool {
 // substitutions, spacing and repeated letters.
 func profaneWord(text string, extra []string) bool {
 	m := newMatcher(extra)
-	text = normalize(text)
+	text = allowedPhrases.ReplaceAllString(normalize(text), " ")
 	for _, leetMode := range []bool{false, true} {
 		c := foldTokens(text, leetMode)
 		for _, w := range c.words {
