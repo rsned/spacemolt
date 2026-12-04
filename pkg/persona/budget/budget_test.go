@@ -3,6 +3,7 @@ package budget
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/persona/model"
+	"github.com/rsned/spacemolt/pkg/persona/spec"
 )
 
 var t0 = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
@@ -249,7 +251,7 @@ func TestRouterUsageWithErrorIsSettled(t *testing.T) {
 
 func TestRouterZeroUsageErrorIsReleased(t *testing.T) {
 	r, cl, _, lo := router(t, true)
-	cl.err = errors.New("timeout")
+	cl.err = errors.New("http 529: overloaded")
 	cl.resp = model.Response{}
 	res := r.Run(context.Background(), "prophet-1", req, t0)
 	if res[0].Err == nil || res[0].CostUSD != 0 {
@@ -307,3 +309,36 @@ func TestRouterPilotCeilingDoesNotBlockOthers(t *testing.T) {
 	}
 }
 
+
+// estimate is what runActing reserves for req on the Haiku price.
+func estimate() float64 {
+	return DefaultPrices()["claude-haiku-5-5"].Cost(spec.EstimateTokens(req.System+req.User), req.MaxTokens)
+}
+
+// A successful call that reports no usage still cost something: settle at
+// the reservation's estimate, never at $0.
+func TestRouterZeroUsageSuccessSettlesAtEstimate(t *testing.T) {
+	r, cl, _, _ := router(t, false)
+	cl.resp = model.Response{Text: "hi"}
+	res := r.Run(context.Background(), "prophet-1", req, t0)
+	if res[0].Err != nil || !near(res[0].CostUSD, estimate()) || estimate() <= 0 {
+		t.Fatalf("res = %+v, want cost %v", res[0], estimate())
+	}
+	if s, _, _ := r.Ledger.Today("claude", t0); !near(s, estimate()) {
+		t.Fatalf("spent = %v, want %v", s, estimate())
+	}
+}
+
+// A client-side timeout may have been billed: settle at the estimate.
+func TestRouterTimeoutSettlesAtEstimate(t *testing.T) {
+	r, cl, _, _ := router(t, false)
+	cl.resp = model.Response{}
+	cl.err = fmt.Errorf("claude: send request: %w", context.DeadlineExceeded)
+	res := r.Run(context.Background(), "prophet-1", req, t0)
+	if res[0].Err == nil || !near(res[0].CostUSD, estimate()) {
+		t.Fatalf("res = %+v, want cost %v", res[0], estimate())
+	}
+	if s, _, _ := r.Ledger.Today("claude", t0); !near(s, estimate()) {
+		t.Fatalf("spent = %v, want %v", s, estimate())
+	}
+}

@@ -69,17 +69,33 @@ func (r Router) runActing(ctx context.Context, pilot string, req model.Request, 
 	}
 	resp, callErr := m.Complete(ctx, req)
 	res := Result{Tier: tier, Resp: resp, Err: callErr}
-	if callErr != nil && resp.InputTokens == 0 && resp.OutputTokens == 0 {
+	cost, release := SettleAmount(price, est, resp, callErr)
+	if release {
 		if err := r.Ledger.Release(id); err != nil {
 			res.Err = errors.Join(callErr, err)
 		}
 		return res
 	}
-	res.CostUSD = price.Cost(resp.InputTokens, resp.OutputTokens)
+	res.CostUSD = cost
 	if err := r.Ledger.Settle(id, res.CostUSD); err != nil {
 		res.Err = errors.Join(callErr, err)
 	}
 	return res
+}
+
+// SettleAmount decides what a finished paid call costs, given its price, the
+// reservation's estimate, and what the call returned. Reported usage is
+// charged at the price. With no usage reported: a call that failed outright
+// (not a timeout) is released; a success, or a client-side timeout the
+// provider may still have billed, is charged the estimate.
+func SettleAmount(price Price, est float64, resp model.Response, callErr error) (cost float64, release bool) {
+	if resp.InputTokens != 0 || resp.OutputTokens != 0 {
+		return price.Cost(resp.InputTokens, resp.OutputTokens), false
+	}
+	if callErr != nil && !model.IsTimeout(callErr) {
+		return 0, true
+	}
+	return est, false
 }
 
 func (r Router) runLocal(ctx context.Context, req model.Request) Result {

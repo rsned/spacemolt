@@ -319,16 +319,17 @@ func (s *service) judge(ctx context.Context, pilot, line string, now time.Time) 
 	}
 	mm := &meteredModel{Model: m}
 	verdict, jerr := guard.NewClaudeJudge(mm).Verdict(ctx, line)
-	var cost float64
-	if !mm.called || (mm.err != nil && mm.resp.InputTokens == 0 && mm.resp.OutputTokens == 0) {
+	cost, release := budget.SettleAmount(price, est, mm.resp, mm.err)
+	if !mm.called {
+		cost, release = 0, true
+	}
+	if release {
+		cost = 0
 		if err := r.Ledger.Release(id); err != nil {
 			s.logf("persona: release judge reservation: %v", err)
 		}
-	} else {
-		cost = price.Cost(mm.resp.InputTokens, mm.resp.OutputTokens)
-		if err := r.Ledger.Settle(id, cost); err != nil {
-			s.logf("persona: settle judge reservation: %v", err)
-		}
+	} else if err := r.Ledger.Settle(id, cost); err != nil {
+		s.logf("persona: settle judge reservation: %v", err)
 	}
 	switch verdict {
 	case guard.VerdictClean:

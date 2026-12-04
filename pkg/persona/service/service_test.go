@@ -45,7 +45,9 @@ type fakeModel struct {
 	reply      string
 	judgeSays  string
 	choiceSays string
-	onCall     func()
+	// judgeNoUsage makes the judge answer report zero tokens.
+	judgeNoUsage bool
+	onCall       func()
 }
 
 func (m *fakeModel) Name() string { return m.name }
@@ -58,6 +60,9 @@ func (m *fakeModel) Complete(_ context.Context, r model.Request) (model.Response
 		say := m.judgeSays
 		if say == "" {
 			say = "NO"
+		}
+		if m.judgeNoUsage {
+			return model.Response{Text: say, Model: m.name}, nil
 		}
 		return model.Response{Text: say, InputTokens: 100, OutputTokens: 1, Model: m.name}, nil
 	}

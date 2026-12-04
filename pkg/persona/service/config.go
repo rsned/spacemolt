@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -224,6 +227,26 @@ func (c Config) Validate() error {
 	}
 	if err := guard.ValidateLexicon(c.Lexicon); err != nil {
 		return fmt.Errorf("persona config: %w", err)
+	}
+	return c.validateAmounts()
+}
+
+// validateAmounts rejects a price or spend allowance that is negative, NaN
+// or infinite: the budget arithmetic would silently misbehave on any of them.
+func (c Config) validateAmounts() error {
+	bad := func(v float64) bool { return v < 0 || math.IsNaN(v) || math.IsInf(v, 0) }
+	for _, id := range slices.Sorted(maps.Keys(c.Prices)) {
+		if p := c.Prices[id]; bad(p.InPerMTok) || bad(p.OutPerMTok) {
+			return fmt.Errorf("persona config: prices.%s: in %v / out %v per MTok, want finite and >= 0", id, p.InPerMTok, p.OutPerMTok)
+		}
+	}
+	for _, tier := range slices.Sorted(maps.Keys(c.Ledger.DailyUSD)) {
+		if v := c.Ledger.DailyUSD[tier]; bad(v) {
+			return fmt.Errorf("persona config: ledger.daily_usd.%s = %v, want finite and >= 0", tier, v)
+		}
+	}
+	if v := c.Ledger.PerPilotDailyUSD; bad(v) {
+		return fmt.Errorf("persona config: ledger.per_pilot_daily_usd = %v, want finite and >= 0", v)
 	}
 	return nil
 }
