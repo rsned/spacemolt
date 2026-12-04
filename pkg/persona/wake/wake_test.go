@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -231,5 +232,70 @@ func TestCounts(t *testing.T) {
 	c.AddDropped("npc")
 	if c.ByPilotKind["p"][KindKill] != 2 || c.Dropped["npc"] != 1 {
 		t.Fatalf("%+v", c)
+	}
+}
+
+func killDB(t *testing.T) (*sql.DB, func(id, agent, utc string)) {
+	t.Helper()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(wildlifeKillsSchema); err != nil {
+		t.Fatal(err)
+	}
+	return db, func(id, agent, utc string) {
+		t.Helper()
+		if _, e := db.Exec(`INSERT INTO wildlife_kills (creature_id, game_tick, killed_utc, agent_id) VALUES (?, 1, ?, ?)`, id, utc, agent); e != nil {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestKillTriggersBadTimestampReported(t *testing.T) {
+	db, ins := killDB(t)
+	ins("good", "pirate-8", "2026-12-04T19:16:26Z")
+	ins("bad", "pirate-8", "2026-12-04T19:17:00Z-garbage")
+	got, cur, err := KillTriggers(db, []string{"pirate-8"}, time.Date(2026, 12, 4, 19, 0, 0, 0, time.UTC))
+	if len(got) != 1 || !cur.Equal(time.Date(2026, 12, 4, 19, 16, 26, 0, time.UTC)) {
+		t.Fatalf("got %+v cursor %v", got, cur)
+	}
+	if err == nil || !strings.Contains(err.Error(), `"bad"`) || !strings.Contains(err.Error(), "garbage") {
+		t.Fatalf("err %v does not name the row", err)
+	}
+}
+
+func TestKillTriggersSameSecondAndFractional(t *testing.T) {
+	db, ins := killDB(t)
+	since := time.Date(2026, 12, 4, 19, 0, 0, 0, time.UTC)
+	ins("a", "pirate-8", "2026-12-04T19:16:26Z")
+	ins("b", "pirate-8", "2026-12-04T19:16:26Z")
+	ins("f", "pirate-8", "2026-12-04T19:16:26.7Z")
+	got, cur, err := KillTriggers(db, []string{"pirate-8"}, since)
+	if err != nil || len(got) != 3 {
+		t.Fatalf("first poll: %+v %v", got, err)
+	}
+	if want := time.Date(2026, 12, 4, 19, 16, 26, 700_000_000, time.UTC); !cur.Equal(want) {
+		t.Fatalf("cursor %v want %v", cur, want)
+	}
+	got, _, err = KillTriggers(db, []string{"pirate-8"}, cur)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("repeat: %+v %v", got, err)
+	}
+	// A later fractional kill after a whole-second cursor is not skipped.
+	ins("g", "pirate-8", "2026-12-04T19:20:00.5Z")
+	got, _, err = KillTriggers(db, []string{"pirate-8"}, time.Date(2026, 12, 4, 19, 20, 0, 0, time.UTC))
+	if err != nil || len(got) != 1 || got[0].Event["creature_name"] == nil {
+		t.Fatalf("fractional: %+v %v", got, err)
+	}
+}
+
+func TestArrivalSkipsEmptySystem(t *testing.T) {
+	mk := func(sys string) presence.Presence { return presence.Presence{Status: control.Status{System: sys}} }
+	got := ArrivalTriggers(map[string]presence.Presence{"a": mk("")}, map[string]presence.Presence{"a": mk("sol")})
+	if len(got) != 0 {
+		t.Fatalf("spurious arrival: %+v", got)
 	}
 }
