@@ -1,0 +1,10 @@
+# Archetype defaults (spec §1, §4). `moves` is the closed set a persona of
+# this archetype may weight; lint rejects any other move. Starter menu only:
+# stalk and the piracy verbs (scan, toll, board) come after the generic move
+# runner is proven (spec §4, §8).
+pirate:
+  moves: [travel_to, hunt_wildlife, rest_at, none]
+  default_weights: {hunt_wildlife: 0.8, travel_to: 0.3, rest_at: 0.2, none: 0.1}
+prophet:
+  moves: [travel_to, preach_at, rest_at, none]
+  default_weights: {preach_at: 0.9, travel_to: 0.4, rest_at: 0.2, none: 0.1}

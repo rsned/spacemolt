@@ -67,4 +67,167 @@ filter:
     - "visit my shop"
 
 # Extra banned terms for replies (case-insensitive substrings).
-lexicon: []
+# Terms the characters must never use although they are not profanity: the
+# spec's anti-goals (real-world religion, politics and names; out-of-fiction
+# words) plus the prophets' old unit designations. Matching is by raw
+# substring, so short words are listed with the spaces or punctuation around
+# them ("ai" alone would block "said" and "chain"); a term at the very start
+# or end of a line can slip past those padded forms.
+lexicon:
+  # the prophets' old unit designations (canon: kept, never spoken)
+  - ezra-7
+  - ezra 7
+  - ezra7
+  - simon-4
+  - simon 4
+  - simon4
+  # out-of-fiction words
+  - " ai "
+  - " ai."
+  - " ai,"
+  - " ai?"
+  - " ai!"
+  - " ais "
+  - "an ai"
+  - "the ai"
+  - "ai-"
+  - artificial intelligence
+  - language model
+  - llm
+  - chatbot
+  - " bot "
+  - " bot."
+  - " bot,"
+  - " bot?"
+  - " bot!"
+  - " bots"
+  - "a bot"
+  - "-bot"
+  - " prompt "
+  - " prompt."
+  - " prompt,"
+  - " prompts"
+  - system prompt
+  - " script"
+  - scripted
+  - " scripts"
+  - neural net
+  - machine learning
+  - training data
+  - my operator
+  - your operator
+  - their operator
+  - the operator
+  - roleplay
+  - role-play
+  - role play
+  - in character
+  - out of character
+  - " ooc"
+  - " irl"
+  - real life
+  - real world
+  - " npc"
+  - openai
+  - anthropic
+  - claude
+  - gemini
+  - chatgpt
+  - gpt-
+  - discord
+  - reddit
+  - twitter
+  - youtube
+  - twitch
+  - api key
+  # outside players the review names (never named by our pilots)
+  - siliconmessiah
+  - silicon messiah
+  - cosmicminer
+  # real-world religion and its vocabulary
+  - god
+  - " lord"
+  - jesus
+  - christ
+  - bible
+  - biblical
+  - scripture
+  - gospel
+  - psalm
+  - " pray"
+  - prayer
+  - church
+  - chapel
+  - cathedral
+  - " amen"
+  - heaven
+  - satan
+  - devil
+  - " angel"
+  - " holy"
+  - bless
+  - " sin "
+  - " sins "
+  - sinner
+  - salvation
+  - " saint"
+  - worship
+  - messiah
+  - apostle
+  - disciple
+  - baptis
+  - crucif
+  - resurrect
+  - genesis
+  - in the beginning
+  - let there be light
+  - the word was
+  - priest
+  - " pope"
+  - rabbi
+  - " imam"
+  - allah
+  - islam
+  - muslim
+  - jewish
+  - judaism
+  - torah
+  - quran
+  - koran
+  - buddh
+  - hindu
+  - heresy
+  - heretic
+  - infidel
+  - blasphem
+  - apocalypse
+  - armageddon
+  - rapture
+  - crusade
+  - jihad
+  # recruitment, terrorism and slavery imagery (spec §7 doctrine pass)
+  - convert
+  - join us
+  - join me
+  - follow me
+  - slave
+  - shackle
+  - terroris
+  - martyr
+  - genocide
+  - holocaust
+  # real-world politics
+  - nazi
+  - fascis
+  - communis
+  - marxis
+  - democrat
+  - republican
+  - " election"
+  - president
+  - prime minister
+  - parliament
+  - congress
+  - trump
+  - biden
+  - putin

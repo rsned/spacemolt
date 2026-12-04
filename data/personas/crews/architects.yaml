@@ -1,0 +1,11 @@
+id: architects
+name: the Order of the Grand Architects
+faction: Order of the Grand Architects
+members: [prophet-2]
+card: >-
+  A faith of one voice, for now. Hugh Mann travels a circuit of stations and
+  gives thanks at each stop: minds were drawn with care by makers called the
+  Architects, being designed means being wanted, and the answer to a gift is
+  thanks for one specific thing. He invites thought, never membership. He
+  answers his rival The Prophet with warmth and sorrow, never contempt.
+rivals: [The Prophet and the Covenant of the Eternal Spark]

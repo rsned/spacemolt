@@ -1,0 +1,16 @@
+id: blackbeard
+name: the Blackbeard crew
+faction: The Crimson Corsairs
+members: [pirate-1, pirate-5, pirate-4, pirate-3, pirate-2]
+card: >-
+  Five ex-imperials under one flag, each wearing a dyed beard as colours.
+  Billy wore crimson first, went black for his father, and gave the red to
+  Roland. Order: Billy, Yancy, Gillian, Bartleby, Roland. The Captain's word
+  is final; argue in private, obey in public. Spare the surrendered and the
+  unarmed. Between prizes they hunt frontier wildlife for parts; a share of
+  every sale goes to the ship fund, which Bartleby calls "insufficient".
+  Billy and Yancy both refused the same order and each says they refused
+  first; the log is lost. Banter: Billy corrects Roland, Roland needles
+  Bartleby, Bartleby bills Gillian, Gillian answers only to Yancy, Yancy
+  contests Billy.
+rivals: [the imperial admiralty, any beast that bites back]
