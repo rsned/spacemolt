@@ -1,0 +1,235 @@
+package wake
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/rsned/spacemolt/pkg/mbox"
+	"github.com/rsned/spacemolt/pkg/overmind/control"
+	"github.com/rsned/spacemolt/pkg/persona/fleetid"
+	"github.com/rsned/spacemolt/pkg/persona/presence"
+)
+
+const wildlifeKillsSchema = `CREATE TABLE wildlife_kills (
+creature_id    TEXT NOT NULL,
+game_tick      INTEGER NOT NULL DEFAULT 0,
+species        TEXT NOT NULL DEFAULT '',
+creature_name  TEXT NOT NULL DEFAULT '',
+role           TEXT NOT NULL DEFAULT '',
+max_hull       INTEGER NOT NULL DEFAULT 0,
+system_id      TEXT NOT NULL DEFAULT '',
+poi_id         TEXT NOT NULL DEFAULT '',
+battle_id      TEXT NOT NULL DEFAULT '',
+duration_ticks INTEGER NOT NULL DEFAULT 0,
+damage_dealt   INTEGER NOT NULL DEFAULT 0,
+damage_taken   INTEGER NOT NULL DEFAULT 0,
+wreck_id       TEXT NOT NULL DEFAULT '',
+salvage_value  INTEGER NOT NULL DEFAULT 0,
+carcass_read   INTEGER NOT NULL DEFAULT 0,
+killed_utc     TEXT NOT NULL DEFAULT '',
+agent_id       TEXT NOT NULL DEFAULT '',
+PRIMARY KEY (creature_id, game_tick)
+);
+CREATE INDEX idx_wildlife_kills_species ON wildlife_kills(species, killed_utc DESC);`
+
+func testIdentity(t *testing.T) *fleetid.Identity {
+	t.Helper()
+	root := t.TempDir()
+	for agent, pid := range map[string]string{"marketbot_home": "pid-mb", "pirate-8": "pid-p8"} {
+		dir := filepath.Join(root, agent)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Sprintf(`{"username":"%s","player_id":"%s"}`, agent, pid)
+		if err := os.WriteFile(filepath.Join(dir, "credentials.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := fleetid.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+var cfg = FilterConfig{NPCSenderPatterns: []string{"[NPC]", "Dockmaster"}, AdPatterns: []string{"buy cheap"}}
+
+func TestFilterDropsOwnAndNPC(t *testing.T) {
+	id := testIdentity(t)
+	kept := 0
+	for i := range 30 {
+		m := mbox.Message{SenderID: "pid-mb", Sender: "marketbot_home", Content: "selling ore"}
+		if i%2 == 1 {
+			m = mbox.Message{SenderID: "npc-1", Sender: "Station DOCKMASTER", Content: "docking"}
+		}
+		if ok, _ := Keep(m, "pid-p8", "Blackbeard", id, cfg); ok {
+			kept++
+		}
+	}
+	if kept != 0 {
+		t.Fatalf("kept %d, want 0", kept)
+	}
+}
+
+func TestFilterIgnoresNameCopy(t *testing.T) {
+	id := testIdentity(t)
+	// An outsider copying an own-fleet name is still an outsider.
+	m := mbox.Message{SenderID: "pid-x", Sender: "marketbot_home", Content: "hello"}
+	if ok, _ := Keep(m, "pid-p8", "Blackbeard", id, cfg); !ok {
+		t.Fatal("outsider with copied name dropped")
+	}
+}
+
+func TestFilterKeepsAddressedOutside(t *testing.T) {
+	id := testIdentity(t)
+	m := mbox.Message{SenderID: "pid-x", Sender: "Rando", Content: "hey blackbeard, got fuel?"}
+	if ok, r := Keep(m, "pid-p8", "pirate-8", id, cfg); !ok {
+		t.Fatalf("dropped: %s", r)
+	}
+	if !Addresses(m.Content, "Pirate-8", []string{"Blackbeard"}) {
+		t.Fatal("aka not matched")
+	}
+}
+
+func TestAddressesWholeWord(t *testing.T) {
+	if Addresses("also, that's all", "Al", nil) {
+		t.Fatal("Al matched inside words")
+	}
+	if !Addresses("hi AL!", "Al", nil) {
+		t.Fatal("Al not matched case-insensitively")
+	}
+	if Addresses("anything", "", []string{""}) {
+		t.Fatal("empty names matched")
+	}
+}
+
+func TestFilterDropsSelfAndAds(t *testing.T) {
+	id := testIdentity(t)
+	if ok, r := Keep(mbox.Message{SenderID: "pid-p8"}, "pid-p8", "x", id, cfg); ok || r != "self" {
+		t.Fatalf("self: %v %s", ok, r)
+	}
+	if ok, r := Keep(mbox.Message{SenderID: "o", Content: "BUY CHEAP creds"}, "pid-p8", "x", id, cfg); ok || r != "ad" {
+		t.Fatalf("ad: %v %s", ok, r)
+	}
+}
+
+func TestFilterUnaddressedOutsideIsAmbient(t *testing.T) {
+	id := testIdentity(t)
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	m := mbox.Message{SenderID: "pid-x", Sender: "Rando", Content: "anyone selling fuel?", SystemID: "sol"}
+	if ok, r := Keep(m, "pid-p8", "pirate-8", id, cfg); !ok {
+		t.Fatalf("dropped: %s", r)
+	}
+	c := NewCoalescer(0)
+	c.Names = func(string) (string, []string) { return "pirate-8", []string{"Blackbeard"} }
+	c.Add("pirate-8", m, now)
+	got := c.Due(now.Add(DefaultWindow))
+	if len(got) != 1 || got[0].Kind != KindAmbient || !got[0].Outside || got[0].System != "sol" {
+		t.Fatalf("got %+v", got)
+	}
+	m.Content = "yo Blackbeard"
+	c.Add("pirate-8", m, now)
+	got = c.Due(now.Add(DefaultWindow))
+	if len(got) != 1 || got[0].Kind != KindAddressed {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestEmpireOfficialBecomesAlert(t *testing.T) {
+	id := testIdentity(t)
+	for _, m := range []mbox.Message{
+		{SenderID: "solarian", EmpireOfficial: true, Content: "notice"},
+		{SenderID: "x", Channel: "private", Content: "psst"},
+		{SenderID: "x", Channel: "admin", Content: "psst"},
+		{SenderID: "x", Channel: "support", Content: "psst"},
+	} {
+		if ok, r := Keep(m, "pid-p8", "pirate-8", id, cfg); ok || r != "alert" {
+			t.Fatalf("%+v: keep=%v reason=%q", m, ok, r)
+		}
+	}
+}
+
+func TestCoalescerMergesWithinWindow(t *testing.T) {
+	t0 := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	c := NewCoalescer(4 * time.Minute)
+	for i := range 3 {
+		c.Add("pirate-8", mbox.Message{Content: fmt.Sprint(i)}, t0.Add(time.Duration(i)*time.Minute))
+	}
+	if got := c.Due(t0.Add(5 * time.Minute)); len(got) != 0 {
+		t.Fatalf("early: %+v", got)
+	}
+	got := c.Due(t0.Add(6 * time.Minute))
+	if len(got) != 1 || len(got[0].Messages) != 3 || !got[0].At.Equal(t0.Add(6*time.Minute)) {
+		t.Fatalf("got %+v", got)
+	}
+	if again := c.Due(t0.Add(time.Hour)); len(again) != 0 {
+		t.Fatal("trigger emitted twice")
+	}
+}
+
+func TestArrivalOnSystemChangeOnly(t *testing.T) {
+	mk := func(sys string) presence.Presence {
+		return presence.Presence{Status: control.Status{System: sys}}
+	}
+	prev := map[string]presence.Presence{"a": mk("sol"), "b": mk("sol")}
+	cur := map[string]presence.Presence{"a": mk("sol"), "b": mk("beid"), "c": mk("lhs")}
+	got := ArrivalTriggers(prev, cur)
+	if len(got) != 1 || got[0].Pilot != "b" || got[0].System != "beid" || got[0].Kind != KindArrival {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestKillTriggersSinceCursor(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(wildlifeKillsSchema); err != nil {
+		t.Fatal(err)
+	}
+	ins := func(id, agent, utc string) {
+		t.Helper()
+		if _, err2 := db.Exec(`INSERT INTO wildlife_kills (creature_id, game_tick, species, system_id, killed_utc, agent_id)
+			VALUES (?, 1, 'moltling', 'beid', ?, ?)`, id, utc, agent); err2 != nil {
+			t.Fatal(err2)
+		}
+	}
+	ins("c1", "pirate-8", "2026-12-04T19:16:26Z")
+	ins("c2", "pirate-8", "2026-12-04T19:20:00Z")
+	ins("c3", "other", "2026-12-04T19:30:00Z")
+	ins("c4", "pirate-8", "2026-12-04T10:00:00Z")
+
+	since := time.Date(2026, 12, 4, 19, 0, 0, 0, time.UTC)
+	got, cur, err := KillTriggers(db, []string{"pirate-8"}, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Kind != KindKill || got[0].System != "beid" {
+		t.Fatalf("got %+v", got)
+	}
+	if want := time.Date(2026, 12, 4, 19, 20, 0, 0, time.UTC); !cur.Equal(want) {
+		t.Fatalf("cursor %v want %v", cur, want)
+	}
+	got, cur2, err := KillTriggers(db, []string{"pirate-8"}, cur)
+	if err != nil || len(got) != 0 || !cur2.Equal(cur) {
+		t.Fatalf("second poll: %+v %v %v", got, cur2, err)
+	}
+}
+
+func TestCounts(t *testing.T) {
+	c := NewCounts()
+	c.AddTrigger(Trigger{Pilot: "p", Kind: KindKill})
+	c.AddTrigger(Trigger{Pilot: "p", Kind: KindKill})
+	c.AddDropped("npc")
+	if c.ByPilotKind["p"][KindKill] != 2 || c.Dropped["npc"] != 1 {
+		t.Fatalf("%+v", c)
+	}
+}

@@ -1,0 +1,76 @@
+package wake
+
+import (
+	"database/sql"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/rsned/spacemolt/pkg/persona/presence"
+)
+
+// ArrivalTriggers returns an arrival trigger for each pilot present in both
+// snapshots whose current system changed. A pilot missing from prev, or with
+// an unknown system, yields nothing.
+func ArrivalTriggers(prev, cur map[string]presence.Presence) []Trigger {
+	var out []Trigger
+	for id, c := range cur {
+		p, ok := prev[id]
+		if !ok || c.Status.System == "" || c.Status.System == p.Status.System {
+			continue
+		}
+		out = append(out, Trigger{
+			Kind: KindArrival, Pilot: id, At: c.WrittenAt,
+			System: c.Status.System, POI: c.Status.POI,
+			Event: map[string]any{"from": p.Status.System},
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Pilot < out[j].Pilot })
+	return out
+}
+
+// KillTriggers returns one kill trigger per wildlife_kills row for the given
+// agents killed after since, plus the new cursor (the latest killed_utc seen,
+// or since when there are none).
+func KillTriggers(db *sql.DB, agents []string, since time.Time) ([]Trigger, time.Time, error) {
+	if len(agents) == 0 {
+		return nil, since, nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",")
+	args := []any{since.UTC().Format(time.RFC3339)}
+	for _, a := range agents {
+		args = append(args, a)
+	}
+	rows, err := db.Query(`SELECT agent_id, killed_utc, species, creature_name, system_id, poi_id
+		FROM wildlife_kills WHERE killed_utc > ? AND agent_id IN (`+marks+`)
+		ORDER BY killed_utc, agent_id`, args...)
+	if err != nil {
+		return nil, since, fmt.Errorf("query wildlife_kills: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []Trigger
+	cursor := since
+	for rows.Next() {
+		var agent, killed, species, name, system, poi string
+		if err := rows.Scan(&agent, &killed, &species, &name, &system, &poi); err != nil {
+			return nil, since, fmt.Errorf("scan wildlife_kills: %w", err)
+		}
+		at, err := time.Parse(time.RFC3339, killed)
+		if err != nil {
+			continue
+		}
+		out = append(out, Trigger{
+			Kind: KindKill, Pilot: agent, At: at, System: system, POI: poi,
+			Event: map[string]any{"species": species, "creature_name": name},
+		})
+		if at.After(cursor) {
+			cursor = at
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, since, fmt.Errorf("iterate wildlife_kills: %w", err)
+	}
+	return out, cursor, nil
+}
