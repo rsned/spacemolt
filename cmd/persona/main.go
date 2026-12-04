@@ -10,6 +10,7 @@ import (
 
 var commands = map[string]func(args []string) int{
 	"count":  runCount,
+	"eval":   runEval,
 	"lint":   runLint,
 	"shadow": runShadow,
 }
