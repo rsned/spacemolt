@@ -297,7 +297,8 @@ func ReadCreditAlerts(queuePath string, now time.Time) (alerts []Alert, errs []e
 // file. The service rewrites persona-status.json on every tick (30 s by
 // default, frozen ticks included), so a written_at older than staleAfter
 // means the loop is dead or wedged. An absent file is NOT an alert: it means
-// the service has never been started on this host, and a watcher that cries
+// the service has never been started on this host (a present but unreadable
+// file DOES alert), and a watcher that cries
 // about an optional daemon gets muted. A present but unreadable file is.
 func PersonaAlerts(path string, staleAfter time.Duration, now time.Time) []Alert {
 	b, err := os.ReadFile(path)

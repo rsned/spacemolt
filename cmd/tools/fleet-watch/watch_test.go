@@ -315,6 +315,12 @@ func TestPersonaAlerts(t *testing.T) {
 			t.Fatalf("want one persona alert, got %v", got)
 		}
 	})
+	t.Run("unreadable alerts", func(t *testing.T) {
+		// A directory at the path exists but cannot be read as a file.
+		if got := PersonaAlerts(t.TempDir(), 10*time.Minute, now); len(got) != 1 || got[0].Kind != KindPersona {
+			t.Fatalf("want one persona alert for an unreadable path, got %v", got)
+		}
+	})
 	t.Run("garbage alerts", func(t *testing.T) {
 		if got := PersonaAlerts(write("not json"), 10*time.Minute, now); len(got) != 1 {
 			t.Fatalf("want one alert for an unreadable file, got %v", got)

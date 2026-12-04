@@ -367,7 +367,7 @@ setsid nohup ./bin/overmind --socket data/overmind/route.sock \
   --assets-db-path data/assets.db >> data/overmind/route-overmind.log 2>&1 < /dev/null &
 ```
 
-### 3h. Persona service (count/shadow) — after the fleets, optional
+### 3h. Persona service (count/shadow) — optional, once the workers are up
 
 `cmd/persona` is a separate service that reads what the workers write (chat in each agent's
 `mbox.db`, `presence.json`) and tallies — in shadow mode also drafts — what each enrolled pilot's
@@ -415,6 +415,20 @@ The service opens the workers' SQLite databases read-only, yet SQLite may still 
 Personas ship `enabled: false` (`data/agents/<id>/persona.yaml`). Enable them one at a time, only
 after you have read that persona's content.
 
+**Stopping it on purpose.** `fleet-watch` alerts once the status file is stale, so a service you
+stopped deliberately (the end of phase 0, or the freeze in step 8) alerts every pass until you
+tell the watcher. Either delete `data/personas/persona-status.json` (an absent file is not
+watched; the service recreates it on its next start), or restart `fleet-watch` with
+`--persona-status=` (an empty value disables the watch). `--persona-stale` only changes the
+threshold.
+
+**Stopping it on purpose.** `fleet-watch` alerts once the status file is stale, so a service you
+stopped deliberately (the end of phase 0, or the freeze in step 8) alerts every pass until you
+tell the watcher. Either delete `data/personas/persona-status.json` (an absent file is not
+watched; the service recreates it on its next start), or restart `fleet-watch` with
+`--persona-status=` (an empty value disables the watch). `--persona-stale` only changes the
+threshold.
+
 **Enrolment rollout (operator checklist).** `data/personas/enrolled.yaml` ships as `pilots: []`.
 
 1. Build `bin/worker` from a clean commit (`git status` shows no `pkg/` or `cmd/` changes).
@@ -433,8 +447,6 @@ record the numbers in `data/personas/phase0-counts.md`.
 criteria (spec §9): choice contract at least 98% valid; zero guard violations in would-send
 output; the operator's labels pass. Report spend per pilot-day. Phase 2 is planned only after
 that; nothing here ever sends to the game.
-
----
 
 ---
 
@@ -618,12 +630,18 @@ Health snapshot: `data/overmind/fleet-watch-status.json`. It also watches the pe
 
 ## 8. Freezing the fleet (IP block)
 
-To freeze (SIGSTOP) rather than stop, so sessions survive: **stop `cmd/persona` first, then the
-overminds, then the workers.** A supervisor relaunches a stalled worker and a relaunch is a login,
-the one thing to avoid during a block. The persona service holds no game connection, but it keeps
-reading the workers' files, so stop it first (`pkill -f 'bin/persona'` or its SIGTERM; it finishes
-the current tick). Leave dashboards running. Thaw in the reverse order, staged one fleet per
-minute, and restart `bin/persona` last.
+Order: **stop `cmd/persona` first, then the overminds, then the workers.** Stop the persona
+service with SIGTERM (it finishes its current tick), using the `/proc` scan from step 0a rather
+than `pgrep -f`:
+
+```bash
+for d in /proc/[0-9]*; do c=$(tr '\0' ' ' < $d/cmdline 2>/dev/null); \
+  case "$c" in *bin/persona\ *) kill -TERM $(basename $d);; esac; done
+```
+
+Then delete `data/personas/persona-status.json` so `fleet-watch` does not alert on the stopped
+service (see 3h). Restart `bin/persona` after the fleets are back. For the freeze and thaw
+procedure itself, see `docs/memory/reference_ip_block_20260909_freeze_and_staged_thaw.md`.
 
 ---
 

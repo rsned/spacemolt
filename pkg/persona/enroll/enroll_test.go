@@ -59,13 +59,3 @@ func TestLoadShippedEmptyList(t *testing.T) {
 		t.Fatalf("expected empty enrollment, got %+v", e)
 	}
 }
-
-func TestShippedEnrolledFileIsEmpty(t *testing.T) {
-	e, err := Load(filepath.Join("..", "..", "..", DefaultPath))
-	if err != nil {
-		t.Fatalf("Load shipped file: %v", err)
-	}
-	if len(e.Pilots) != 0 {
-		t.Fatalf("shipped enrolled.yaml must list no pilots until the operator enrols them, got %v", e.Pilots)
-	}
-}
