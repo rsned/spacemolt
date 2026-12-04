@@ -98,7 +98,16 @@ func TestCheckReplyLexicon(t *testing.T) {
 		{"ezra-7", "ezra-7", true}, {"ezra-7", "Ezra 7 spoke", true}, {"ezra-7", "ezra7", true},
 		{"ezra-7", "ezra-71", false}, {"ezra-7", "ezra", false},
 		{"Moonshine", "selling MOONSHINE here", true}, {"moonshine", "selling ore", false},
-		{"gpt", "gpt-4 said", true}, {"  ", "anything", false}, {"", "anything", false},
+		{"gpt", "gpt-4 said", true},
+		{"bot", "bot’s turn", true}, {"bot", "bot_1", true}, {"bot", "bot1", false}, {"bot", "b\u200bot", true},
+		{"ｂｏｔ", "a bot", true}, {"bot", "ｂｏｔ", true},
+		{"real world", "the real-world", true}, {"machine learning", "machine-learning", true},
+		{"out of character", "out-of-character", true}, {"real world", "realworld", false},
+		{"christ*", "Christ", true}, {"christ*", "Christian", true}, {"christ*", "Christmas!", true},
+		{"christ*", "antichrist", false}, {"christ*", "the Christ-like", true}, {"christ*", "Christ’s", true},
+		{"terroris*", "terrorising", true}, {"enslav*", "enslaved", true}, {"enslav*", "slaves enslave", true},
+		{"priest*", "priesthood", true}, {"priest*", "repriest", false},
+		{"*", "anything", false}, {"  ", "anything", false}, {"", "anything", false},
 	}
 	for _, tc := range cases {
 		got := has(CheckReply(tc.text, ReplyCtx{Lexicon: []string{tc.term}}), "lexicon")
@@ -375,5 +384,17 @@ func TestDoNotEngageIsPermanentAndFleetWide(t *testing.T) {
 		if DoNotEngagePattern.MatchString(s) != want {
 			t.Errorf("pattern on %q != %v", s, want)
 		}
+	}
+}
+
+func TestValidateLexicon(t *testing.T) {
+	for _, bad := range []string{"*", "ab*", " a* ", "a*b", "**", "chr*st*"} {
+		err := ValidateLexicon([]string{"fine", bad})
+		if err == nil || !strings.Contains(err.Error(), bad) {
+			t.Errorf("%q: err = %v, want an error naming the term", bad, err)
+		}
+	}
+	if err := ValidateLexicon([]string{"christ*", "bot", "ezra-7", "language model", "", "abc*"}); err != nil {
+		t.Errorf("valid lexicon: %v", err)
 	}
 }

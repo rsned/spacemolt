@@ -222,6 +222,9 @@ func (c Config) Validate() error {
 	case c.LogRetainDays <= 0:
 		return errors.New("persona config: log_retain_days must be positive")
 	}
+	if err := guard.ValidateLexicon(c.Lexicon); err != nil {
+		return fmt.Errorf("persona config: %w", err)
+	}
 	return nil
 }
 

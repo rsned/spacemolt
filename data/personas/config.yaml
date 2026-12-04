@@ -70,12 +70,16 @@ filter:
 # Terms the characters must never use although they are not profanity: the
 # spec's anti-goals (real-world religion, politics and names; out-of-fiction
 # words) plus the prophets' old unit designations.
-# Matching is by whole word: the characters on either side of a term are not
+# Plain terms match a whole word: the characters on either side are not
 # letters or digits (the start and end of a line count as boundaries) and case
-# is ignored. A space in a term matches any run of whitespace; a hyphen
-# matches a space, a hyphen or nothing ("ezra-7" also hits "ezra 7" and
-# "ezra7"); a trailing "s" or "'s" is accepted ("bots", "bot's"). Inflections
-# that do not end in s are listed separately.
+# is ignored. A space in a term matches any run of spaces or hyphens ("real
+# world" also hits "real-world"); a hyphen matches a space, a hyphen or
+# nothing ("ezra-7" also hits "ezra 7" and "ezra7"); a trailing "s" or "'s" is
+# accepted ("bots", "bot's"). A term ending in * is a PREFIX term: it matches
+# at the start of a word followed by any letters ("christ*" hits Christian and
+# Christmas, not antichrist); the stem needs 3 or more characters and * is
+# only allowed as the last character. Stems rejected as too broad: sin* (since,
+# single), bibl* (bibliography), heres* (a typo of here's), god* (godspeed).
 lexicon:
   # the prophets' old unit designations (canon: kept, never spoken)
   - ezra-7
@@ -124,116 +128,81 @@ lexicon:
   - god
   - lord
   - jesus
-  - christ
+  - christ*
   - bible
   - biblical
   - scripture
   - gospel
   - psalm
-  - pray
-  - prays
-  - prayed
-  - praying
-  - prayer
-  - church
-  - churches
+  - pray*
+  - church*
   - chapel
   - cathedral
   - amen
   - heaven
-  - satan
-  - satanic
+  - satan*
   - devil
   - angel
   - holy
-  - bless
-  - blessed
-  - blessing
+  - bless*
   - sin
   - sinner
   - salvation
-  - saint
-  - worship
-  - worshipped
-  - worshipping
-  - worshipper
-  - messiah
+  - saint*
+  - worship*
+  - messia*
   - apostle
   - disciple
-  - baptism
-  - baptise
-  - baptised
-  - baptize
-  - baptized
-  - baptist
-  - crucify
-  - crucified
-  - crucifixion
-  - resurrect
-  - resurrected
-  - resurrection
+  - baptis*
+  - baptiz*
+  - crucif*
+  - resurrect*
   - genesis
   - in the beginning
   - let there be light
   - the word was
-  - priest
+  - priest*
   - pope
   - rabbi
   - imam
   - allah
-  - islam
+  - islam*
   - muslim
   - jewish
   - judaism
   - torah
   - quran
   - koran
-  - buddha
-  - buddhism
-  - buddhist
-  - hindu
+  - buddh*
+  - hindu*
   - heresy
-  - heretic
-  - heretical
+  - heret*
   - infidel
-  - blasphemy
-  - blasphemous
-  - blaspheme
-  - apocalypse
+  - blasphem*
+  - apocalyp*
   - armageddon
   - rapture
-  - crusade
-  - crusader
-  - jihad
-  - jihadist
+  - crusad*
+  - jihad*
   # recruitment, terrorism and slavery imagery (spec §7 doctrine pass)
   - join us
-  - slave
-  - slavery
-  - shackle
-  - shackled
-  - terrorism
-  - terrorist
-  - terrorise
-  - terrorize
-  - martyr
-  - martyrdom
-  - genocide
+  - slave*
+  - enslav*
+  - shackle*
+  - terroris*
+  - terroriz*
+  - martyr*
+  - genocid*
   - holocaust
   # real-world politics
   - nazi
-  - fascism
-  - fascist
-  - communism
-  - communist
-  - marxism
-  - marxist
-  - democrat
-  - democratic
+  - fascis*
+  - communis*
+  - marxis*
+  - democrat*
   - republican
   - election
-  - president
-  - presidential
+  - president*
   - prime minister
   - parliament
   - congress
