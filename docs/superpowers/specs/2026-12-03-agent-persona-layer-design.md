@@ -51,6 +51,9 @@ outside players as rivals).
 9. Other players' chat may go to the Claude API and into the decision log.
    Outside players' ids are **hashed** in the log and their text is kept
    **90 days**.
+11. Per-pilot acting model: prophet-1 on Claude Haiku 5.5, **prophet-2 on
+    Gemini** (key from `GEMINI_API_KEY`, own daily allowance), to compare
+    the two on the rival prophets. Other pilots default to Haiku.
 10. Cohort prep (§11): rescue pirate-1; move prophet-2 to Treasure Cache;
     trader-1 gifts **1,000,000 cr each** to trader-3, -4, -5, -6.
 

@@ -59,6 +59,14 @@ The merged review it draws on, with draft cores, is
 - Budget: $25/month, enforced as a daily allowance of $0.80 with a 3-day
   rollover. Retries are billed. Exhausted or unavailable means silence;
   there is no fallback.
+- **Per-pilot acting model (operator, 2026-12-04):** each pilot's acting
+  tier is chosen in config (`acting: {default: claude, prophet-2: gemini}`).
+  prophet-1 runs on Haiku and prophet-2 on Gemini, so the rival prophets
+  compare two frontier models. Gemini: key from env `GEMINI_API_KEY`;
+  model id from config (`gemini.model`, operator confirms the id and its
+  price row before go-live); its spend is tracked in the same ledger
+  under its own daily allowance (default 0.80 USD), separate from the
+  Claude cap.
 - Local model via Ollama: `num_ctx` 4096, `keep_alive` pinned (config,
   default `"30m"`). On timeout the call is dropped.
 
@@ -461,13 +469,17 @@ data/agents/<cohort>/persona.yaml, bio.md
 
 ### Task 7: model clients (Claude, Ollama)
 
-**Files:** Create `pkg/persona/model/model.go`, `claude.go`, `ollama.go`, `profile.go`, `model_test.go`.
+**Files:** Create `pkg/persona/model/model.go`, `claude.go`, `gemini.go`, `ollama.go`, `profile.go`, `model_test.go`.
 
 **Interfaces:**
 - Produces:
   - `type Request struct{ System, User string; MaxTokens int; Contract render.Contract }`;
   - `type Response struct{ Text string; InputTokens, OutputTokens int; Latency time.Duration; Model string }`;
-  - `type Model interface{ Name() string; Tier() string /* "claude"|"local" */; Complete(ctx context.Context, r Request) (Response, error) }`;
+  - `type Model interface{ Name() string; Tier() string /* "claude"|"gemini"|"local" */; Complete(ctx context.Context, r Request) (Response, error) }`;
+  - `func NewGemini(cfg GeminiConfig) (*Gemini, error)`. It errors when
+    `os.Getenv("GEMINI_API_KEY")` is empty;
+  - `type GeminiConfig struct{ Model string; BaseURL string; Timeout time.Duration }`.
+    BaseURL defaults to `https://generativelanguage.googleapis.com`;
   - `func NewClaude(cfg ClaudeConfig) (*Claude, error)`. It errors when
     `os.Getenv("ANTHROPIC_API_KEY")` is empty;
   - `type ClaudeConfig struct{ Model string; BaseURL string; Timeout time.Duration }`.
@@ -483,6 +495,13 @@ data/agents/<cohort>/persona.yaml, bio.md
     Body `{model, max_tokens, system, messages:[{role:"user",content}]}`.
     Text is `content[0].text`; tokens are `usage.input_tokens` and
     `usage.output_tokens`.
+  - **Gemini:** `POST {BaseURL}/v1beta/models/{Model}:generateContent`
+    with header `x-goog-api-key` (never the key in the URL). Body
+    `{systemInstruction:{parts:[{text}]}, contents:[{role:"user",parts:[{text}]}], generationConfig:{maxOutputTokens}}`.
+    Text is `candidates[0].content.parts[0].text`. Input tokens are
+    `usageMetadata.promptTokenCount`; output tokens are
+    `candidatesTokenCount + thoughtsTokenCount` (thinking is billed).
+    An empty `candidates` list (safety block) is an error.
   - **Ollama:** `POST {BaseURL}/api/chat` with
     `{model, messages, stream:false, think:Profile.Think, keep_alive, options:{num_ctx}}`,
     plus `format: <choice JSON schema>` only when `Profile.UseFormat` and
@@ -496,6 +515,12 @@ data/agents/<cohort>/persona.yaml, bio.md
   - `TestClaudeMissingKey`: `t.Setenv("ANTHROPIC_API_KEY","")`, then
     `NewClaude` errors;
   - `TestClaudeNon200IsError` (includes the body snippet, never the key);
+  - `TestGeminiRequestShape`: asserts the path contains the model id,
+    the `x-goog-api-key` header, no key in the URL, `systemInstruction`
+    and `maxOutputTokens`;
+  - `TestGeminiParsesUsageIncludingThoughts`;
+  - `TestGeminiMissingKey`;
+  - `TestGeminiEmptyCandidatesIsError`;
   - `TestOllamaSendsNumCtxKeepAlive`;
   - `TestOllamaFormatOnlyWhenProfileAndChoice`;
   - `TestOllamaTimeoutReturnsError`, using a context with a 50ms
@@ -730,19 +755,22 @@ data/agents/<cohort>/persona.yaml, bio.md
   - `func (p Price) Cost(in, out int) float64`;
   - `type Ledger struct{...}` (sqlite, `data/personas/spend.db`) with:
     - `func OpenLedger(path string, cfg LedgerConfig) (*Ledger, error)`;
-    - `type LedgerConfig struct{ DailyUSD float64 /* 0.80 */; RolloverDays int /* 3 */; PerPilotDailyUSD float64 /* 0.25 */ }`;
-    - `Reserve(pilot string, estUSD float64, now time.Time) (resID int64, ok bool, err error)`;
+    - `type LedgerConfig struct{ DailyUSD map[string]float64 /* per tier: claude 0.80, gemini 0.80 */; RolloverDays int /* 3 */; PerPilotDailyUSD float64 /* 0.25 */ }`;
+    - `Reserve(tier, pilot string, estUSD float64, now time.Time) (resID int64, ok bool, err error)`.
+      Allowances are per tier; one tier running out never blocks another;
     - `Settle(resID int64, actualUSD float64) error`;
     - `Release(resID int64) error`;
-    - `Today(now time.Time) (spent, allowance float64, err error)`;
-  - `type Router struct{ Claude, Local model.Model; Ledger *Ledger; Price map[string]Price; Shadow bool }`;
+    - `Today(tier string, now time.Time) (spent, allowance float64, err error)`;
+  - `type Router struct{ Acting map[string]model.Model /* by tier: "claude", "gemini" */; ActingTier func(pilot string) string; Local model.Model; Ledger *Ledger; Price map[string]Price; Shadow bool }`;
   - `func (r Router) Run(ctx context.Context, pilot string, req model.Request, now time.Time) []Result`;
   - `type Result struct{ Tier string; Resp model.Response; Err error; CostUSD float64; Skipped string }`.
 
-  `Run` behaviour: in shadow mode it calls both tiers (local always;
-  Claude only if `Reserve` succeeds). The reservation estimate is
+  `Run` behaviour: in shadow mode it calls the pilot's acting tier
+  (`ActingTier(pilot)`, only if `Reserve` for that tier succeeds) and
+  the local model (always). A pilot whose acting tier has no configured
+  model yields `Skipped=="no_model"`. The reservation estimate is
   `Price.Cost(EstimateTokens(System+User), MaxTokens)`, settled with the
-  actual usage. A Claude error settles any billed usage the response
+  actual usage. An acting-tier error settles any billed usage the response
   reports, or else releases the reservation.
 
 - [ ] **Step 1: Write failing tests.**
@@ -753,8 +781,13 @@ data/agents/<cohort>/persona.yaml, bio.md
   - `TestReserveConcurrentNeverOverspends`: 20 goroutines each reserve
     $0.05 against $0.80, and exactly 16 succeed. Use
     `BEGIN IMMEDIATE`.
-  - `TestRouterSkipsClaudeWhenBudgetExhausted`: the result is
+  - `TestRouterSkipsActingWhenBudgetExhausted`: the result is
     `Skipped=="budget"` and the local tier still runs in shadow.
+  - `TestRouterPerPilotActingTier`: prophet-1 → claude and prophet-2 →
+    gemini call different fakes, and each reserves against its own
+    tier's allowance.
+  - `TestTierAllowancesIndependent`: exhausting gemini leaves claude
+    reservations succeeding.
   - `TestRouterSettlesActualUsage`.
 - [ ] **Step 2: Run** `go test ./pkg/persona/budget/ -v`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
@@ -778,6 +811,8 @@ data/agents/<cohort>/persona.yaml, bio.md
         Coalesce      time.Duration
         Heartbeat     time.Duration
         Claude        model.ClaudeConfig
+        Gemini        model.GeminiConfig
+        Acting        map[string]string
         Ollama        model.OllamaConfig
         Prices        map[string]budget.Price
         Ledger        budget.LedgerConfig
@@ -789,7 +824,11 @@ data/agents/<cohort>/persona.yaml, bio.md
         LogRetainDays int
     }
     ```
-    Mode is `"count"` or `"shadow"`. Defaults:
+    Mode is `"count"` or `"shadow"`. `Acting` maps pilot id (or
+    `default`) to a tier; the shipped config sets `default: claude` and
+    `prophet-2: gemini`. A tier whose key env var is missing is disabled
+    at startup with a logged warning (its pilots get `no_model`), never a
+    crash. Defaults:
     - Tick 30s, Coalesce 4m, Heartbeat 3h;
     - KnowledgeDB `data/spacemolt-knowledge.db` (opened `mode=ro`);
     - StatusPath `data/personas/persona-status.json`;
