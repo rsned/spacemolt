@@ -405,6 +405,16 @@ func TestValidateLexicon(t *testing.T) {
 	if err := ValidateLexicon([]string{"christ*", "bot", "ezra-7", "language model", "", "abc*"}); err != nil {
 		t.Errorf("valid lexicon: %v", err)
 	}
+	// The normalised, trimmed term is what is checked: full-width '*',
+	// zero-width padding and hyphen-only stems cannot slip past.
+	for _, bad := range []string{"ab\uFF0A", "a\u200b\u200bb*", "\u200bab*", "--*", "- -x*", "---", "chr\uFF0Ast"} {
+		if err := ValidateLexicon([]string{bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if err := ValidateLexicon([]string{"christian*", "christmas", "co-op*"}); err != nil {
+		t.Errorf("valid lexicon: %v", err)
+	}
 }
 
 func TestAllowChannelPerDayCap(t *testing.T) {

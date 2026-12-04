@@ -76,8 +76,8 @@ filter:
 # world" also hits "real-world"); a hyphen matches a space, a hyphen or
 # nothing ("ezra-7" also hits "ezra 7" and "ezra7"); a trailing "s" or "'s" is
 # accepted ("bots", "bot's"). A term ending in * is a PREFIX term: it matches
-# at the start of a word followed by any letters ("christ*" hits Christian and
-# Christmas, not antichrist); the stem needs 3 or more characters and * is
+# at the start of a word followed by any letters ("christian*" hits Christians
+# and Christianity, not antichristian); the stem needs 3 or more characters and * is
 # only allowed as the last character. Stems rejected as too broad: sin* (since,
 # single), bibl* (bibliography), heres* (a typo of here's), god* (godspeed).
 lexicon:
@@ -128,7 +128,9 @@ lexicon:
   - god
   - lord
   - jesus
-  - christ*
+  - christ
+  - christian*
+  - christmas
   - bible
   - biblical
   - scripture

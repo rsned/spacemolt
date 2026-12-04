@@ -111,18 +111,29 @@ func CheckReply(text string, c ReplyCtx) []Violation {
 
 var lexiconCache sync.Map // term -> *regexp.Regexp
 
-// ValidateLexicon checks the shape of lexicon terms: '*' may only be the last
-// character (making a prefix term), and a prefix stem needs at least
-// minPrefixStem characters. The error names the offending term.
+// ValidateLexicon checks the shape of lexicon terms after the same folding
+// matching applies (normalize, then trimming): '*' may only be the last
+// character (making a prefix term), a prefix stem needs at least
+// minPrefixStem characters other than spaces and hyphens, and a non-empty term
+// must keep something to match once spaces and hyphens are trimmed. Full-width
+// '*' and zero-width padding are folded first, so they cannot slip a term
+// past these checks. The error names the offending term.
 func ValidateLexicon(terms []string) error {
 	for _, term := range terms {
-		t := strings.TrimSpace(term)
+		t := strings.TrimSpace(normalize(term))
+		if t == "" {
+			continue
+		}
 		stem, prefix := strings.CutSuffix(t, "*")
 		if strings.Contains(stem, "*") {
 			return fmt.Errorf("lexicon term %q: '*' is only allowed as the last character", term)
 		}
-		if prefix && utf8.RuneCountInString(strings.TrimSpace(stem)) < minPrefixStem {
+		core := strings.Trim(stem, " \t-")
+		switch {
+		case prefix && utf8.RuneCountInString(core) < minPrefixStem:
 			return fmt.Errorf("lexicon term %q: a prefix stem needs at least %d characters", term, minPrefixStem)
+		case core == "":
+			return fmt.Errorf("lexicon term %q: nothing to match once spaces and hyphens are trimmed", term)
 		}
 	}
 	return nil

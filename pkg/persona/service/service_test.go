@@ -1117,3 +1117,31 @@ func TestZeroPilotsRunsAndWritesStatus(t *testing.T) {
 		}
 	}
 }
+
+// The shipped lexicon blocks Christ and its religious forms but not
+// "christen" or the name Christopher.
+func TestShippedLexiconChristTerms(t *testing.T) {
+	cfg, err := LoadConfig(filepath.Join("..", "..", "..", "data", "personas", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lexicon := func(line string) bool {
+		for _, v := range guard.CheckReply(line, guard.ReplyCtx{Channel: "local", Lexicon: cfg.Lexicon}) {
+			if v.Rule == "lexicon" {
+				return true
+			}
+		}
+		return false
+	}
+	for line, want := range map[string]bool{
+		"By Christ, what a hull.":           true,
+		"A Christian name, that.":           true,
+		"Merry Christmas, stranger.":        true,
+		"We christen the new hull at dawn.": false,
+		"Christopher owes me a drink.":      false,
+	} {
+		if got := lexicon(line); got != want {
+			t.Errorf("%q: lexicon=%v want %v", line, got, want)
+		}
+	}
+}
