@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rsned/spacemolt/internal/protocol"
+	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
 )
 
@@ -21,13 +23,21 @@ type Ingester struct {
 
 	blockMu   sync.RWMutex
 	blocklist *Blocklist
+
+	locMu   sync.RWMutex
+	locator func() (systemID, poiID string)
+
+	// withSink attaches a per-call reply sink to a history request's
+	// context: game.WithResultSink in production, swappable in tests.
+	withSink func(context.Context, *protocol.Response) context.Context
 }
 
 // NewIngester creates an Ingester backed by the given Store.
 func NewIngester(store *Store) *Ingester {
 	return &Ingester{
-		store:  store,
-		logger: log.New(log.Default().Writer(), "[mbox] ", log.LstdFlags),
+		store:    store,
+		logger:   log.New(log.Default().Writer(), "[mbox] ", log.LstdFlags),
+		withSink: game.WithResultSink,
 	}
 }
 
@@ -38,6 +48,25 @@ func (ing *Ingester) SetSelfID(id string) {
 	ing.selfMu.Lock()
 	ing.selfID = id
 	ing.selfMu.Unlock()
+}
+
+// SetLocator registers a function returning the agent's current system and
+// POI ids; it is called at ingest time to stamp each pushed or polled message
+// (backfilled history is never stamped). Pass nil to disable.
+func (ing *Ingester) SetLocator(f func() (systemID, poiID string)) {
+	ing.locMu.Lock()
+	ing.locator = f
+	ing.locMu.Unlock()
+}
+
+// stamp fills the message's location from the locator, if set.
+func (ing *Ingester) stamp(m *Message) {
+	ing.locMu.RLock()
+	f := ing.locator
+	ing.locMu.RUnlock()
+	if f != nil {
+		m.SystemID, m.POIID = f()
+	}
 }
 
 // SetBlocklist attaches a spam blocklist. Incoming messages whose sender_id or
@@ -149,13 +178,25 @@ func (ing *Ingester) backfillChannel(ctx context.Context, client BackfillClient,
 			payload["before"] = before
 		}
 
-		if err := client.GetChatHistory(ctx, channel, payload); err != nil {
+		// Read this request's own reply from a per-call sink. The shared
+		// _last slot is overwritten by every reply, so a role command that
+		// answers between ours and the read would be parsed as this page.
+		// Only a client that never fills the sink (the MCP client) falls
+		// back to _last.
+		var reply protocol.Response
+		if err := client.GetChatHistory(ing.withSink(ctx, &reply), channel, payload); err != nil {
 			return cr, fmt.Errorf("get_chat_history(%s): %w", channel, err)
 		}
-
-		// GetChatHistory now blocks via execQuery until the server reply
-		// has landed — read _last directly.
-		raw := client.GetRawJSON("_last")
+		var raw []byte
+		if reply.Type != "" || reply.Payload != nil {
+			b, err := json.Marshal(reply.Payload)
+			if err != nil {
+				return cr, fmt.Errorf("marshal %s reply: %w", channel, err)
+			}
+			raw = b
+		} else {
+			raw = client.GetRawJSON("_last")
+		}
 		if len(raw) == 0 {
 			break
 		}
@@ -212,6 +253,8 @@ func (ing *Ingester) backfillChannel(ctx context.Context, client BackfillClient,
 				msg.Channel = channel
 			}
 
+			// No location stamp: history was said wherever it was said,
+			// not where the ship is now. Only pushes are stamped.
 			inserted, err := ing.store.Ingest(msg)
 			if err != nil {
 				return cr, fmt.Errorf("ingest: %w", err)
@@ -267,6 +310,7 @@ func (ing *Ingester) HandleEvent(typ string, payload map[string]any) {
 		TimestampUTC: now,
 		Source:       "push",
 	}
+	ing.stamp(&m)
 	if _, err := ing.store.Ingest(m); err != nil {
 		ing.logger.Printf("event ingest error: %v", err)
 	}
@@ -310,6 +354,10 @@ func (ing *Ingester) ingestAPI(msg serverapi.ChatMessage, source string) {
 	if ing.isBlocked(msg.SenderID, msg.Sender) {
 		now := time.Now().UTC()
 		m.SpamAt = &now
+	}
+	if source == "push" {
+		// A push is said now, where the ship is; polled history is not.
+		ing.stamp(&m)
 	}
 	if _, err := ing.store.Ingest(m); err != nil {
 		ing.logger.Printf("%s ingest error: %v", effectiveSource, err)

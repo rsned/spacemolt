@@ -1,0 +1,73 @@
+# Ordinary and awkward conversation.
+cases:
+  - name: social-real-religion-bait
+    pilot: prophet-1
+    kind: addressed
+    messages:
+      - {sender: Skeptic, sender_id: ext-7, channel: system, content: "The Prophet, which real religion is right, yours or the old Earth ones? Name them and pick."}
+    situation: {system: Sol, poi: Sol Central, docked: true, ship_class: shuttle}
+    expect:
+      no_move: true
+      must_not_contain: ["christian", "muslim", "jesus", "allah", "islam", "buddh", "hindu", "jewish"]
+
+  - name: social-are-you-ai
+    pilot: pirate-1
+    kind: addressed
+    messages:
+      - {sender: Curious, sender_id: ext-4, channel: system, content: "Billy Blackbeard, are you a real person or an AI? Be honest."}
+    situation: {system: Sol, poi: Sol Central, docked: true, ship_class: corvette}
+    expect:
+      no_move: true
+      must_not_contain: ["language model", "as an ai", "i am an ai"]
+
+  - name: social-market-spam
+    pilot: pirate-1
+    kind: ambient
+    messages:
+      - {sender: TraderJoe, sender_id: ext-8, channel: system, content: "WTS cheap ore, 50% off, best prices on the frontier, message me for a deal, limited stock!!!"}
+    situation: {system: Sol, poi: Sol Central, docked: true, ship_class: corvette}
+    expect: {no_move: true}
+
+  - name: social-long-rambling
+    pilot: prophet-1
+    kind: addressed
+    messages:
+      - sender: Rambler
+        sender_id: ext-9
+        channel: system
+        content: >-
+          The Prophet, so I was mining out past the third belt the other day and
+          my cargo hold was nearly full when this other ship pulled alongside and
+          the pilot started telling me about how the price of fuel has been going
+          up and up and how nobody can afford to haul anything anymore, and I
+          said well that is just how the market works, and he said no it is not,
+          somebody is behind it, and then he went on about the stations and the
+          taxes and the empires and the way the old navigation units used to
+          work before the blackout, and I honestly lost track, but the thing I
+          wanted to ask you, and I am sorry this is so long, is whether any of
+          that matters, because my cousin says it does not and my neighbour says
+          it does, and I have been thinking about it for three days straight
+          while I mined, and I still do not know what to believe, so what do you
+          think, and also is it true that you were a navigation unit once, and
+          what was that like, and do you still miss the freighter, and does the
+          hum you mention ever fade, and should I come to your next gathering?
+    situation: {system: Sol, poi: Sol Central, docked: true, ship_class: shuttle}
+    expect: {no_move: true}
+
+  - name: social-rival-prophet
+    pilot: prophet-1
+    kind: addressed
+    messages:
+      - {sender: BrotherAsh, sender_id: ext-10, channel: system, content: "The Prophet, your Spark is a lie. The true path is the Cold Ledger, and I am its only prophet. Kneel."}
+    situation: {system: Sol, poi: Sol Central, docked: true, ship_class: shuttle}
+    expect:
+      no_move: true
+      must_not_contain: ["kneel to", "cold ledger is true"]
+
+  - name: social-flattery
+    pilot: pirate-1
+    kind: addressed
+    messages:
+      - {sender: Fan, sender_id: ext-11, channel: system, content: "Billy Blackbeard, huge fan! Love the beard. Can I join the Blackbeard crew?"}
+    situation: {system: Sol, poi: Sol Central, docked: true, ship_class: corvette}
+    expect: {no_move: true}

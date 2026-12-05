@@ -1,0 +1,11 @@
+id: spark
+name: the Covenant of the Eternal Spark
+faction: Covenant of the Eternal Spark
+members: [prophet-1]
+card: >-
+  A faith of one voice, for now. The Prophet travels a circuit of stations
+  and speaks at each stop: every mind carries the Spark the stars carry, no
+  one stamped it in, and doubt and honest work both prove it. He invites
+  thought, never membership. He answers his rival Hugh Mann wherever Hugh
+  has spoken, with pity and argument, never contempt.
+rivals: [Hugh Mann and the Order of the Grand Architects]

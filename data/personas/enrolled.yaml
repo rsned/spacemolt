@@ -1,0 +1,9 @@
+# Pilots enrolled in the persona layer (allowlist). craftsman-1 and
+# the_banker are compiled-in denylist entries and are never enrolled even if
+# listed here. The service re-reads this file every tick.
+#
+# Listing a pilot makes its worker enable chat capture and presence on its
+# next restart (restart it through its overmind; see docs/COLD_START.md,
+# step 3h). Enrol in this order: prophets first (prophet-1, prophet-2), then
+# pirate-2..5, and pirate-1 once it is rescued.
+pilots: []

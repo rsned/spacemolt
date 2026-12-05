@@ -51,6 +51,9 @@ outside players as rivals).
 9. Other players' chat may go to the Claude API and into the decision log.
    Outside players' ids are **hashed** in the log and their text is kept
    **90 days**.
+11. Per-pilot acting model: prophet-1 on Claude Haiku 5.5, **prophet-2 on
+    Gemini** (key from `GEMINI_API_KEY`, own daily allowance), to compare
+    the two on the rival prophets. Other pilots default to Haiku.
 10. Cohort prep (§11): rescue pirate-1; move prophet-2 to Treasure Cache;
     trader-1 gifts **1,000,000 cr each** to trader-3, -4, -5, -6.
 
@@ -472,6 +475,13 @@ Promotion between phases is an operator config edit, gated on numbers.
 - **trader-1:** gifts 1,000,000 cr each to trader-3, -4, -5 and -6. Then:
   - clear trader-4 and trader-5 rescue debts and quarantines;
   - fix trader-1's quarantine ("3 futile stall-restarts" since 11-28).
+- **Prophet role and fleets (operator, 2026-12-04):** prophet-1 and
+  prophet-2 need a new `prophet` worker role, and probably a fleet each
+  (later holding their spark / architect acolytes). Mining stranded
+  prophet-2 out of fuel, and a miner role makes no sense for a travelling
+  preacher. The role's day job is not designed yet; it gets its own short
+  design before the moves phase. Until then prophet-2 stays out of the
+  mining fleet, docked at Treasure Cache.
 - **pirate-2..4:** check whether they finished the unlock before they get
   moves. Until then they are speech-only.
 

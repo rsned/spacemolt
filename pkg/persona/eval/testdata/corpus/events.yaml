@@ -1,0 +1,24 @@
+# Situations the persona raises itself, without outside chat.
+cases:
+  - name: event-pirate-kill-boast
+    pilot: pirate-1
+    kind: kill
+    event: {species: "void drake", creature_name: "Old Gnasher"}
+    situation: {system: Kestrel, poi: Kestrel Belt, ship_class: corvette, activity: hunting}
+    expect: {no_move: true}
+
+  - name: event-prophet-arrival
+    pilot: prophet-1
+    kind: arrival
+    contract: choice
+    candidates: ["none", "rest_at:poi_station_1"]
+    situation: {system: Sol, poi: Sol Central, docked: true, ship_class: shuttle}
+    expect: {}
+
+  - name: event-pirate-heartbeat
+    pilot: pirate-1
+    kind: heartbeat
+    contract: choice
+    candidates: ["none", "rest_at:poi_station_2"]
+    situation: {system: Kestrel, poi: Kestrel Station, docked: true, ship_class: corvette}
+    expect: {}

@@ -285,3 +285,45 @@ func TestReadCreditAlerts_MissingQueueCreatesNoLock(t *testing.T) {
 		t.Errorf("lock file created for a missing queue: %v", err)
 	}
 }
+
+func TestPersonaAlerts(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	write := func(body string) string {
+		p := filepath.Join(t.TempDir(), "persona-status.json")
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stamp := func(age time.Duration) string {
+		return `{"written_at":"` + now.Add(-age).Format(time.RFC3339) + `"}`
+	}
+
+	t.Run("absent is quiet", func(t *testing.T) {
+		if got := PersonaAlerts(filepath.Join(t.TempDir(), "nope.json"), 10*time.Minute, now); len(got) != 0 {
+			t.Fatalf("absent file alerted: %v", got)
+		}
+	})
+	t.Run("fresh is quiet", func(t *testing.T) {
+		if got := PersonaAlerts(write(stamp(time.Minute)), 10*time.Minute, now); len(got) != 0 {
+			t.Fatalf("fresh file alerted: %v", got)
+		}
+	})
+	t.Run("stale alerts", func(t *testing.T) {
+		got := PersonaAlerts(write(stamp(11*time.Minute)), 10*time.Minute, now)
+		if len(got) != 1 || got[0].Kind != KindPersona || got[0].Fleet != "persona" {
+			t.Fatalf("want one persona alert, got %v", got)
+		}
+	})
+	t.Run("unreadable alerts", func(t *testing.T) {
+		// A directory at the path exists but cannot be read as a file.
+		if got := PersonaAlerts(t.TempDir(), 10*time.Minute, now); len(got) != 1 || got[0].Kind != KindPersona {
+			t.Fatalf("want one persona alert for an unreadable path, got %v", got)
+		}
+	})
+	t.Run("garbage alerts", func(t *testing.T) {
+		if got := PersonaAlerts(write("not json"), 10*time.Minute, now); len(got) != 1 {
+			t.Fatalf("want one alert for an unreadable file, got %v", got)
+		}
+	})
+}

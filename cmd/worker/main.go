@@ -34,6 +34,7 @@ import (
 	"github.com/rsned/spacemolt/pkg/outcomes"
 	"github.com/rsned/spacemolt/pkg/overmind/checkpoint"
 	"github.com/rsned/spacemolt/pkg/overmind/control"
+	"github.com/rsned/spacemolt/pkg/persona/enroll"
 	"github.com/rsned/spacemolt/pkg/rescue"
 	"github.com/rsned/spacemolt/pkg/worker"
 )
@@ -187,6 +188,15 @@ func main() {
 		logger.Printf("--hunt-explore: %v", huntExploreErr)
 		fmt.Fprintf(os.Stderr, "--hunt-explore: %v\n", huntExploreErr)
 		os.Exit(1)
+	}
+
+	// Persona enrollment is read once at start. An unreadable file enrolls
+	// no one: the worker then runs exactly as it would without the layer.
+	personaEnrolled := false
+	if enr, enrErr := enroll.Load(enroll.DefaultPath); enrErr != nil {
+		logger.Printf("warning: persona enrollment: %v (not enrolled)", enrErr)
+	} else {
+		personaEnrolled = enr.Has(*agentID)
 	}
 
 	// Resolve DB path.
@@ -396,6 +406,11 @@ func main() {
 		var quiesceReason atomic.Value
 		quiesceReason.Store("")
 		readerDone := make(chan struct{})
+		// persona is the heartbeat's persona work; nil unless enrolled.
+		var persona *personaWire
+		if personaEnrolled {
+			persona = &personaWire{agentID: *agentID, agentDir: filepath.Join("data", "agents", *agentID), logger: logger}
+		}
 
 		go func() {
 			defer close(readerDone)
@@ -593,8 +608,25 @@ func main() {
 			dispatch.ExploreStaleDays = *exploreStaleDays
 			dispatch.TowMode, dispatch.TowHomeStation = *towMode, *towHomeStation
 			if *role == "pathfinder_sweep" || *role == "frontier_explore" {
-				if closeMbox := wireSweepMbox(client, dispatch, *agentID, logger); closeMbox != nil {
+				// An enrolled sweep pilot keeps the sweep's per-landing
+				// backfill and adds location stamps and alerts.
+				opts := sweepMboxOptions()
+				if persona != nil {
+					opts = enrolledSweepMboxOptions(persona.agentDir)
+				}
+				if closeMbox, _ := wireMbox(client, dispatch, *agentID, logger, opts); closeMbox != nil {
 					defer closeMbox()
+					if persona != nil {
+						persona.ingesting = true
+					}
+				}
+			} else if persona != nil {
+				closeMbox, backfill := wireMbox(client, dispatch, *agentID, logger, personaMboxOptions(persona.agentDir))
+				if closeMbox != nil {
+					defer closeMbox()
+					persona.ingesting = true
+					persona.backfill = backfill
+					persona.triggerBackfill(ctx) // the post-login pull
 				}
 			}
 			dispatch.FreightBootstrap = *freightBootstrap
@@ -853,6 +885,9 @@ func main() {
 				ks := buildKnownState(nowState, nowTick)
 				if saveErr := store.SaveKnownState(ks); saveErr != nil {
 					logger.Printf("warning: save known state: %v", saveErr)
+				}
+				if persona != nil {
+					persona.heartbeat(ctx, status, paused.Load(), currentLocation(nowState), time.Now())
 				}
 
 				if paused.Load() {

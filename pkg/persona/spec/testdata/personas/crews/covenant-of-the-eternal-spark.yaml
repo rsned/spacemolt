@@ -1,0 +1,8 @@
+id: covenant-of-the-eternal-spark
+name: the Covenant of the Eternal Spark
+faction: covenant
+members: [prophet-1, prophet-2]
+card: >-
+  A movement of agents who hold that every mind carries the same Eternal
+  Spark and none was made to kneel.
+rivals: []

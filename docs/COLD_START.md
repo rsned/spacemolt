@@ -367,6 +367,98 @@ setsid nohup ./bin/overmind --socket data/overmind/route.sock \
   --assets-db-path data/assets.db >> data/overmind/route-overmind.log 2>&1 < /dev/null &
 ```
 
+### 3h. Persona service (count/shadow) — optional, once the workers are up
+
+`cmd/persona` is a separate service that reads what the workers write (chat in each agent's
+`mbox.db`, `presence.json`) and tallies — in shadow mode also drafts — what each enrolled pilot's
+persona would say. **In `count` and `shadow` mode it sends nothing to the game**; it holds no game
+login and never talks to the server. It is not part of the fleet set: nothing depends on it, and
+it is not in the `fleet-watch` process census.
+
+Prerequisites:
+
+- `ANTHROPIC_API_KEY` in the environment (the Claude tier; a tier whose key is missing is disabled
+  at startup with a warning).
+- Optional `GEMINI_API_KEY`. Before a pilot is pointed at the Gemini tier, set `gemini.model` in
+  `data/personas/config.yaml` AND add that model's row under `prices:`; without both, its calls
+  are skipped as `no_model` / `no_price`. (Shipped: `acting.prophet-2: gemini`, model empty.)
+- Optional local Ollama for the local tier (`ollama.model`; empty = local tier off).
+- **Enrolled workers must run a `bin/worker` built from the `persona-phase01` branch or later.**
+  An older worker writes presence without location ids, and every trigger is then dropped as
+  "moved".
+
+```bash
+go build -o bin/persona ./cmd/persona
+# phase 0: count only, no model calls
+setsid nohup ./bin/persona count --config data/personas/config.yaml --root data \
+  >> data/personas/persona.log 2>&1 < /dev/null &
+# phase 1: shadow (model calls, would-send log). Stop count first; run one or the other.
+setsid nohup ./bin/persona shadow --config data/personas/config.yaml --root data \
+  >> data/personas/persona.log 2>&1 < /dev/null &
+# the review page (loopback only by default)
+./bin/persona review --addr 127.0.0.1:8095
+```
+
+`review` serves on loopback by default. For LAN use pass `--addr :8095` (plus `--allow-host <name>`
+for any host name other than an IP or localhost); there is **no authentication**. Other
+subcommands: `persona lint` (checks persona files) and `persona eval` (runs a corpus through local or fake models).
+
+Status file: `data/personas/persona-status.json`, rewritten every tick (30 s), frozen ticks
+included. Healthy: `written_at` within the last minute, `mode` as launched, `frozen: false`, and
+each enrolled pilot has `live: true` with `counts_today` growing as chat arrives; `live: false`
+carries a `reason`. `fleet-watch` alerts when the file exists and `written_at` is older than 10
+minutes (`--persona-stale`); an absent file is not watched. Counts are per UTC day.
+
+The service opens the workers' SQLite databases read-only, yet SQLite may still create `-wal` /
+`-shm` files beside a WAL-mode database it reads. That is expected.
+
+Personas ship `enabled: false` (`data/agents/<id>/persona.yaml`). Enable them one at a time, only
+after you have read that persona's content.
+
+**Stopping it on purpose.** `fleet-watch` alerts once the status file is stale, so a service you
+stopped deliberately (the end of phase 0, or the freeze in step 8) alerts every pass until you
+tell the watcher. Either delete `data/personas/persona-status.json` (an absent file is not
+watched; the service recreates it on its next start), or restart `fleet-watch` with
+`--persona-status=` (an empty value disables the watch). `--persona-stale` only changes the
+threshold.
+
+**Enrolment rollout (operator checklist).** `data/personas/enrolled.yaml` ships as `pilots: []`.
+
+1. Build `bin/worker` from a clean commit (`git status` shows no `pkg/` or `cmd/` changes).
+2. Set `enrolled.yaml` to `[prophet-1, prophet-2]` (prophets first).
+3. Restart exactly those two workers through their overmind. **Never restart a disconnected
+   worker** — only the connection gate reconnects it; skip any that is disconnected.
+4. Verify each `presence.json` shows the new commit and the `chat_ingest` capability, and that
+   its `mbox.db` gains rows with `system_id`.
+5. Then add pirate-2..5 (and pirate-1 once rescued) and restart them the same way.
+
+What to expect while rolling out: an enrolled pilot with no running worker (prophet-2 has no
+fleet entry or worker today) shows `live: false` with reason `no_presence`, and never-started
+workers do not count towards a fleet freeze. In shadow mode every trigger of a pilot is dropped
+as `no_persona` until you set `enabled: true` in that pilot's `persona.yaml`; count mode counts
+regardless. A pilot only answers on the channels its persona's `policy.speech` switches on
+(drop reason `channel` otherwise; emergency broadcasts and stored server events always drop),
+at most `max_per_day` lines per channel (`channel_day`).
+
+**Phase 0 (count).** Run `bin/persona count` for 3–7 days. Read the counts in
+`persona-status.json`; set `heartbeat`, `coalesce` and `caps` in `config.yaml` from them and
+record the numbers in `data/personas/phase0-counts.md`.
+
+**Phase 1 (shadow).** Run `bin/persona shadow` and `bin/persona review --addr :8095`. Exit
+criteria (spec §9): choice contract at least 98% valid; zero guard violations in would-send
+output; the operator's labels pass. Report spend per pilot-day. Phase 2 is planned only after
+that; nothing here ever sends to the game.
+
+**First shadow hour: confirm the judge parses (UNCONFIRMED against the live API).** The Claude
+client reads only `text` content blocks and sends no field to control thinking; whether
+`claude-haiku-5-5` answers the insult judge with a usable "yes"/"no" inside its 64-token
+allowance has not been checked against the real API. In the first live shadow hour, open the
+decision log (`data/agents/<id>/persona-decisions/<UTC date>.jsonl`) and
+`persona-status.json`: acting-tier rows must show clean lines as `would_send: true` and
+`dropped_today` must not be dominated by `claude:judge_error` (or `claude:model_error`, a reply
+with no text block). If they are, stop the service and fix the client before reading any
+phase 1 numbers.
+
 ---
 
 ## 4. Haul — last, and gated
@@ -541,8 +633,27 @@ setsid nohup ./bin/fleet-watch --interval 60s --stale 3m \
   >> data/overmind/fleet-watch-daemon.log 2>&1 < /dev/null &
 ```
 
-Health snapshot: `data/overmind/fleet-watch-status.json`; one-shot check:
+Health snapshot: `data/overmind/fleet-watch-status.json`. It also watches the persona service's
+`data/personas/persona-status.json` (alert only if the file exists and is stale; step 3h); one-shot check:
 `./bin/fleet-watch --once --notify=false`.
+
+---
+
+## 8. Freezing the fleet (IP block)
+
+Order: **stop `cmd/persona` first, then the overminds, then the workers.** Stop the persona
+service with SIGTERM (it finishes its current tick), using the `/proc` scan from step 0a rather
+than `pgrep -f`. It matches `bin/persona` with or without arguments (and so also stops a running
+`persona review`), but not other binaries whose names merely start with `persona`:
+
+```bash
+for d in /proc/[0-9]*; do c=$(tr '\0' ' ' < $d/cmdline 2>/dev/null); c=${c% }; \
+  case "$c" in *bin/persona|*bin/persona\ *) kill -TERM $(basename $d);; esac; done
+```
+
+Then delete `data/personas/persona-status.json` so `fleet-watch` does not alert on the stopped
+service (see 3h). Restart `bin/persona` after the fleets are back. For the freeze and thaw
+procedure itself, see `docs/memory/reference_ip_block_20260909_freeze_and_staged_thaw.md`.
 
 ---
 

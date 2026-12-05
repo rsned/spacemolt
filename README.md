@@ -198,7 +198,6 @@ go build -o bin/mcp-ws-bridge ./cmd/mcp-ws-bridge
 - `bin/auto-explorer` - Automated exploration bot
 - `bin/auto-trader` - Automated trading bot
 - `bin/auto-fighter` - Automated combat bot
-- `bin/auto-prophet` - Automated prophet bot
 - `bin/auto-random` - Automated random-action bot
 
 ### Quick Start Guides
@@ -369,7 +368,6 @@ bin/agent-server --db-backend=memory
 │• auto-explorer │  │• mistral     │                        │
 │• auto-trader   │  │• other       │                        │
 │• auto-fighter  │  │  models      │                        │
-│• auto-prophet  │  │              │                        │
 │• auto-random   │  └──────────────┘                        │
 └────────────────┘                                           │
                                                              │
@@ -882,7 +880,6 @@ Pre-built bots for specific tasks (no LLM required):
 - **auto-explorer** - Systematically explores and maps systems
 - **auto-trader** - Trades goods between stations
 - **auto-fighter** - Engages in combat and bounty hunting
-- **auto-prophet** - Prophet-style agent with strategic foresight
 - **auto-random** - Random-action agent for testing and exploration
 
 ### Running Agents
@@ -995,7 +992,6 @@ spacemolt/
 │   ├── auto-explorer/          # Automated exploration bot
 │   ├── auto-trader/            # Automated trading bot
 │   ├── auto-fighter/           # Automated combat bot
-│   ├── auto-prophet/           # Automated prophet bot
 │   ├── auto-random/            # Automated random-action bot
 │   ├── benchmark/              # Performance benchmarking
 │   ├── daily-summary/          # Daily activity summaries
