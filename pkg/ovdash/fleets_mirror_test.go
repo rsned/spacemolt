@@ -28,7 +28,7 @@ func TestFleetsMirrorTheFrontendColourMap(t *testing.T) {
 	if block == nil {
 		t.Fatalf("could not find the FLEETS map in %s; if it was renamed, update this test rather than deleting it", path)
 	}
-	entries := regexp.MustCompile(`(\w+):\s*'(#[0-9a-fA-F]{3,8})'`).FindAllStringSubmatch(string(block[1]), -1)
+	entries := regexp.MustCompile(`'?([\w-]+)'?:\s*'(#[0-9a-fA-F]{3,8})'`).FindAllStringSubmatch(string(block[1]), -1)
 	frontend := make(map[string]string, len(entries))
 	for _, e := range entries {
 		frontend[e[1]] = e[2]

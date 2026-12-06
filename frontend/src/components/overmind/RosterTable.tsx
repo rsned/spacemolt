@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { FLEETS } from '../../lib/useFleetStream';
 import { useRoster, type RosterRow } from '../../lib/useRoster';
 
@@ -11,7 +11,7 @@ const UNLOCKS: Array<[string, string]> = [
   ['stronghold_access', 'St'],
 ];
 
-type SortKey = 'agent' | 'fleet' | 'credits' | 'ship' | 'hull' | 'fuel' | 'cargo';
+type SortKey = 'agent' | 'role' | 'credits' | 'ship' | 'hull' | 'fuel' | 'cargo';
 
 function Bar({ value, max, color }: { value: number; max: number; color: string }) {
   const pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
@@ -64,11 +64,77 @@ function UnlockPips({ row }: { row: RosterRow }) {
   );
 }
 
+/** Section key for agents the fleets do not list. Sorts after every fleet. */
+const NO_FLEET = '(no fleet)';
+const EXPANDED_KEY = 'overmind.roster.expanded';
+const LOW = 0.25;
+
+function loadExpanded(): Set<string> {
+  try {
+    const raw = localStorage.getItem(EXPANDED_KEY);
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+interface FleetGroup {
+  fleet: string;
+  rows: RosterRow[];
+  credits: number;
+  lowFuel: number;
+  lowHull: number;
+  stale: number;
+}
+
+/** Splits already-sorted rows into fleet sections, keeping row order inside each. */
+function groupByFleet(rows: RosterRow[]): FleetGroup[] {
+  const groups = new Map<string, FleetGroup>();
+  for (const r of rows) {
+    const fleet = r.fleet || NO_FLEET;
+    let g = groups.get(fleet);
+    if (!g) {
+      g = { fleet, rows: [], credits: 0, lowFuel: 0, lowHull: 0, stale: 0 };
+      groups.set(fleet, g);
+    }
+    g.rows.push(r);
+    g.credits += r.credits;
+    if (r.stale) {
+      g.stale++; // an old capture's fuel and hull are not worth flagging
+    } else if (r.ship) {
+      if (r.ship.fuel_max > 0 && r.ship.fuel_current / r.ship.fuel_max < LOW) g.lowFuel++;
+      if (r.ship.hull_max > 0 && r.ship.hull_current / r.ship.hull_max < LOW) g.lowHull++;
+    }
+  }
+  return [...groups.values()].sort((a, b) => {
+    if ((a.fleet === NO_FLEET) !== (b.fleet === NO_FLEET)) return a.fleet === NO_FLEET ? 1 : -1;
+    return a.fleet < b.fleet ? -1 : 1;
+  });
+}
+
+function compactCredits(n: number): string {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
+  return `${Math.round(n)}`;
+}
+
+const COLUMNS = 9;
+
 export function RosterTable({ onSelect }: { onSelect: (agentId: string) => void }) {
   const { data, error, loading } = useRoster();
   const [query, setQuery] = useState('');
   const [showStale, setShowStale] = useState(true);
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'agent', desc: false });
+  const [expanded, setExpanded] = useState<Set<string>>(loadExpanded);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...expanded]));
+    } catch {
+      // Private window or blocked storage: the sections still work, they just reset on reload.
+    }
+  }, [expanded]);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -76,7 +142,7 @@ export function RosterTable({ onSelect }: { onSelect: (agentId: string) => void 
     const filtered = data.filter((r) => {
       if (!showStale && r.stale) return false;
       if (!q) return true;
-      return (r.agent_id + ' ' + r.username + ' ' + (r.fleet ?? '') + ' ' + (r.ship?.class_name ?? ''))
+      return (r.agent_id + ' ' + r.username + ' ' + (r.fleet ?? '') + ' ' + (r.role ?? '') + ' ' + (r.ship?.class_name ?? ''))
         .toLowerCase().includes(q);
     });
     const dir = sort.desc ? -1 : 1;
@@ -85,7 +151,7 @@ export function RosterTable({ onSelect }: { onSelect: (agentId: string) => void 
     // ranks higher instead of falling straight through to the name tiebreak.
     const val = (r: RosterRow): Array<string | number> => {
       switch (sort.key) {
-        case 'fleet': return [r.fleet ?? '~']; // unfleeted sorts last
+        case 'role': return [r.role || '~']; // no role sorts last
         case 'credits': return [r.credits];
         case 'ship': return [r.ship?.class_name ?? '~'];
         case 'hull': return r.ship && r.ship.hull_max > 0
@@ -105,6 +171,16 @@ export function RosterTable({ onSelect }: { onSelect: (agentId: string) => void 
       return a.agent_id < b.agent_id ? -1 : 1;
     });
   }, [data, query, showStale, sort]);
+
+  const groups = useMemo(() => groupByFleet(rows), [rows]);
+  // A filter is a search: every section with a match opens, the rest are gone.
+  const filtering = query.trim() !== '';
+  const isOpen = (fleet: string) => filtering || expanded.has(fleet);
+  const toggle = (fleet: string) => setExpanded((prev) => {
+    const next = new Set(prev);
+    if (!next.delete(fleet)) next.add(fleet);
+    return next;
+  });
 
   const header = (key: SortKey, label: string, extra = '') => (
     <th
@@ -129,7 +205,7 @@ export function RosterTable({ onSelect }: { onSelect: (agentId: string) => void 
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filter by agent, fleet, or hull"
+          placeholder="Filter by agent, fleet, role, or hull"
           className="bg-[#11100c] border border-[#2a2618] rounded-sm px-2 py-1 text-sm w-64
             placeholder:text-[#5a5545] focus:outline-none focus:border-[#d4a017]"
         />
@@ -137,8 +213,18 @@ export function RosterTable({ onSelect }: { onSelect: (agentId: string) => void 
           <input type="checkbox" checked={showStale} onChange={(e) => setShowStale(e.target.checked)} />
           stale ({staleCount})
         </label>
+        <button type="button" disabled={filtering}
+          onClick={() => setExpanded(new Set(groups.map((g) => g.fleet)))}
+          className="text-[13px] uppercase tracking-widest text-[#8a8570] hover:text-[#d8d3c0] disabled:opacity-40 disabled:hover:text-[#8a8570]">
+          expand all
+        </button>
+        <button type="button" disabled={filtering}
+          onClick={() => setExpanded(new Set())}
+          className="text-[13px] uppercase tracking-widest text-[#8a8570] hover:text-[#d8d3c0] disabled:opacity-40 disabled:hover:text-[#8a8570]">
+          collapse all
+        </button>
         <span className="ml-auto text-[13px] uppercase tracking-widest text-[#8a8570]">
-          {rows.length} of {data.length} agents
+          {rows.length} of {data.length} agents · {groups.length} fleets
         </span>
       </div>
       <div className="flex-1 overflow-auto">
@@ -146,7 +232,7 @@ export function RosterTable({ onSelect }: { onSelect: (agentId: string) => void 
           <thead className="sticky top-0 bg-[#0a0a08] z-10">
             <tr className="border-b border-[#2a2618]">
               {header('agent', 'agent')}
-              {header('fleet', 'fleet')}
+              {header('role', 'role')}
               {header('credits', 'credits', 'text-right')}
               {header('ship', 'ship')}
               {header('hull', 'hull')}
@@ -157,42 +243,66 @@ export function RosterTable({ onSelect }: { onSelect: (agentId: string) => void 
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => {
-              const color = r.fleet ? FLEETS[r.fleet] ?? '#d8d3c0' : '#8a8570';
+            {groups.map((g) => {
+              const color = FLEETS[g.fleet] ?? (g.fleet === NO_FLEET ? '#8a8570' : '#d8d3c0');
+              const open = isOpen(g.fleet);
+              const flags = [
+                g.lowFuel ? `${g.lowFuel} low fuel` : '',
+                g.lowHull ? `${g.lowHull} low hull` : '',
+                g.stale ? `${g.stale} stale` : '',
+              ].filter(Boolean);
               return (
-                <tr key={r.player_id}
-                  onClick={() => onSelect(r.agent_id || r.player_id)}
-                  className={`border-b border-[#1a1812] cursor-pointer hover:bg-[#11100c] ${r.stale ? 'opacity-40' : ''}`}>
-                  <td className="px-2 py-1 font-bold whitespace-nowrap" style={{ color }}>
-                    {r.agent_id || r.username}
-                  </td>
-                  <td className="px-2 py-1">
-                    {r.fleet
-                      ? <span className="px-1.5 text-[12px] uppercase tracking-widest border rounded-sm" style={{ color, borderColor: color }}>{r.fleet}</span>
-                      : <span className="text-[#5a5545]">—</span>}
-                  </td>
-                  <td className="px-2 py-1 text-right tabular-nums">{Math.round(r.credits).toLocaleString()}</td>
-                  <td className="px-2 py-1 whitespace-nowrap text-[#8a8570]">{r.ship?.class_name ?? '—'}</td>
-                  <td className="px-2 py-1 whitespace-nowrap tabular-nums">
-                    {r.ship && r.ship.hull_max > 0 && <>
-                      <Bar value={r.ship.hull_current} max={r.ship.hull_max} color={barColor(r.ship.hull_current, r.ship.hull_max)} />
-                      {r.ship.hull_current}/{r.ship.hull_max}
-                    </>}
-                  </td>
-                  <td className="px-2 py-1 whitespace-nowrap tabular-nums">
-                    {r.ship && r.ship.fuel_max > 0 && <>
-                      <Bar value={r.ship.fuel_current} max={r.ship.fuel_max} color={barColor(r.ship.fuel_current, r.ship.fuel_max)} />
-                      {r.ship.fuel_current}/{r.ship.fuel_max}
-                    </>}
-                  </td>
-                  <td className="px-2 py-1 whitespace-nowrap tabular-nums">
-                    {r.ship ? `${r.ship.cargo_used}${r.ship.cargo_capacity ? `/${r.ship.cargo_capacity}` : ''}` : ''}
-                  </td>
-                  <td className="px-2 py-1"><UnlockPips row={r} /></td>
-                  <td className="px-2 py-1 text-right text-[#8a8570] tabular-nums">{captureAge(r.captured_at)}</td>
-                </tr>
+                <Fragment key={g.fleet}>
+                  <tr className="border-b border-[#2a2618] bg-[#11100c]">
+                    <td colSpan={COLUMNS} className="p-0">
+                      <button type="button" aria-expanded={open} disabled={filtering}
+                        onClick={() => toggle(g.fleet)}
+                        className="w-full flex items-baseline gap-4 px-2 py-1.5 text-left hover:bg-[#1a1812] disabled:cursor-default">
+                        <span className="w-3 text-[#8a8570]">{open ? '▾' : '▸'}</span>
+                        <span className="w-36 font-bold uppercase tracking-widest truncate" style={{ color }}>{g.fleet}</span>
+                        <span className="w-24 text-[#8a8570] tabular-nums">{g.rows.length} agent{g.rows.length === 1 ? '' : 's'}</span>
+                        <span className="w-24 text-right tabular-nums">{compactCredits(g.credits)} cr</span>
+                        {flags.length > 0
+                          ? <span className="text-[#d4a017]">⚠ {flags.join(' · ')}</span>
+                          : <span className="text-[#5a5545]">✓</span>}
+                      </button>
+                    </td>
+                  </tr>
+                  {open && g.rows.map((r) => (
+                    <tr key={r.player_id}
+                      onClick={() => onSelect(r.agent_id || r.player_id)}
+                      className={`border-b border-[#1a1812] cursor-pointer hover:bg-[#11100c] ${r.stale ? 'opacity-40' : ''}`}>
+                      <td className="pl-9 pr-2 py-1 font-bold whitespace-nowrap" style={{ color }}>
+                        {r.agent_id || r.username}
+                      </td>
+                      <td className="px-2 py-1 whitespace-nowrap text-[#8a8570]">{r.role || '—'}</td>
+                      <td className="px-2 py-1 text-right tabular-nums">{Math.round(r.credits).toLocaleString()}</td>
+                      <td className="px-2 py-1 whitespace-nowrap text-[#8a8570]">{r.ship?.class_name ?? '—'}</td>
+                      <td className="px-2 py-1 whitespace-nowrap tabular-nums">
+                        {r.ship && r.ship.hull_max > 0 && <>
+                          <Bar value={r.ship.hull_current} max={r.ship.hull_max} color={barColor(r.ship.hull_current, r.ship.hull_max)} />
+                          {r.ship.hull_current}/{r.ship.hull_max}
+                        </>}
+                      </td>
+                      <td className="px-2 py-1 whitespace-nowrap tabular-nums">
+                        {r.ship && r.ship.fuel_max > 0 && <>
+                          <Bar value={r.ship.fuel_current} max={r.ship.fuel_max} color={barColor(r.ship.fuel_current, r.ship.fuel_max)} />
+                          {r.ship.fuel_current}/{r.ship.fuel_max}
+                        </>}
+                      </td>
+                      <td className="px-2 py-1 whitespace-nowrap tabular-nums">
+                        {r.ship ? `${r.ship.cargo_used}${r.ship.cargo_capacity ? `/${r.ship.cargo_capacity}` : ''}` : ''}
+                      </td>
+                      <td className="px-2 py-1"><UnlockPips row={r} /></td>
+                      <td className="px-2 py-1 text-right text-[#8a8570] tabular-nums">{captureAge(r.captured_at)}</td>
+                    </tr>
+                  ))}
+                </Fragment>
               );
             })}
+            {groups.length === 0 && (
+              <tr><td colSpan={COLUMNS} className="px-2 py-6 text-center text-[#8a8570]">No agents match.</td></tr>
+            )}
           </tbody>
         </table>
       </div>

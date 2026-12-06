@@ -40,6 +40,13 @@ var Fleets = []FleetDef{
 	{File: "shuttle", Label: "shuttle", Color: "#f472b6", Socket: "shuttle.sock"},
 	// mining: the unlock campaign's graduation destination, created 2026-08-21.
 	{File: "mining", Label: "mining", Color: "#a3e635", Socket: "mining.sock"},
+	// Registered 2026-12-06: these four had run for weeks with status files and
+	// sockets but no entry here, so 91 of 276 roster agents (the route truckers,
+	// the CRFT miningbots, the sweep explorers, the banker) showed no fleet.
+	{File: "route", Label: "route", Color: "#2dd4bf", Socket: "route.sock"},
+	{File: "crft-mining", Label: "crft-mining", Color: "#fde047", Socket: "crft-mining.sock"},
+	{File: "sweep", Label: "sweep", Color: "#818cf8", Socket: "sweep.sock"},
+	{File: "banker", Label: "banker", Color: "#cbd5e1", Socket: "banker.sock"},
 }
 
 // NOTE: this list is one of FOUR places a fleet must be registered, and nothing

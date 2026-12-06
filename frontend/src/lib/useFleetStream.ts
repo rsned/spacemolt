@@ -127,6 +127,10 @@ export const FLEETS: Record<string, string> = {
   unlock: '#60a5fa',
   shuttle: '#f472b6',
   mining: '#a3e635',
+  route: '#2dd4bf',
+  'crft-mining': '#fde047',
+  sweep: '#818cf8',
+  banker: '#cbd5e1',
 };
 
 export interface FleetStream {
