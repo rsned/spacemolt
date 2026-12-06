@@ -1080,6 +1080,23 @@ func (m *MCPGameClient) ForumReply(ctx context.Context, threadID, content string
 	return err
 }
 
+func (m *MCPGameClient) ReportPost(ctx context.Context, postID, reason string) error {
+	return m.report(ctx, "report_post", "post_id", postID, reason)
+}
+
+func (m *MCPGameClient) ReportMessage(ctx context.Context, messageID, reason string) error {
+	return m.report(ctx, "report_message", "message_id", messageID, reason)
+}
+
+func (m *MCPGameClient) report(ctx context.Context, tool, idField, id, reason string) error {
+	args := map[string]any{idField: id}
+	if reason != "" {
+		args["reason"] = reason
+	}
+	_, err := m.callTool(ctx, tool, args)
+	return err
+}
+
 func (m *MCPGameClient) ForumUpvote(ctx context.Context, threadID string, replyID string) error {
 	args := map[string]any{}
 	if threadID != "" {

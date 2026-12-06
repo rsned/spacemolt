@@ -3625,6 +3625,14 @@ type ForumEditReplyResponse struct {
 	ReplyID string `json:"reply_id"`
 }
 
+// ReportResponse — report_post, report_message (v0.741). Both fields are
+// always present; a repeat report of the same content returns the first
+// report's id.
+type ReportResponse struct {
+	ReportID string `json:"report_id"`
+	Message  string `json:"message"`
+}
+
 // ForumUpvoteResponse — forum_upvote
 type ForumUpvoteResponse struct {
 	Message  string `json:"message"`

@@ -1607,6 +1607,38 @@ func (c *Client) ForumUpvote(ctx context.Context, threadID string, replyID strin
 	return err
 }
 
+// ReportPost reports an abusive forum thread or reply to the DevTeam.
+// Operator-driven only: no worker or agent decision loop calls it, because a
+// report is a moderation claim made in the account's name. reason is optional
+// (the server caps it at 500 characters) and omitted when empty.
+func (c *Client) ReportPost(ctx context.Context, postID, reason string) error {
+	return c.report(ctx, "report_post", "post_id", postID, reason)
+}
+
+// ReportMessage reports an abusive chat message to the DevTeam; messageID is
+// the id field from get_chat_history or a chat push. Operator-driven only,
+// like ReportPost.
+func (c *Client) ReportMessage(ctx context.Context, messageID, reason string) error {
+	return c.report(ctx, "report_message", "message_id", messageID, reason)
+}
+
+func (c *Client) report(ctx context.Context, cmd, idField, id, reason string) error {
+	payload := map[string]any{idField: id}
+	if reason != "" {
+		payload["reason"] = reason
+	}
+	h, err := c.Submit(ctx, protocol.Message{
+		Type:      cmd,
+		Payload:   payload,
+		Timestamp: time.Now().UnixMilli(),
+	}, WithTerminator(terminateOnActionOrOK), WithTimeout(SleepMedium))
+	if err != nil {
+		return err
+	}
+	_, err = c.await(ctx, h)
+	return err
+}
+
 // ============================================================================
 // Captain's Log
 // ============================================================================

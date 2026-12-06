@@ -3089,8 +3089,7 @@ func (c *Client) handleResponse(resp protocol.Response) {
 		if data, err := json.Marshal(resp.Payload); err == nil {
 			_ = json.Unmarshal(data, &ev)
 		}
-		c.debugLogger.Printf("🚩 FLEET %s: %s (fleet %s, leader %s %s, arena_only=%v)",
-			ev.Action, ev.Message, ev.FleetID, ev.LeaderName, ev.LeaderID, ev.ArenaOnly)
+		c.debugLogger.Printf("🚩 FLEET %s", ev.Summary())
 
 	case protocol.TypeBaseDestroyed:
 		// A base we can see (ours or our faction's) was destroyed. Informational:
@@ -3101,6 +3100,21 @@ func (c *Client) handleResponse(resp protocol.Response) {
 		}
 		c.debugLogger.Printf("💥 BASE DESTROYED: %s (%s) in %s by %s (%s), owner %s",
 			ev.BaseName, ev.BaseID, ev.SystemID, ev.AttackerName, ev.AttackerID, ev.OwnerID)
+
+	case protocol.TypeRefueledBy:
+		// Another player refuelled this ship (a rescue tanker). Take the new
+		// tank level so a stranded worker sees it without a get_status.
+		var ev serverapi.RefueledBy
+		if data, err := json.Marshal(resp.Payload); err == nil {
+			_ = json.Unmarshal(data, &ev)
+		}
+		c.debugLogger.Printf("⛽ REFUELED BY %s: +%.0f fuel, now %.0f/%.0f", ev.SourceUsername, ev.Fuel, ev.FuelNow, ev.FuelMax)
+		if ev.FuelMax > 0 {
+			c.mu.Lock()
+			c.state.Fuel, c.state.MaxFuel = ev.FuelNow, ev.FuelMax
+			c.state.Ship.Fuel, c.state.Ship.MaxFuel = ev.FuelNow, ev.FuelMax
+			c.mu.Unlock()
+		}
 
 	case protocol.TypeStationRepaired:
 		// A wrecked base we can see finished its repairs. Informational, like
@@ -5814,6 +5828,17 @@ func (c *Client) storeRawJSON(resp protocol.Response) {
 			if _, hasBaseID := resp.Payload["base_id"]; hasBaseID {
 				if storeKey == "" {
 					storeKey = "missions"
+				}
+				shouldStore = true
+			}
+		}
+		// Store the faction's posted missions (from faction_list_missions).
+		// Content-based detection: a "missions" array beside "max_posted",
+		// which no other mission list carries (seen live 2026-12-05).
+		if _, hasMissions := resp.Payload["missions"]; hasMissions {
+			if _, hasMaxPosted := resp.Payload["max_posted"]; hasMaxPosted {
+				if storeKey == "" {
+					storeKey = "faction_missions"
 				}
 				shouldStore = true
 			}

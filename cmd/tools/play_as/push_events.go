@@ -54,6 +54,8 @@ func pushEventLines(resp protocol.Response, selfID string) []string {
 		return baseDestroyedLines(resp.Payload)
 	case protocol.TypeStationRepaired:
 		return stationRepairedLines(resp.Payload)
+	case protocol.TypeRefueledBy:
+		return refueledByLines(resp.Payload)
 	case protocol.TypeFleet:
 		return fleetEventLines(resp.Payload)
 	case protocol.TypePirateWarning:
@@ -355,8 +357,14 @@ func fleetEventLines(payload map[string]any) []string {
 	if !decodePush(payload, &ev) {
 		return nil
 	}
-	if ev.Action == "fleet_member_joined" && ev.Message == "" {
-		return []string{"🚩 " + firstNonEmpty(ev.PlayerName, ev.PlayerID) + " joined the fleet"}
+	if ev.Message == "" {
+		who := firstNonEmpty(ev.PlayerName, ev.PlayerID)
+		switch ev.Action {
+		case "fleet_member_joined":
+			return []string{"🚩 " + who + " joined the fleet"}
+		case "fleet_member_left":
+			return []string{"🚩 " + who + " left the fleet"}
+		}
 	}
 	msg := firstNonEmpty(ev.Message, ev.Action+" from "+firstNonEmpty(ev.LeaderName, ev.LeaderID))
 	if ev.FleetID != "" {
@@ -373,6 +381,15 @@ func baseDestroyedLines(payload map[string]any) []string {
 	base := firstNonEmpty(ev.BaseName, ev.BaseID)
 	attacker := firstNonEmpty(ev.AttackerName, ev.AttackerID, "unknown attacker")
 	return []string{fmt.Sprintf("💥 Base %s (%s) destroyed by %s", base, ev.SystemID, attacker)}
+}
+
+func refueledByLines(payload map[string]any) []string {
+	var ev serverapi.RefueledBy
+	if !decodePush(payload, &ev) {
+		return nil
+	}
+	who := firstNonEmpty(ev.SourceUsername, ev.SourcePlayerID)
+	return []string{fmt.Sprintf("⛽ Refuelled by %s: +%.0f fuel, now %.0f/%.0f", who, ev.Fuel, ev.FuelNow, ev.FuelMax)}
 }
 
 func stationRepairedLines(payload map[string]any) []string {
@@ -497,7 +514,7 @@ func pushEventColor(typ string) string {
 		return ansiBrightRed
 	case protocol.TypePirateWarning, protocol.TypePirateDestroyed, protocol.TypePoliceWarning:
 		return ansiMagenta
-	case protocol.TypeSkillLevelUp, protocol.TypeStationRepaired:
+	case protocol.TypeSkillLevelUp, protocol.TypeStationRepaired, protocol.TypeRefueledBy:
 		return ansiGreen
 	case protocol.TypeServerRestartWarning:
 		return ansiBrightYellow

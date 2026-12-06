@@ -1,0 +1,14 @@
+# Operator handles for play_as: "handle: agent-id".
+#
+# A handle can be typed wherever play_as takes an agent id; the agent id
+# itself always still works. Nothing on disk is keyed by a handle, so one can
+# be added, changed or dropped at any time.
+#
+# Rules play_as enforces:
+#   - a handle may not be the id of an existing agent
+#   - a handle may appear only once (case-insensitive)
+#   - the target must be an existing agent (a directory under data/agents)
+#
+# Example:
+#   runner-4: engineer-4
+{}

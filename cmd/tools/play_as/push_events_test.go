@@ -197,6 +197,13 @@ func TestPushEventLines(t *testing.T) {
 			want: []string{"💥 Base To Somewhere (alpha) destroyed by Stalwart"},
 		},
 		{
+			name: "refueled_by names the tanker and the new tank level",
+			resp: push(t, protocol.TypeRefueledBy, `{
+				"fuel":110,"fuel_max":110,"fuel_now":110,
+				"source_player_id":"p1","source_username":"shipside_assist_nexus"}`),
+			want: []string{"⛽ Refuelled by shipside_assist_nexus: +110 fuel, now 110/110"},
+		},
+		{
 			name: "station_repaired says the base is back online",
 			resp: push(t, protocol.TypeStationRepaired, `{
 				"base_id":"b1","base_name":"To Somewhere","system_id":"alpha"}`),
@@ -215,6 +222,12 @@ func TestPushEventLines(t *testing.T) {
 			resp: push(t, protocol.TypeFleet, `{
 				"action":"fleet_member_joined","player_id":"p1","player_name":"Defender 'Duel' Dawson"}`),
 			want: []string{"🚩 Defender 'Duel' Dawson joined the fleet"},
+		},
+		{
+			name: "fleet member left names who left",
+			resp: push(t, protocol.TypeFleet, `{
+				"action":"fleet_member_left","player_id":"p1","player_name":"Daniel Reyes"}`),
+			want: []string{"🚩 Daniel Reyes left the fleet"},
 		},
 		{
 			name:    "chat_message is already surfaced by the chat handler",
@@ -287,6 +300,7 @@ func TestPushEventColor(t *testing.T) {
 		{protocol.TypePoliceWarning, ansiMagenta},
 		{protocol.TypeSkillLevelUp, ansiGreen},
 		{protocol.TypeStationRepaired, ansiGreen},
+		{protocol.TypeRefueledBy, ansiGreen},
 		{protocol.TypeServerRestartWarning, ansiBrightYellow},
 		{protocol.TypeTick, ansiYellow}, // default
 	}

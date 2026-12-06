@@ -91,6 +91,9 @@ const (
 	// TypeStationRepaired is sent when a wrecked base finishes its repairs and
 	// comes back online (observed 2026-11-28, a gate site outpost).
 	TypeStationRepaired = "station_repaired"
+	// TypeRefueledBy is sent to a ship another player has just refuelled
+	// (observed 2026-12-05, an assist tanker rescuing a fuel-dead ship).
+	TypeRefueledBy = "refueled_by"
 
 	// Facility events
 	TypeFacilityRentWarning = "facility_rent_warning"

@@ -156,7 +156,7 @@ func renderStatusline(client game.GameClient, cfg PlayAsConfig, agentID string) 
 	// Build segment lookup.
 	segments := map[string]string{
 		// Identity
-		"agent":   agentID,
+		"agent":   agentLabel(agentID),
 		"player":  state.Player.Username,
 		"empire":  state.Player.Empire,
 		"faction": state.Player.FactionID,

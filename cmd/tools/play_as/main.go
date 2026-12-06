@@ -102,6 +102,7 @@ func main() {
 	wildlifeGrowthDir := flag.String("wildlife-growth-dir", "data/wildlife-growth", "TEMPORARY: base directory for per-creature hull observations (observations.jsonl), used to design permanent storage now that creature hull varies per individual; empty to disable")
 	xpTracking := flag.Bool("xp-tracking", true, "Enable XP observation tracking to the knowledge base")
 	transport := flag.String("transport", "ws", "Game transport: 'ws' (WebSocket, default) or 'mcp' (MCP over HTTP)")
+	aliasPath := flag.String("aliases", defaultAliasPath, "Alias file: a YAML map of handle: agent-id; a handle may be typed in place of the agent id")
 	recordDir := flag.String("record-dir", "", "Append every command and its raw reply to <dir>/events.jsonl (station record set); empty disables")
 	flag.Parse()
 
@@ -115,8 +116,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	agentID := args[0]
+	aliases, err := loadAliases(*aliasPath)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	agentID, alias, err := resolveAgentArg(args[0], aliases, agentDirExists)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
 	globalAgentID = agentID
+	globalAgentAlias = alias
+	if alias != "" {
+		fmt.Printf("alias %s -> %s\n", alias, agentID)
+	}
 	logger := log.New(os.Stdout, fmt.Sprintf("[PLAY_AS-%s] ", agentID), log.LstdFlags)
 
 	ctx := context.Background()
@@ -124,7 +136,6 @@ func main() {
 	logger.Printf("Initializing agent %s via %s transport...", agentID, *transport)
 	var client game.GameClient
 	var creds *game.Credentials
-	var err error
 	switch strings.ToLower(*transport) {
 	case "ws", "websocket":
 		var wsClient *game.Client
@@ -324,7 +335,7 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Println("Usage: play_as [flags] <agent-id>")
+	fmt.Println("Usage: play_as [flags] <agent-id | alias>")
 	fmt.Println("Example: play_as explorer-1")
 	fmt.Println("  play_as --debug explorer-1")
 	fmt.Println("\nFlags:")
@@ -335,6 +346,7 @@ func printUsage() {
 	fmt.Println("  --registry-url <url>   Status registry URL (e.g., http://localhost:8081)")
 	fmt.Println("  --xp-tracking=false    Disable XP observation tracking (default: true)")
 	fmt.Println("  --transport <ws|mcp>   Game transport (default: ws)")
+	fmt.Println("  --aliases <path>       Alias file, handle: agent-id (default: data/agent-aliases.yaml)")
 	fmt.Println("  --record-dir <dir>     Record every command + raw reply to <dir>/events.jsonl")
 	fmt.Println("\nThis tool provides an interactive terminal for playing Spacemolt.")
 	fmt.Println("All commands are case-insensitive. Use 'help' to see available commands.")
@@ -4078,9 +4090,9 @@ func formatFactionStorage(raw []byte) string {
 			b.WriteString("  (no items)\n")
 		}
 	case opts.group:
-		writeFactionStorageGrouped(&b, resp.Items)
+		writeFactionStorageGrouped(&b, resp.Items, opts.sort)
 	default:
-		writeFactionStorageFlat(&b, resp.Items)
+		writeFactionStorageFlat(&b, resp.Items, opts.sort)
 	}
 
 	// Recent activity — sorted newest-first, capped at 10 rows.
@@ -4168,10 +4180,8 @@ func writeFactionStorageRows(b *strings.Builder, items []storageItem, idW, nameW
 }
 
 // writeFactionStorageFlat renders items as a single id-sorted table.
-func writeFactionStorageFlat(b *strings.Builder, items []storageItem) {
-	slices.SortFunc(items, func(a, c storageItem) int {
-		return strings.Compare(a.ItemID, c.ItemID)
-	})
+func writeFactionStorageFlat(b *strings.Builder, items []storageItem, sortKey string) {
+	sortStorageItems(items, sortKey)
 	idW, nameW, qtyW, sizeW := factionStorageColWidths(items)
 	writeFactionStorageHeader(b, idW, nameW, qtyW, sizeW)
 	writeFactionStorageRows(b, items, idW, nameW, qtyW, sizeW)
@@ -4181,7 +4191,7 @@ func writeFactionStorageFlat(b *strings.Builder, items []storageItem) {
 // writeFactionStorageGrouped renders items in per-category sections
 // (catalog-derived), categories sorted alphabetically with "unknown" last and
 // uniform column widths across sections.
-func writeFactionStorageGrouped(b *strings.Builder, items []storageItem) {
+func writeFactionStorageGrouped(b *strings.Builder, items []storageItem, sortKey string) {
 	groups := make(map[string][]storageItem)
 	order := make([]string, 0)
 	for _, item := range items {
@@ -4208,9 +4218,7 @@ func writeFactionStorageGrouped(b *strings.Builder, items []storageItem) {
 			b.WriteString("\n")
 		}
 		catItems := groups[cat]
-		slices.SortFunc(catItems, func(a, c storageItem) int {
-			return strings.Compare(a.ItemID, c.ItemID)
-		})
+		sortStorageItems(catItems, sortKey)
 		var catUnits float64
 		for _, it := range catItems {
 			catUnits += it.Quantity
@@ -9217,6 +9225,7 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 		// (alias --match, or a bare positional) keeps only items whose item_id or
 		// name contains the substring, case-insensitive. --station_id (alias
 		// --station) views a remote station's faction storage without docking.
+		// --sort count|qty|quantity lists the largest holdings first.
 		var opts storageFmtOptions
 		stationID := ""
 		for i := 1; i < len(parts); i++ {
@@ -9238,6 +9247,11 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 			case (arg == "--station_id" || arg == "--station") && i+1 < len(parts):
 				i++
 				stationID = parts[i]
+			case strings.HasPrefix(arg, "--sort="):
+				opts.sort = strings.ToLower(strings.TrimPrefix(arg, "--sort="))
+			case arg == "--sort" && i+1 < len(parts):
+				i++
+				opts.sort = strings.ToLower(parts[i])
 			case !strings.HasPrefix(arg, "-"):
 				opts.filter = arg
 			}
@@ -9603,6 +9617,25 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 		}
 		return simpleCommand(client, func(ctx context.Context) error {
 			return client.ForumUpvote(ctx, parts[1], replyID)
+		}, ctx, 2*time.Second, cmd, format)
+
+	case "report_post", "report_message":
+		// usage: report_post <post-id> [reason...] / report_message <message-id> [reason...]
+		// Files a moderation report with the DevTeam in this account's name.
+		// The reason is optional; unquoted words are rejoined.
+		if len(parts) < 2 {
+			return fmt.Errorf("usage: %s <id> [reason...]", parts[0])
+		}
+		reportID, reason := parts[1], strings.Join(parts[2:], " ")
+		if len(reason) > 500 {
+			return fmt.Errorf("%s: reason is %d characters; the server allows 500", parts[0], len(reason))
+		}
+		send := client.ReportPost
+		if parts[0] == "report_message" {
+			send = client.ReportMessage
+		}
+		return simpleCommand(client, func(ctx context.Context) error {
+			return send(ctx, reportID, reason)
 		}, ctx, 2*time.Second, cmd, format)
 
 	case "forum_edit_thread":

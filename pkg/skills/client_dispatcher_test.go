@@ -852,3 +852,11 @@ func (m *mockGameClient) ShippingTrack(ctx context.Context, shipmentID string, l
 }
 func (m *mockGameClient) ShippingProfile(ctx context.Context) error               { return nil }
 func (m *mockGameClient) ShippingPayDebt(ctx context.Context, amount int64) error { return nil }
+
+func (m *mockGameClient) ReportPost(ctx context.Context, postID, reason string) error {
+	return nil
+}
+
+func (m *mockGameClient) ReportMessage(ctx context.Context, messageID, reason string) error {
+	return nil
+}

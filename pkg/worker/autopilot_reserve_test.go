@@ -280,3 +280,33 @@ func TestAutopilotRefuelStopReadsFreshFuel(t *testing.T) {
 		t.Fatalf("calls %v, want a refuel stop at s3", s.calls)
 	}
 }
+
+// clobberFake replaces the client's last raw response on get_status, as the
+// real client does on every query.
+type clobberFake struct{ *burnFake }
+
+func (c *clobberFake) GetStatus(ctx context.Context) error {
+	c.raw["_last"] = []byte(`{"credits":1}`)
+	return c.burnFake.GetStatus(ctx)
+}
+
+// trucker-118 on 2026-12-06 left CJ with exactly the 55 fuel its 11 jumps
+// needed and stranded in Alhena one in-system hop short, twice. The route
+// gates query the server between find_route and the fuel check, replacing the
+// raw response the estimates are read from; read late, the estimates were
+// zero and a tank at half was left alone. The estimates must survive the
+// gates so the route reserve forces a top-up.
+func TestAutopilotFuelEstimateSurvivesRouteGates(t *testing.T) {
+	b, kb := routeFake(t, 60)
+	b.state.Doc = true
+	b.state.Player.Standings = nil // makes the stronghold gate send get_status
+	b.raw["_last"] = []byte(`{"fuel_per_jump":12,"estimated_fuel":60,"fuel_available":60}`)
+	c := &clobberFake{burnFake: b}
+	if err := Autopilot(context.Background(), AutopilotDeps{Client: c, Out: io.Discard, KB: kb, AvoidSystemsPath: t.TempDir() + "/none.json"}, "s5", "s5_market"); err != nil {
+		t.Fatalf("Autopilot: %v (calls %v)", err, b.calls)
+	}
+	refuel, jump := slices.Index(b.calls, "refuel"), slices.Index(b.calls, "jump:s1")
+	if refuel < 0 || jump < 0 || refuel > jump {
+		t.Fatalf("calls %v, want a refuel before the first jump", b.calls)
+	}
+}

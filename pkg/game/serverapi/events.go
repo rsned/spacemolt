@@ -1,5 +1,7 @@
 package serverapi
 
+import "strings"
+
 // ============================================================================
 // Server Event Messages (notifications, not responses to commands)
 // These types mirror the game server's JSON wire format exactly.
@@ -437,9 +439,34 @@ type FleetEvent struct {
 	LeaderID   string `json:"leader_id"`
 	LeaderName string `json:"leader_name"`
 	Message    string `json:"message"`
-	// fleet_member_joined (observed 2026-11-28)
+	// fleet_member_joined (observed 2026-11-28) and fleet_member_left
+	// (observed 2026-12-06) carry only action, player_id and player_name.
 	PlayerID   string `json:"player_id,omitempty"`
 	PlayerName string `json:"player_name,omitempty"`
+}
+
+// Summary is a one-line log form of the event that names only the fields the
+// server sent: a member push has no fleet, leader or message, and a fixed
+// layout printed it as "fleet_member_left:  (fleet , leader  , ...)" with the
+// one useful field, the player, left out.
+func (e FleetEvent) Summary() string {
+	parts := []string{e.Action}
+	if e.PlayerName != "" || e.PlayerID != "" {
+		parts = append(parts, strings.TrimSpace("player "+e.PlayerName+" "+e.PlayerID))
+	}
+	if e.Message != "" {
+		parts = append(parts, e.Message)
+	}
+	if e.FleetID != "" {
+		parts = append(parts, "fleet "+e.FleetID)
+	}
+	if e.LeaderName != "" || e.LeaderID != "" {
+		parts = append(parts, strings.TrimSpace("leader "+e.LeaderName+" "+e.LeaderID))
+	}
+	if e.ArenaOnly {
+		parts = append(parts, "arena only")
+	}
+	return strings.Join(parts, " · ")
 }
 
 // BaseDestroyed is sent when a base is destroyed.
@@ -457,6 +484,18 @@ type BaseDestroyed struct {
 	SystemID     string `json:"system_id"`
 	WreckID      string `json:"wreck_id,omitempty"`
 	Message      string `json:"message,omitempty"`
+}
+
+// RefueledBy is sent to a ship another player has just refuelled.
+// Server event type: refueled_by
+// Fields observed 2026-12-05 (an assist tanker's rescue): fuel (units
+// received), fuel_now, fuel_max, source_player_id, source_username.
+type RefueledBy struct {
+	Fuel           float64 `json:"fuel"`
+	FuelNow        float64 `json:"fuel_now"`
+	FuelMax        float64 `json:"fuel_max"`
+	SourcePlayerID string  `json:"source_player_id"`
+	SourceUsername string  `json:"source_username"`
 }
 
 // StationRepaired is sent when a wrecked base finishes its repairs and comes

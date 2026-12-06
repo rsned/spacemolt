@@ -349,6 +349,8 @@ var actionResponseTypes = map[string]reflect.Type{
 	"forum_edit_thread":   reflect.TypeOf(serverapi.ForumEditThreadResponse{}),
 	"forum_edit_reply":    reflect.TypeOf(serverapi.ForumEditReplyResponse{}),
 	"forum_upvote":        reflect.TypeOf(serverapi.ForumUpvoteResponse{}),
+	"report_post":         reflect.TypeOf(serverapi.ReportResponse{}),
+	"report_message":      reflect.TypeOf(serverapi.ReportResponse{}),
 	"get_system_agents":   reflect.TypeOf(serverapi.GetSystemAgentsResponse{}),
 	// Faction roles, rooms & membership
 	"join_faction":           reflect.TypeOf(serverapi.JoinFactionResponse{}),
@@ -587,6 +589,13 @@ var eventExpectedFields = map[string]map[string]bool{
 		"system_id":     true,
 		"wreck_id":      true,
 		"message":       true,
+	},
+	protocol.TypeRefueledBy: {
+		"fuel":             true,
+		"fuel_now":         true,
+		"fuel_max":         true,
+		"source_player_id": true,
+		"source_username":  true,
 	},
 	protocol.TypeStationRepaired: {
 		"base_id":   true,

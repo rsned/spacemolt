@@ -285,6 +285,12 @@ func autopilotOnce(ctx context.Context, deps AutopilotDeps, targetSystem, target
 		}
 		return nil
 	}
+	// Read the fuel estimates NOW: they live in the client's last raw response,
+	// and the gates below send their own queries (the customs gate's get_cargo,
+	// the stronghold gate's get_status) that replace it. Parsed after them the
+	// estimates were always zero, which skipped the route reserve: trucker-118
+	// (2026-12-06) left CJ on exactly half a tank and stranded in Alhena twice.
+	fuelPerJump, estimatedFuel, fuelAvailable := parseFuelEstimates(client)
 	origin := route[0].SystemID
 	route = route[1:]
 
@@ -379,7 +385,6 @@ func autopilotOnce(ctx context.Context, deps AutopilotDeps, targetSystem, target
 		detoured = true
 	}
 
-	fuelPerJump, estimatedFuel, fuelAvailable := parseFuelEstimates(client)
 	if detoured && fuelPerJump > 0 {
 		// find_route priced the route we are not flying.
 		estimatedFuel = fuelPerJump * len(route)

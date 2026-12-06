@@ -225,6 +225,10 @@ type GameClient interface {
 	ForumGetThread(ctx context.Context, threadID string) error
 	ForumReply(ctx context.Context, threadID, content string) error
 	ForumUpvote(ctx context.Context, threadID string, replyID string) error
+	// ReportPost and ReportMessage file a moderation report with the DevTeam.
+	// Operator-driven only (play_as); never dispatched from a decision loop.
+	ReportPost(ctx context.Context, postID, reason string) error
+	ReportMessage(ctx context.Context, messageID, reason string) error
 	ForumDeleteThread(ctx context.Context, threadID string) error
 	ForumEditThread(ctx context.Context, threadID, title, content string) error
 	ForumEditReply(ctx context.Context, replyID, content string) error

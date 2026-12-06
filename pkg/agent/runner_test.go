@@ -1443,3 +1443,11 @@ func TestRunner_PassiveSkillCheck_TimestampUpdatedOnError(t *testing.T) {
 		}
 	}
 }
+
+func (m *mockGameClient) ReportPost(ctx context.Context, postID, reason string) error {
+	return nil
+}
+
+func (m *mockGameClient) ReportMessage(ctx context.Context, messageID, reason string) error {
+	return nil
+}
