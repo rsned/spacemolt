@@ -9,6 +9,7 @@ metadata:
 
 <!-- HUB. One line per memory, ≤200 chars. Every memory file appears in exactly one hub. -->
 
+- ⭐🔴 [Haul money leak 12-04](project_haul_money_leak_20261204.md) — phantom contraband lanes + fake liquidations; scanner contraband rule + fill check shipped; D/leftovers open
 - ⭐🔴 [Haul revenue halved](project_haul_revenue_halved_v0547.md) — v0.547.1 moved the fat tier to `trade_authenticator`; real loss is ALLOCATION; `MinProfit: 1000` is the lever
 - ⭐🔴 [Book depth is the real haul ceiling](reference_book_depth_is_the_real_haul_ceiling.md) — `bookCap=ceil(srcUnits/cargoCap)`: a BIGGER hull gets FEWER slots
 - [Fleet capacity ceiling](reference_haul_fleet_capacity_ceiling.md) — DON'T add haulers; 21 saturate the fat tier, realized = 34.4% of predicted

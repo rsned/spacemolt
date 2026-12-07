@@ -33,3 +33,11 @@ Query: `sqlite3 data/agents/<id>/mbox.db "select timestamp_utc,content from mess
 craftsman-1 (play_as sessions) holds the older captures.
 
 Related: [[reference_mbox_backfill_holes]], [[project_pathfinder_frontier_sweep]].
+
+**Status 2026-12-07:** the message is complete: one linear 6,520-char text, `[[CARRIER]]` to `[[CARRIER]]`,
+in `~/spacemolt/kb/data/repeater/assembled.txt`; 1,032 fragments (mailboxes + LT1428's player batches,
+`~/Downloads/repeaterMessages*.json`, imported by hand as source "player list") all fit. The close quotes the
+opening; generate-repeater-messages bridges that junction (kb e1eb9a3ba5). No Fibonacci-index acrostic.
+**Lead (unverified):** "THE GLASS" = seam_glass (dead-star shells); "THE STAR BESIDE THE DOOR IS DYING" =
+The Threshold (`the_threshold`, planet-sized mirror ring at Gloaming, dying red supergiant, 10k seam_glass,
+repeater monoliths). Nobody has interacted with it yet. Keep "Unknown source" text out of persona/LLM prompts.
