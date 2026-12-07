@@ -32,6 +32,7 @@ func parseWatchArgs(args []string) (watchConfig, error) {
 	fs.StringVar(&items, "items", "", "comma-separated item allowlist (default: all traded items)")
 	fs.IntVar(&cfg.scan.opts.Limit, "limit", cfg.scan.opts.Limit, "cap on inserted rows")
 	addSpikeFlags(fs, &cfg.scan)
+	addRuleFlags(fs, &cfg.scan)
 	fs.DurationVar(&cfg.interval, "interval", cfg.interval, "scan cadence; aligns to UTC boundaries (e.g. 30m → :00/:30)")
 	fs.DurationVar(&cfg.offset, "offset", cfg.offset, "delay past each boundary so the marketbot capture has settled")
 	if err := fs.Parse(args); err != nil {
@@ -77,6 +78,11 @@ func runWatch(args []string) error {
 		return fmt.Errorf("open %s: %w", cfg.scan.dbPath, err)
 	}
 	defer func() { _ = c.Close() }()
+	if err := applyScanRules(&cfg.scan); err != nil {
+		return err
+	}
+	fmt.Printf("contraband rule: %d items, %d source stations; excluded items: %d\n",
+		len(cfg.scan.opts.ContrabandItems), len(cfg.scan.opts.ContrabandSources), len(cfg.scan.opts.ExcludeItems))
 
 	var pass *market.SpikePass
 	if !cfg.scan.noSpikes {

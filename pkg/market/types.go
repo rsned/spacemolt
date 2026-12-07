@@ -318,6 +318,17 @@ type ScanOptions struct {
 	// consign_stock rows route only through it; nil or a missing item means
 	// such stock is not routed at all. Explicit offers ignore it.
 	Spikes map[string]SpikeRoute `json:"spikes"`
+
+	// ExcludeItems are never scanned (e.g. an item whose prices are a known
+	// server bug).
+	ExcludeItems map[string]bool `json:"exclude_items"`
+
+	// ContrabandItems may only be bought at a station in ContrabandSources
+	// (pirate strongholds and Treasure Cache). An ask for one anywhere else is
+	// a player listing that station managers clear before a hauler arrives.
+	// Nil ContrabandItems disables the rule.
+	ContrabandItems   map[string]bool `json:"contraband_items"`
+	ContrabandSources map[string]bool `json:"contraband_sources"`
 }
 
 // SpikeRoute is where and at what floor spike-marked consign stock of one

@@ -1120,8 +1120,13 @@ func TestLiquidateCargo(t *testing.T) {
 		}}
 	}
 
+	sold := func(fc *fakeClient, qty, total int) {
+		fc.raw = map[string][]byte{"sell": fmt.Appendf(nil, `{"quantity_sold":%d,"total_earned":%d}`, qty, total)}
+	}
+
 	t.Run("sells into a local buy order", func(t *testing.T) {
 		fc := mkClient(game.CargoItem{ItemID: "iron_ore", Quantity: 10})
+		sold(fc, 10, 420)
 		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 42}}}
 		if !liquidateCargo(context.Background(), HaulDeps{Client: fc, Market: f, Out: io.Discard}, io.Discard) {
 			t.Fatal("expected liquidation to act")
@@ -1134,6 +1139,7 @@ func TestLiquidateCargo(t *testing.T) {
 	t.Run("already docked: proceeds without re-docking", func(t *testing.T) {
 		fc := mkClient(game.CargoItem{ItemID: "iron_ore", Quantity: 10})
 		fc.state.Doc = true
+		sold(fc, 10, 420)
 		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 42}}}
 		if !liquidateCargo(context.Background(), HaulDeps{Client: fc, Market: f, Out: io.Discard}, io.Discard) {
 			t.Fatal("expected liquidation to act when already docked")
@@ -1143,6 +1149,33 @@ func TestLiquidateCargo(t *testing.T) {
 		}
 		if !slices.Contains(fc.calls, "sell:iron_ore") {
 			t.Fatalf("want sell:iron_ore, got %v", fc.calls)
+		}
+	})
+
+	// Live 2026-12-04: the server accepted sells that filled nothing, and each
+	// was logged as "liquidated" and counted as acting, so trader-8 and
+	// hauler-0 repeated the same pass every ~30s for hours (301 and 841
+	// "liquidations", one real fill between them).
+	t.Run("accepted sell that fills nothing does not count as acting", func(t *testing.T) {
+		fc := mkClient(game.CargoItem{ItemID: "ghost_rounds", Quantity: 1})
+		fc.state.Doc = true
+		sold(fc, 0, 0)
+		var out strings.Builder
+		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 169348}}}
+		if liquidateCargo(context.Background(), HaulDeps{Client: fc, Market: f, Out: io.Discard}, &out) {
+			t.Fatal("a sell that filled nothing must not count as liquidating")
+		}
+		if strings.Contains(out.String(), "liquidated") {
+			t.Fatalf("must not log a liquidation that did not happen: %q", out.String())
+		}
+	})
+
+	t.Run("sell with no reply does not count as acting", func(t *testing.T) {
+		fc := mkClient(game.CargoItem{ItemID: "ghost_rounds", Quantity: 1})
+		fc.state.Doc = true
+		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 169348}}}
+		if liquidateCargo(context.Background(), HaulDeps{Client: fc, Market: f, Out: io.Discard}, io.Discard) {
+			t.Fatal("no sell reply is no evidence of a fill")
 		}
 	})
 
@@ -1719,6 +1752,21 @@ func TestHaulDumpLeftovers(t *testing.T) {
 		}
 		if !slices.Contains(fc.calls, "travel:"+haulDumpPOI) || !slices.Contains(fc.calls, "dock") {
 			t.Errorf("want travel to %s and dock, got %v", haulDumpPOI, fc.calls)
+		}
+	})
+
+	// trader-4 (2026-12-04): the gifts landed but the cached hold still listed
+	// them, so every later pass flew the dump again and each gift failed
+	// "insufficient_cargo" (45 times in 20 minutes).
+	t.Run("refreshes the hold after gifting so the next pass sees it empty", func(t *testing.T) {
+		fc := mk([]game.CargoItem{{ItemID: "water_ice", Quantity: 1507}}, 2000, 1)
+		fc.onGetCargo = func() { fc.state.Ship.Cargo = nil; fc.state.Ship.CargoUsed = 0 }
+		if !haulDumpLeftovers(context.Background(), HaulDeps{Client: fc, Out: io.Discard}, io.Discard) {
+			t.Fatal("first pass: want the dump")
+		}
+		fc.calls = nil
+		if haulDumpLeftovers(context.Background(), HaulDeps{Client: fc, Out: io.Discard}, io.Discard) {
+			t.Fatalf("second pass: hold was gifted away, want no dump, got %v", fc.calls)
 		}
 	})
 

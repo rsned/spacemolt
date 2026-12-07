@@ -1845,6 +1845,21 @@ func actualUnitPrice(raw []byte, totalKey, qtyKey string) (float64, bool) {
 	return total / qty, true
 }
 
+// soldFill reads the quantity and credits of a sell reply. ok is false when
+// the reply is missing, unreadable or reports no units sold.
+func soldFill(raw []byte) (qty, total float64, ok bool) {
+	if len(raw) == 0 {
+		return 0, 0, false
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return 0, 0, false
+	}
+	qty, _ = resp["quantity_sold"].(float64)
+	total, _ = resp["total_earned"].(float64)
+	return qty, total, qty > 0
+}
+
 // recordHaulResult writes the real, cargo-capped outcome of a just-completed haul (with
 // per-leg timing) to the store. A nil *haulMetrics (resumed haul) records nothing. soldQty
 // is the quantity actually delivered; it falls back to the gate-sized qty when the metrics
@@ -1950,11 +1965,23 @@ func liquidateCargo(ctx context.Context, deps HaulDeps, out io.Writer) bool {
 		}
 		// Sell into a buyer at the current station (a ready market).
 		if here := stationPrice(prices, station); here != nil && here.HasBuy {
+			// Clear the slot first so an earlier sale's reply cannot pass for this one.
+			if c, ok := deps.Client.(interface{ ClearRawJSON(string) }); ok {
+				c.ClearRawJSON("sell")
+			}
 			if err := deps.Client.Sell(ctx, item.ItemID, item.Quantity); err != nil {
 				fmt.Fprintf(out, "haul: liquidate sell %.0f %s failed: %v\n", item.Quantity, item.ItemID, err) //nolint:errcheck
 				continue
 			}
-			fmt.Fprintf(out, "haul: liquidated %.0f %s into local buy order @%.0f\n", item.Quantity, item.ItemID, here.BestBid) //nolint:errcheck
+			// An accepted sell can fill nothing (live 2026-12-04: one real fill in
+			// 301 "liquidations" by trader-8). Only a reported fill counts, or the
+			// pass repeats forever with the cargo still aboard.
+			qty, total, ok := soldFill(deps.Client.GetRawJSON("sell"))
+			if !ok {
+				fmt.Fprintf(out, "haul: liquidate sell %.0f %s filled nothing (bid @%.0f gone); carrying it for %s\n", item.Quantity, item.ItemID, here.BestBid, haulDumpSystem) //nolint:errcheck
+				continue
+			}
+			fmt.Fprintf(out, "haul: liquidated %.0f %s into local buy order for %.0f cr\n", qty, item.ItemID, total) //nolint:errcheck
 			acted = true
 			continue
 		}
@@ -2071,6 +2098,12 @@ func haulDumpLeftovers(ctx context.Context, deps HaulDeps, out io.Writer) bool {
 			continue
 		}
 		fmt.Fprintf(out, "haul: leftovers: gave %.0f %s to %s\n", c.Quantity, c.ItemID, haulDumpRecipient) //nolint:errcheck
+	}
+	// send_gift does not update the cached hold. Without a fresh read the next
+	// pass still sees the gifted goods and dumps them again, every gift failing
+	// insufficient_cargo (trader-4, 2026-12-04).
+	if err := deps.Client.GetCargo(ctx); err != nil {
+		fmt.Fprintf(out, "haul: leftovers: cargo refresh failed: %v\n", err) //nolint:errcheck
 	}
 	return true
 }

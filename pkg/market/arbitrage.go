@@ -133,6 +133,9 @@ func (c *Collector) ScanArbitrage(ctx context.Context, opts ScanOptions) (ScanRe
 	now := time.Now().UTC()
 	var candidates []arbCandidate
 	for _, itemID := range itemIDs {
+		if opts.ExcludeItems[itemID] {
+			continue
+		}
 		prices, perr := c.GetItemStationPrices(ctx, itemID)
 		if perr != nil {
 			return ScanResult{}, fmt.Errorf("scan item %s: %w", itemID, perr)
@@ -143,6 +146,9 @@ func (c *Collector) ScanArbitrage(ctx context.Context, opts ScanOptions) (ScanRe
 		bidLadders := make(map[string][]BidLevel)
 		for _, src := range prices { // src = where you BUY (a sell/ask)
 			if !src.HasSell || src.BestAsk < opts.MinPrice || src.AskQty < opts.MinQuantity {
+				continue
+			}
+			if opts.ContrabandItems[itemID] && !opts.ContrabandSources[src.StationID] {
 				continue
 			}
 			for _, dst := range prices { // dst = where you SELL (a buy/bid)

@@ -122,6 +122,7 @@ func TestRunScanRoutesSpikeStockOnlyToSpikeStation(t *testing.T) {
 	path := seedSpikeScanDB(t)
 	cfg := defaultScanArgs()
 	cfg.dbPath = path
+	cfg.kbPath = "" // no knowledge base in this fixture
 	if err := runScan(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +136,7 @@ func TestRunScanNoSpikesNeverRoutesSpikeStock(t *testing.T) {
 	path := seedSpikeScanDB(t)
 	cfg := defaultScanArgs()
 	cfg.dbPath = path
+	cfg.kbPath = "" // no knowledge base in this fixture
 	cfg.noSpikes = true
 	if err := runScan(cfg); err != nil {
 		t.Fatal(err)

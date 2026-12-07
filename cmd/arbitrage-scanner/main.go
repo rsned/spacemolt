@@ -123,6 +123,10 @@ type scanConfig struct {
 	alertLog   string
 	noSpikes   bool
 	spike      market.SpikeOptions
+	// kbPath is the knowledge base the contraband rule is read from; empty
+	// disables the rule. excludeItems is the comma-separated --exclude-items.
+	kbPath       string
+	excludeItems string
 }
 
 func defaultScanArgs() scanConfig {
@@ -130,6 +134,7 @@ func defaultScanArgs() scanConfig {
 		dbPath:     "data/market.db",
 		assetsPath: "data/assets.db",
 		alertLog:   "data/spike-alerts.log",
+		kbPath:     "data/spacemolt-knowledge.db",
 		spike:      market.DefaultSpikeOptions(),
 		opts: market.ScanOptions{
 			MinProfit: 5000, MinPrice: 10, MinQuantity: 1,
@@ -151,6 +156,7 @@ func parseScanArgs(args []string) (scanConfig, error) {
 	fs.IntVar(&cfg.opts.Limit, "limit", cfg.opts.Limit, "cap on inserted rows")
 	fs.BoolVar(&cfg.asJSON, "json", false, "machine-readable output")
 	addSpikeFlags(fs, &cfg)
+	addRuleFlags(fs, &cfg)
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -164,6 +170,9 @@ func runScan(cfg scanConfig) error {
 		return fmt.Errorf("open %s: %w", cfg.dbPath, err)
 	}
 	defer func() { _ = c.Close() }()
+	if ruleErr := applyScanRules(&cfg); ruleErr != nil {
+		return ruleErr
+	}
 
 	// Load the active spikes exactly as watch does, so spike-only consign
 	// stock is never routed at the ordinary floor by a one-shot scan.
