@@ -9,11 +9,13 @@ import (
 )
 
 var commands = map[string]func(args []string) int{
-	"count":  runCount,
-	"eval":   runEval,
-	"lint":   runLint,
-	"review": runReview,
-	"shadow": runShadow,
+	"count":    runCount,
+	"eval":     runEval,
+	"lint":     runLint,
+	"memory":   runMemory,
+	"remember": runRemember,
+	"review":   runReview,
+	"shadow":   runShadow,
 }
 
 func main() { os.Exit(run(os.Args[1:])) }
