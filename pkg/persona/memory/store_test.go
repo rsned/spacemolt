@@ -218,3 +218,86 @@ func TestEventsManyRowsBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestAppendRejectsMore(t *testing.T) {
+	s := openTest(t)
+	thingToll := func(k Kind) Event {
+		e := ev(k, "creature:molt_leviathan", "trader-1")
+		e.ActorName = "a Molt Leviathan"
+		return e
+	}
+	negative := ev(TollPaid, "pirate-2", "trader-1")
+	negative.Amount = -5
+	stagedOutTarget := ev(FiredOn, "pirate-2", "player:zzz")
+	stagedOutTarget.TargetName, stagedOutTarget.Staged = "Zed", true
+	thingOutTarget := ev(ShipLost, "hazard:radiation", "player:zzz")
+	thingOutTarget.ActorName, thingOutTarget.TargetName = "radiation", "Zed"
+	for name, e := range map[string]Event{
+		"thing toll_paid": thingToll(TollPaid), "thing toll_refused": thingToll(TollRefused),
+		"negative amount": negative, "staged outside target": stagedOutTarget, "thing vs outside": thingOutTarget,
+	} {
+		if err := s.Append(e); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if n := count(t, s); n != 0 {
+		t.Errorf("wrote %d rows", n)
+	}
+}
+
+func TestAppendOutsideTarget(t *testing.T) {
+	s := openTest(t)
+	e := ev(FiredOn, "pirate-2", "player:zzz")
+	e.TargetName = "Zed"
+	if err := s.Append(e); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Events(Query{Pilots: []string{"pirate-2"}})
+	if err != nil || len(got) != 1 || got[0].Target != "player:zzz" || got[0].TargetName != "Zed" || got[0].ActorName != "" {
+		t.Fatalf("got %+v %v", got, err)
+	}
+}
+
+func TestRecollectWholeEncounter(t *testing.T) {
+	s := openTest(t)
+	var group []Event
+	for _, p := range []string{"pirate-2", "pirate-3", "pirate-4"} {
+		for _, tg := range []string{"trader-1", "trader-5"} {
+			group = append(group, ev(FiredOn, p, tg))
+		}
+	}
+	if err := s.Append(group...); err != nil {
+		t.Fatal(err)
+	}
+	other := ev(Warned, "pirate-3", "trader-5") // another encounter, without pirate-2
+	staged := ev(TollPaid, "pirate-2", "trader-9")
+	staged.Staged = true
+	old := ev(TollPaid, "pirate-2", "trader-1")
+	old.At = t0.Add(-48 * time.Hour)
+	for _, e := range []Event{other, staged, old} {
+		if err := s.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Recollect("pirate-2", t0.Add(-time.Hour), t0.Add(time.Hour), false)
+	if err != nil || len(got) != 6 {
+		t.Fatalf("got %d rows %v: %+v", len(got), err, got)
+	}
+	if got, _ := s.Recollect("pirate-2", t0.Add(-time.Hour), time.Time{}, true); len(got) != 7 {
+		t.Fatalf("with staged: %d", len(got))
+	}
+	if got, _ := s.Recollect("pirate-2", time.Time{}, time.Time{}, false); len(got) != 7 {
+		t.Fatalf("no window: %d", len(got))
+	}
+	if got, _ := s.Recollect("trader-9", time.Time{}, time.Time{}, false); len(got) != 0 {
+		t.Fatalf("staged-only pilot: %d", len(got))
+	}
+}
+
+func TestOpenWAL(t *testing.T) {
+	s := openTest(t)
+	var mode string
+	if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+		t.Fatalf("journal_mode %q %v", mode, err)
+	}
+}

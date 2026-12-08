@@ -97,6 +97,11 @@ func (t *tally) trigger(pilot, kind string, at time.Time) {
 	p.LastTrigger = &LastTrigger{Kind: kind, At: at}
 }
 
+// count adds one to pilot's count for kind without touching LastTrigger.
+func (t *tally) count(pilot, kind string) {
+	t.pilot(pilot).CountsToday[kind]++
+}
+
 func (t *tally) drop(pilot, reason string) {
 	if pilot == "" {
 		t.fleetDropped[reason]++

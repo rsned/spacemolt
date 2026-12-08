@@ -38,3 +38,11 @@ func StageOutcome(pirate, merchant, day string, w StageWeights) []Kind {
 	}
 	return []Kind{TollPaid}
 }
+
+// StageRank orders the merchants a pirate may meet on day: the stager
+// tries them in ascending rank, so who is picked is fixed by the hash and
+// not by the merchants' ids. The hash is salted apart from StageOutcome's.
+func StageRank(pirate, merchant, day string) uint64 {
+	h := sha256.Sum256([]byte("order|" + pirate + "|" + merchant + "|" + day))
+	return binary.BigEndian.Uint64(h[:8])
+}

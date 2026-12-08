@@ -29,18 +29,24 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_actor_at ON events(actor, at);
 CREATE INDEX IF NOT EXISTS events_target_at ON events(target, at);
+CREATE INDEX IF NOT EXISTS events_encounter ON events(encounter);
 `
 
 // Store is the sqlite-backed event store.
 type Store struct{ db *sql.DB }
 
-// Open opens path, creating the file and table if absent.
+// Open opens path, creating the file and table if absent. The file is put
+// in WAL mode so the service and the operator command can use it together.
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("memory: open: %w", err)
 	}
 	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("memory: wal: %w", err)
+	}
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("memory: init: %w", err)
@@ -64,6 +70,10 @@ func validate(e Event) error {
 		return errors.New("memory: zero time")
 	case IsThing(e.Target):
 		return errors.New("memory: a thing cannot be a target")
+	case e.Amount < 0:
+		return errors.New("memory: negative amount")
+	case IsThing(e.Actor) && (e.Kind == TollPaid || e.Kind == TollRefused):
+		return fmt.Errorf("memory: a thing cannot take part in %s", e.Kind)
 	}
 	aOut, tOut := IsOutside(e.Actor), IsOutside(e.Target)
 	aThing := IsThing(e.Actor)
@@ -174,6 +184,35 @@ func (s *Store) Events(q Query) ([]Event, error) {
 		where += " AND source = ?"
 		args = append(args, q.Source)
 	}
+	return s.selectEvents(where, args)
+}
+
+// Recollect returns everything pilot's memory draws on: the pilot's events
+// in [since, until] (a zero bound is open), plus every other row of the
+// same encounters, so a group encounter is seen whole (co-actors, every
+// target, and a fired_on row between other pilots). Staged rows are read
+// only when includeStaged. Oldest first.
+func (s *Store) Recollect(pilot string, since, until time.Time, includeStaged bool) ([]Event, error) {
+	var filter string
+	var fargs []any
+	if !since.IsZero() {
+		filter += " AND at >= ?"
+		fargs = append(fargs, since.UnixNano())
+	}
+	if !until.IsZero() {
+		filter += " AND at <= ?"
+		fargs = append(fargs, until.UnixNano())
+	}
+	if !includeStaged {
+		filter += " AND staged = 0"
+	}
+	where := "encounter IN (SELECT encounter FROM events WHERE (actor = ? OR target = ?)" + filter + ")" + filter
+	args := append([]any{pilot, pilot}, fargs...)
+	args = append(args, fargs...)
+	return s.selectEvents(where, args)
+}
+
+func (s *Store) selectEvents(where string, args []any) ([]Event, error) {
 	rows, err := s.db.Query(`SELECT id, encounter, at, kind, actor, target, actor_name, target_name,
 		system_id, poi_id, amount, staged, source FROM events WHERE `+where+` ORDER BY at, id`, args...)
 	if err != nil {

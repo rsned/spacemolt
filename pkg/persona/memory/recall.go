@@ -39,11 +39,33 @@ type Names struct {
 	Place func(systemID string) string // "" omits the place
 }
 
-// Line is one remembered line. OutsideNames are the outside players' names
-// that appear in Text, so a caller can redact them.
+// Party is one party to an event as it appears in a line: its id
+// (OutsidePrefix + game player id for an outside player) and the name
+// written in the line.
+type Party struct{ ID, Name string }
+
+// Line is one remembered line. Outside lists the outside players named in
+// Text, each with the name exactly as written, so a caller can redact them
+// by id (two players sharing a display name stay apart).
 type Line struct {
-	Text         string
-	OutsideNames []string
+	Text    string
+	Outside []Party
+}
+
+// Present says whether a party counts as present for recall: id is the
+// other party, systemID where the encounter happened. A nil Present counts
+// everyone.
+type Present func(id, systemID string) bool
+
+// MaxNameLen caps a rendered party or place name, in characters.
+const MaxNameLen = 40
+
+// clip cuts s to MaxNameLen characters, dropping trailing space left by the cut.
+func clip(s string) string {
+	if r := []rune(s); len(r) > MaxNameLen {
+		return strings.TrimRight(string(r[:MaxNameLen]), " ")
+	}
+	return s
 }
 
 // Counts tallies events of one direction.
@@ -189,7 +211,8 @@ func (c *Counts) add(m *merged) {
 // view is a merged event seen from the remembering pilot.
 type view struct {
 	*merged
-	actor bool // the pilot was an actor
+	actor bool   // the pilot was an actor
+	named string // the other-side party the line names: the first present one
 }
 
 type entry struct {
@@ -201,8 +224,12 @@ type entry struct {
 }
 
 // Recall returns at most max lines about what pilot remembers, from evs
-// (any order; events not involving pilot, or dated after now, are ignored).
-func Recall(evs []Event, pilot string, now time.Time, w Windows, n Names, max int) []Line {
+// (any order; dated after now ignored). evs should hold whole encounters
+// (see Store.Recollect): rows of an encounter that do not involve pilot
+// still count toward "and N others" and toward shots fired. An encounter is
+// recalled when at least one party on the other side is present; the line
+// names the first present one in id order.
+func Recall(evs []Event, pilot string, present Present, now time.Time, w Windows, n Names, max int) []Line {
 	if max <= 0 {
 		return nil
 	}
@@ -212,20 +239,32 @@ func Recall(evs []Event, pilot string, now time.Time, w Windows, n Names, max in
 		var v view
 		switch {
 		case slices.Contains(m.actors, pilot):
-			v = view{m, true}
+			v = view{merged: m, actor: true}
 		case slices.Contains(m.targets, pilot):
-			v = view{m, false}
+			v = view{merged: m}
 		default:
 			continue
 		}
-		key := v.others()[0]
-		groups[key] = append(groups[key], v)
+		i := slices.IndexFunc(v.others(), func(id string) bool { return present == nil || present(id, m.systemID) })
+		if i < 0 {
+			continue
+		}
+		v.named = v.others()[i]
+		groups[v.named] = append(groups[v.named], v)
 	}
+	keys := make([]string, 0, len(groups))
+	for k := range groups {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
 	r := renderer{now: now, names: n}
 	var entries []entry
-	for other, vs := range groups {
+	// Core lines first, for every party, so an encounter shown as a core
+	// line under one party drops its regular line under any party.
+	shown := map[string]bool{}
+	for _, other := range keys {
+		vs := groups[other]
 		slices.SortFunc(vs, func(a, b view) int { return cmp.Or(b.at.Compare(a.at), cmp.Compare(a.encounter, b.encounter)) })
-		shown := map[string]bool{}
 		cores := 0
 		for _, v := range vs {
 			if v.grade != Core || cores == 2 {
@@ -244,6 +283,9 @@ func Recall(evs []Event, pilot string, now time.Time, w Windows, n Names, max in
 			shown[v.encounter] = true
 			cores++
 		}
+	}
+	for _, other := range keys {
+		vs := groups[other]
 		if e, ok := regularLine(vs, shown, fired, w, r); ok {
 			e.other = other
 			e.encounter = vs[0].encounter
@@ -337,14 +379,14 @@ type renderer struct {
 
 func (r renderer) name(m *merged, id string) string {
 	if s := m.names[id]; s != "" {
-		return s
+		return clip(s)
 	}
 	if r.names.Pilot != nil {
 		if s := r.names.Pilot(id); s != "" {
-			return s
+			return clip(s)
 		}
 	}
-	return id
+	return clip(id)
 }
 
 // line fills text for v. A pattern line names only the first party of each
@@ -360,13 +402,19 @@ func (r renderer) line(v view, text, window string, n int, pattern bool) Line {
 		return " and " + spell(len(ids)-1) + " others"
 	}
 	aName, tName := r.name(v.merged, v.actors[0]), r.name(v.merged, v.targets[0])
+	named := r.name(v.merged, v.named)
+	if v.actor {
+		tName = named
+	} else {
+		aName = named
+	}
 	amount, place := "", ""
 	if v.amount != 0 {
 		amount = " of " + thousands(v.amount) + " cr"
 	}
 	if r.names.Place != nil && v.systemID != "" {
 		if p := r.names.Place(v.systemID); p != "" {
-			place = " at " + p
+			place = " at " + clip(p)
 		}
 	}
 	text = strings.NewReplacer(
@@ -381,8 +429,8 @@ func (r renderer) line(v view, text, window string, n int, pattern bool) Line {
 		"{window}", window,
 	).Replace(text) + "."
 	l := Line{Text: text}
-	if other := v.others()[0]; IsOutside(other) {
-		l.OutsideNames = []string{r.name(v.merged, other)}
+	if IsOutside(v.named) {
+		l.Outside = []Party{{ID: v.named, Name: named}}
 	}
 	return l
 }

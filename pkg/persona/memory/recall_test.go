@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func rev(id string, k Kind, actor, target string, age time.Duration) Event {
 }
 
 func recallLines(evs []Event, pilot string, n Names, maxLines int) []Line {
-	lines := Recall(evs, pilot, recallNow, DefaultWindows(), n, maxLines)
+	lines := Recall(evs, pilot, nil, recallNow, DefaultWindows(), n, maxLines)
 	if recallLog != nil {
 		for _, l := range lines {
 			*recallLog = append(*recallLog, l.Text)
@@ -209,11 +210,11 @@ func TestRecallOutsidePlayer(t *testing.T) {
 	e.ActorName = "Vexx"
 	lines := recallLines([]Event{e}, "trader-1", recallNames, 3)
 	if len(lines) != 1 || lines[0].Text != "Vexx shot you up at Treasure Cache yesterday." ||
-		!reflect.DeepEqual(lines[0].OutsideNames, []string{"Vexx"}) {
+		!reflect.DeepEqual(lines[0].Outside, []Party{{ID: "player:abc123", Name: "Vexx"}}) {
 		t.Errorf("got %+v", lines)
 	}
 	lines = recallLines([]Event{rev("e2", FiredOn, "pirate-2", "trader-1", 30*time.Hour)}, "trader-1", recallNames, 3)
-	if len(lines) != 1 || len(lines[0].OutsideNames) != 0 {
+	if len(lines) != 1 || len(lines[0].Outside) != 0 {
 		t.Errorf("fleet line %+v", lines)
 	}
 	st := StandingOf([]Event{e}, func(id string) bool { return id == "trader-1" }, recallNow, DefaultWindows())
@@ -230,7 +231,7 @@ func TestRecallShipLostToThing(t *testing.T) {
 	}
 	lines := recallLines(thing("creature:molt_leviathan", "a Molt Leviathan", 8*day), "trader-1", recallNames, 3)
 	if len(lines) != 1 || lines[0].Text != "You lost your ship to a Molt Leviathan at Kitalpha last week." ||
-		len(lines[0].OutsideNames) != 0 {
+		len(lines[0].Outside) != 0 {
 		t.Errorf("got %+v", lines)
 	}
 	wantLines(t, recall(thing("creature:molt_leviathan", "a Molt Leviathan", 60*day), "trader-1"),
@@ -279,7 +280,8 @@ func TestRecallNoDates(t *testing.T) {
 		"GroupEncounter": TestRecallGroupEncounter, "GroupCountsEncounters": TestRecallGroupCountsEncounters,
 		"OutsidePlayer": TestRecallOutsidePlayer, "ShipLostToThing": TestRecallShipLostToThing,
 		"FutureIgnored": TestRecallFutureIgnored, "Fallbacks": TestRecallFallbacks,
-		"ManyEvents": TestRecallManyEvents,
+		"ManyEvents": TestRecallManyEvents, "GroupPresent": TestRecallGroupPresent,
+		"GroupRefusalFiredElsewhere": TestRecallGroupRefusalFiredElsewhere, "NameTruncated": TestRecallNameTruncated,
 	} {
 		t.Run(name, f)
 	}
@@ -344,5 +346,80 @@ func TestRecallSameTimeDeterministic(t *testing.T) {
 	}
 	if len(want) != 2 || !strings.Contains(want[0], "warned") {
 		t.Errorf("want encounter a (warned) first, got %v", want)
+	}
+}
+
+// groupFire is a 3-pirates-against-2-merchants fired_on encounter, one row
+// per pair, all under one encounter id.
+func groupFire() []Event {
+	var evs []Event
+	for _, p := range []string{"pirate-2", "pirate-3", "pirate-4"} {
+		for _, tg := range []string{"trader-1", "trader-5"} {
+			e := rev("e-"+p+tg, FiredOn, p, tg, 30*time.Hour)
+			e.Encounter = "enc"
+			evs = append(evs, e)
+		}
+	}
+	return evs
+}
+
+func presentSet(ids ...string) Present {
+	return func(id, _ string) bool { return slices.Contains(ids, id) }
+}
+
+func TestRecallGroupPresent(t *testing.T) {
+	evs := groupFire()
+	at := func(pilot string, p Present) []string {
+		return texts(Recall(evs, pilot, p, recallNow, DefaultWindows(), recallNames, 3))
+	}
+	// The target names the first PRESENT pirate; the count is the whole encounter.
+	wantLines(t, at("trader-1", presentSet("pirate-3", "pirate-4")),
+		"Bartleby Bluebeard and two others shot you up at Treasure Cache yesterday.")
+	wantLines(t, at("trader-5", presentSet("pirate-4")),
+		"Gillian Greybeard and two others shot you up at Treasure Cache yesterday.")
+	// An actor counts its co-actors and names the present merchant.
+	wantLines(t, at("pirate-3", presentSet("trader-5")),
+		"You and two others shot up Preston Price and one other at Treasure Cache yesterday.")
+	wantLines(t, at("pirate-2", presentSet("trader-1", "trader-5")),
+		"You and two others shot up Marcus and one other at Treasure Cache yesterday.")
+	// Nobody from the other side present: nothing.
+	wantLines(t, at("trader-1", presentSet("trader-5", "pirate-9")))
+	wantLines(t, at("pirate-2", presentSet("pirate-3")))
+}
+
+func TestRecallGroupRefusalFiredElsewhere(t *testing.T) {
+	// trader-1 refused pirate-2; the fire in the same encounter came from
+	// pirate-3 at trader-5. Shots were fired, so no "let it go" wording.
+	a := rev("e1", TollRefused, "pirate-2", "trader-1", 30*time.Hour)
+	b := rev("e2", FiredOn, "pirate-3", "trader-5", 30*time.Hour)
+	b.Encounter = a.Encounter
+	evs := []Event{a, b}
+	wantLines(t, texts(Recall(evs, "trader-1", presentSet("pirate-2"), recallNow, DefaultWindows(), recallNames, 3)),
+		"You refused Roland Redbeard's toll yesterday.")
+	wantLines(t, texts(Recall(evs, "pirate-2", presentSet("trader-1"), recallNow, DefaultWindows(), recallNames, 3)),
+		"Marcus refused your toll yesterday.")
+}
+
+func TestRecallNameTruncated(t *testing.T) {
+	long := strings.Repeat("Vexxington-", 8) // 88 characters
+	e := rev("e1", FiredOn, "player:abc123", "trader-1", 30*time.Hour)
+	e.ActorName = long
+	names := Names{Place: func(string) string { return strings.Repeat("Placeland ", 10) }}
+	lines := recallLines([]Event{e}, "trader-1", names, 3)
+	if len(lines) != 1 {
+		t.Fatalf("got %+v", lines)
+	}
+	want := long[:MaxNameLen] + " shot you up at " + strings.TrimSpace(strings.Repeat("Placeland ", 4)) + " yesterday."
+	if lines[0].Text != want {
+		t.Errorf("got  %q\nwant %q", lines[0].Text, want)
+	}
+	if !reflect.DeepEqual(lines[0].Outside, []Party{{ID: "player:abc123", Name: long[:MaxNameLen]}}) {
+		t.Errorf("outside %+v", lines[0].Outside)
+	}
+	p := rev("e2", FiredOn, "pirate-9", "trader-1", 30*time.Hour)
+	pilotNames := Names{Pilot: func(string) string { return strings.Repeat("ä", 50) }}
+	if got := texts(recallLines([]Event{p}, "trader-1", pilotNames, 3)); len(got) != 1 ||
+		got[0] != strings.Repeat("ä", MaxNameLen)+" shot you up yesterday." {
+		t.Errorf("pilot name: %q", got)
 	}
 }

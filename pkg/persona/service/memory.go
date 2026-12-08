@@ -27,61 +27,37 @@ const stagerSource = "stager"
 // memoryOn reports whether memory is configured and its store is open.
 func (s *service) memoryOn() bool { return s.cfg.Memory.Enabled && s.d.Memory != nil }
 
-// memoryLines returns what pilot remembers of the parties in others, plus
-// the dangers of the world (creatures, hazards) met in the system here.
-// Staged events are read only in shadow mode. Nil when memory is off, the
-// store is closed, or nothing is remembered.
-func (s *service) memoryLines(pilot string, others []string, here string, now time.Time) []memory.Line {
-	lines, _ := s.recallMemory(pilot, others, here, now)
-	return lines
-}
+// memoryRetryAfter is how long memory is skipped after a store error.
+const memoryRetryAfter = time.Minute
 
-// recallMemory is memoryLines that also returns, for each outside player's
-// name used in the lines, that player's game id (for log redaction).
-func (s *service) recallMemory(pilot string, others []string, here string, now time.Time) ([]memory.Line, map[string]string) {
-	if !s.memoryOn() {
-		return nil, nil
+// recallMemory returns what pilot remembers of the parties in others, plus
+// the dangers of the world (creatures, hazards) met in the system here.
+// Whole encounters are loaded, so group lines count every party. Staged
+// events are read only in shadow mode. Nil when memory is off, the store
+// is closed or failed within the last minute, or nothing is remembered.
+func (s *service) recallMemory(pilot string, others []string, here string, now time.Time) []memory.Line {
+	if !s.memoryOn() || now.Before(s.memoryRetry) {
+		return nil
 	}
 	m := s.cfg.Memory
 	since := now.Add(-m.Windows.CoreKeep)
 	if m.Since.After(since) {
 		since = m.Since
 	}
-	evs, err := s.d.Memory.Events(memory.Query{
-		Pilots: []string{pilot}, Since: since, Until: now, IncludeStaged: s.shadow(),
-	})
+	evs, err := s.d.Memory.Recollect(pilot, since, now, s.shadow())
 	if err != nil {
-		s.logOnce("memory", "persona: memory: %v", err)
-		return nil, nil
+		s.logOnce("memory", "persona: memory: %v (memory skipped for %s after each error)", err, memoryRetryAfter)
+		s.memoryRetry = now.Add(memoryRetryAfter)
+		return nil
 	}
-	var kept []memory.Event
-	outside := map[string]string{}
-	for _, e := range evs {
-		other, otherName := e.Actor, e.ActorName
-		if e.Actor == pilot {
-			other, otherName = e.Target, e.TargetName
-		}
-		switch {
-		case slices.Contains(others, other):
-		case memory.IsThing(other) && e.SystemID == here && here != "":
-		default:
-			continue
-		}
-		kept = append(kept, e)
-		if id, ok := strings.CutPrefix(other, memory.OutsidePrefix); ok && otherName != "" {
-			if _, seen := outside[otherName]; !seen {
-				outside[otherName] = id
-			}
-		}
-	}
-	if len(kept) == 0 {
-		return nil, nil
+	present := func(id, systemID string) bool {
+		return slices.Contains(others, id) || memory.IsThing(id) && here != "" && systemID == here
 	}
 	names := memory.Names{
 		Pilot: func(id string) string { n, _ := s.names(id); return n },
 		Place: s.placeName,
 	}
-	return memory.Recall(kept, pilot, now, m.Windows, names, m.MaxLines), outside
+	return memory.Recall(evs, pilot, present, now, m.Windows, names, m.MaxLines)
 }
 
 // placeName returns the system's display name from the knowledge DB, or ""
@@ -125,48 +101,61 @@ func (s *service) memoryOthers(t wake.Trigger, pl plan, present []string) []stri
 	return others
 }
 
-// recallForShadow returns the prompt lines and the decision-log lines for
-// one shadow trigger, and the outside names the lines mention.
-func (s *service) recallForShadow(t wake.Trigger, pl plan, present []string, here string, now time.Time) (prompt, logged, names []string) {
-	lines, outside := s.recallMemory(t.Pilot, s.memoryOthers(t, pl, present), here, now)
+// recallForShadow returns the memory lines for one shadow trigger and,
+// for each, the decision-log text with outside players' names hashed.
+func (s *service) recallForShadow(t wake.Trigger, pl plan, present []string, here string, now time.Time) ([]memory.Line, []string) {
+	lines := s.recallMemory(t.Pilot, s.memoryOthers(t, pl, present), here, now)
+	logged := make([]string, 0, len(lines))
 	for _, l := range lines {
-		prompt = append(prompt, l.Text)
-		logged = append(logged, s.redact(l, outside))
-		for _, n := range l.OutsideNames {
-			if n != "" && !slices.Contains(names, n) {
-				names = append(names, n)
-			}
-		}
+		logged = append(logged, s.redact(l))
 	}
-	return prompt, logged, names
+	return lines, logged
 }
 
 // redact replaces each outside player's name in l by the hasher's id for
-// that player, longest name first so one name inside another is not split.
-func (s *service) redact(l memory.Line, outside map[string]string) string {
-	names := slices.Clone(l.OutsideNames)
-	slices.SortFunc(names, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), cmp.Compare(a, b)) })
+// that player (or "an outside player" without a hasher), longest name
+// first so one name inside another is not split.
+func (s *service) redact(l memory.Line) string {
+	parties := slices.Clone(l.Outside)
+	slices.SortFunc(parties, func(a, b memory.Party) int {
+		return cmp.Or(cmp.Compare(len(b.Name), len(a.Name)), cmp.Compare(a.Name, b.Name))
+	})
 	text := l.Text
-	for _, n := range names {
-		if n == "" {
+	for _, p := range parties {
+		if p.Name == "" {
 			continue
 		}
 		repl := "an outside player"
-		if id, ok := outside[n]; ok && s.d.Hasher != nil {
+		if id, ok := strings.CutPrefix(p.ID, memory.OutsidePrefix); ok && id != "" && s.d.Hasher != nil {
 			repl = s.d.Hasher.ID(id)
 		}
-		text = strings.ReplaceAll(text, n, repl)
+		text = strings.ReplaceAll(text, p.Name, repl)
 	}
 	return text
+}
+
+// outsideNames returns the outside players' names written in lines.
+func outsideNames(lines []memory.Line) []string {
+	var out []string
+	for _, l := range lines {
+		for _, p := range l.Outside {
+			if p.Name != "" && !slices.Contains(out, p.Name) {
+				out = append(out, p.Name)
+			}
+		}
+	}
+	return out
 }
 
 // stageEncounters stages, in shadow mode with memory and the stager on, at
 // most one toll encounter per docked pirate per tick with a merchant docked
 // at the same POI, up to Stage.PerDay per pirate per UTC day and one per
-// pirate-merchant pair per day. Each is counted under trigger kind "staged".
+// pirate-merchant pair per day. Co-docked merchants are tried in
+// memory.StageRank order. Each is counted under "staged" in the pilot's
+// counts without becoming its last trigger.
 func (s *service) stageEncounters(live map[string]bool, now time.Time) {
 	st := s.cfg.Memory.Stage
-	if !s.shadow() || !s.memoryOn() || !st.Enabled {
+	if !s.shadow() || !s.memoryOn() || !st.Enabled || now.Before(s.memoryRetry) {
 		return
 	}
 	of := func(archetype string) []string {
@@ -192,6 +181,7 @@ func (s *service) stageEncounters(live map[string]bool, now time.Time) {
 		})
 		if err != nil {
 			s.logOnce("memory:stage", "persona: memory stager: %v", err)
+			s.memoryRetry = now.Add(memoryRetryAfter)
 			return
 		}
 		encounters := map[string]bool{}
@@ -205,7 +195,11 @@ func (s *service) stageEncounters(live map[string]bool, now time.Time) {
 		if len(encounters) >= st.PerDay {
 			continue
 		}
-		for _, merchant := range merchants {
+		order := slices.Clone(merchants)
+		slices.SortFunc(order, func(a, b string) int {
+			return cmp.Or(cmp.Compare(memory.StageRank(pirate, a, day), memory.StageRank(pirate, b, day)), cmp.Compare(a, b))
+		})
+		for _, merchant := range order {
 			mp, ok := s.pres[merchant]
 			if merchant == pirate || met[merchant] || !ok || !mp.Status.Docked || mp.POIID != pp.POIID {
 				continue
@@ -230,7 +224,7 @@ func (s *service) stageEncounters(live map[string]bool, now time.Time) {
 				s.logOnce("memory:stage", "persona: memory stager: %v", err)
 				return
 			}
-			s.tally.trigger(pirate, "staged", now)
+			s.tally.count(pirate, "staged")
 			break
 		}
 	}

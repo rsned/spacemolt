@@ -165,6 +165,10 @@ One sqlite file, `data/personas/memory.db`, one table:
 - `source`: `operator`, `stager`, later `worker`.
 - Append-only. Nothing is summarised or rewritten in storage; fading is
   computed at recall time, so the numbers below can change without migration.
+- The file is in WAL mode so the service and the operator command can use it
+  together. Only the shadow service opens it; no other mode creates it.
+- There is no purge path yet: memory.db keeps outside player ids and the names
+  they used, with no retention limit. A purge is separate work.
 
 ## Recall
 
@@ -183,6 +187,14 @@ Fading (durations configurable, these are the defaults):
 | core | ≤ 30 days | specific with place: "shot you up at Treasure Cache last week" |
 | core | ≤ 180 days | faded: "shot you up a while back" |
 | core | older | nothing |
+
+Recall reads whole encounters: the pilot's events and every other row
+sharing their `encounter` ids (`Store.Recollect`, used by both the service
+and the operator command). An encounter is recalled when at least one party
+on the other side is present (or, for a creature or hazard, when the pilot is
+in the system where it happened). The line names the first present party in
+id order, never an absent one, and "and N others" counts the whole encounter.
+A rendered party or place name is cut to 40 characters.
 
 Pattern: two or more of one kind from one pilot in 7 days adds "N times this
 week"; otherwise three or more in 14 days adds "N times in the last two
@@ -215,7 +227,10 @@ What you remember of those here (true; add nothing to it):
 ```
 
 When a pilot has no memory lines for those present, the block is left out
-entirely. Memory is supplied for every contract (speech and move choice). The rendered
+entirely. If the rendered prompt is over `render.MaxTokens`, memory lines are
+dropped from the end one at a time until it fits or none are left (logged
+once), so memory never silences a pilot; the decision log lists only the lines
+actually sent. After a memory store error, memory is skipped for one minute. Memory is supplied for every contract (speech and move choice). The rendered
 prompt is already the figure guard's source, so a quoted amount passes. The
 decision log records the lines shown (`memory` on the decision) and the review
 page displays them beside the line.
@@ -242,6 +257,9 @@ reads standing to decide behaviour in this design.
   never twice for the same pair in a day. The outcome is drawn by a seeded
   hash of pirate, merchant and day from configured weights (default
   `toll_paid` 0.7, `toll_refused` 0.2, refusal followed by `fired_on` 0.1).
+  Co-docked merchants are tried in a seeded hash order of pirate, merchant
+  and day, not by id. A staged encounter is counted under "staged" in the
+  pirate's daily counts but does not become its last trigger.
   The toll amount is `memory.stage.toll` (default 1000). No model is called
   and no trigger is raised; the memory shows up in whatever the pilots say next.
 
@@ -253,7 +271,14 @@ reads standing to decide behaviour in this design.
   unknown or denylisted pilots, and actor equal to target.
 - `persona memory --pilot P [--present a,b]`: print the lines P would see
   (default present: everyone P has events with) and the standing counts.
+- `persona memory --crew A --vs B`: print what crew A (pilots whose persona
+  file names crew A) has done to and received from crew B.
 - `persona memory --list [--pilot P]`: print raw events.
+- The `memory` commands are read-only: they never create memory.db and exit 2
+  when it does not exist. `--pilot` needs a persona file. `--config` defaults
+  to `<root>/personas/config.yaml` when present, so `memory.since` applies as
+  in the service. `remember` refuses a negative `--amount` and more than one
+  outside player on a side.
 
 ## Config
 

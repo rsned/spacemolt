@@ -78,6 +78,15 @@ func Open(cfg Config, root string, logf func(string, ...any)) (Deps, func() erro
 		}
 	}
 
+	if cfg.Mode != ModeShadow {
+		return d, closeAll, nil
+	}
+
+	if d.Hasher, err = declog.NewHasher(filepath.Join(personas, "log-salt")); err != nil {
+		return fail(fmt.Errorf("persona: log salt: %w", err))
+	}
+	// Memory is read and staged only in shadow mode; no other mode opens
+	// (or creates) memory.db. The hasher above has made personas/.
 	if cfg.Memory.Enabled {
 		if st, merr := memory.Open(filepath.Join(personas, "memory.db")); merr != nil {
 			logf("persona: memory disabled: %v", merr)
@@ -85,14 +94,6 @@ func Open(cfg Config, root string, logf func(string, ...any)) (Deps, func() erro
 			d.Memory = st
 			closers = append(closers, st.Close)
 		}
-	}
-
-	if cfg.Mode != ModeShadow {
-		return d, closeAll, nil
-	}
-
-	if d.Hasher, err = declog.NewHasher(filepath.Join(personas, "log-salt")); err != nil {
-		return fail(fmt.Errorf("persona: log salt: %w", err))
 	}
 	engage, err := guard.OpenLedger(filepath.Join(personas, "engage-shadow.db"))
 	if err != nil {

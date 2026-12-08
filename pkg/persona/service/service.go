@@ -136,6 +136,8 @@ type service struct {
 	nextOpener map[string]time.Time
 	// places caches system id -> display name from the knowledge DB.
 	places map[string]string
+	// memoryRetry: memory is skipped until this time after a store error.
+	memoryRetry time.Time
 }
 
 func newService(cfg Config, d Deps) (*service, error) {

@@ -183,13 +183,9 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 	}
 
 	sit := s.situation(t.Pilot, pres)
-	// Remembered names of outside players join the guard's outside names.
-	var memNames, memLog []string
-	sit.Memory, memLog, memNames = s.recallForShadow(t, pl, sit.Present, pres.SystemID, now)
-	for _, n := range memNames {
-		if !slices.Contains(pl.outside, n) {
-			pl.outside = append(pl.outside, n)
-		}
+	memLines, memLog := s.recallForShadow(t, pl, sit.Present, pres.SystemID, now)
+	for _, l := range memLines {
+		sit.Memory = append(sit.Memory, l.Text)
 	}
 	if tl := s.cfg.TradeLeads; tl.Enabled && p.Archetype == "merchant" && pl.speech && slices.Contains(tl.Channels, pl.channel) {
 		leads, lerr := tradeLeads(s.d.MarketDB, pres.SystemID, now, tl.Max)
@@ -198,7 +194,7 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 		}
 		sit.Trade = leads
 	}
-	prompt, req, err := BuildRequest(RequestInput{
+	in := RequestInput{
 		Persona:    *p,
 		Crew:       s.crew(p),
 		Doctrine:   s.doctrine(p),
@@ -209,7 +205,22 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 		Seed:       seed(t.Pilot, now),
 		NameFor:    s.nameFor,
 		Recent:     hist.recent,
-	})
+	}
+	prompt, req, err := BuildRequest(in)
+	// Memory never silences a pilot: over budget, drop memory lines from
+	// the end until the prompt fits or none are left.
+	for err != nil && prompt.Tokens > render.MaxTokens && len(in.Situation.Memory) > 0 {
+		k := len(in.Situation.Memory) - 1
+		in.Situation.Memory, memLines, memLog = in.Situation.Memory[:k], memLines[:k], memLog[:k]
+		s.logOnce("memory:budget", "persona: %s: memory lines dropped to fit the %d-token prompt budget", t.Pilot, render.MaxTokens)
+		prompt, req, err = BuildRequest(in)
+	}
+	// Remembered names of outside players join the guard's outside names.
+	for _, n := range outsideNames(memLines) {
+		if !slices.Contains(pl.outside, n) {
+			pl.outside = append(pl.outside, n)
+		}
+	}
 	pl.examples = p.Prompt.Examples
 	pl.source = prompt.System + "\n" + prompt.User
 	if err != nil {
