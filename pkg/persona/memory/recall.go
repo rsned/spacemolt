@@ -193,15 +193,19 @@ type view struct {
 }
 
 type entry struct {
-	line  Line
-	at    time.Time
-	core  bool
-	other string
+	line      Line
+	at        time.Time
+	core      bool
+	other     string
+	encounter string
 }
 
 // Recall returns at most max lines about what pilot remembers, from evs
 // (any order; events not involving pilot, or dated after now, are ignored).
 func Recall(evs []Event, pilot string, now time.Time, w Windows, n Names, max int) []Line {
+	if max <= 0 {
+		return nil
+	}
 	ms, fired := mergeEvents(evs, now)
 	groups := map[string][]view{}
 	for _, m := range ms {
@@ -236,23 +240,24 @@ func Recall(evs []Event, pilot string, now time.Time, w Windows, n Names, max in
 			if age <= w.CoreDetail {
 				text = t.fresh
 			}
-			entries = append(entries, entry{r.line(v, text, "", 0, false), v.at, true, other})
+			entries = append(entries, entry{r.line(v, text, "", 0, false), v.at, true, other, v.encounter})
 			shown[v.encounter] = true
 			cores++
 		}
 		if e, ok := regularLine(vs, shown, fired, w, r); ok {
 			e.other = other
+			e.encounter = vs[0].encounter
 			entries = append(entries, e)
 		}
 	}
-	slices.SortFunc(entries, func(a, b entry) int {
+	slices.SortStableFunc(entries, func(a, b entry) int {
 		if a.core != b.core {
 			if a.core {
 				return -1
 			}
 			return 1
 		}
-		return cmp.Or(b.at.Compare(a.at), cmp.Compare(a.other, b.other))
+		return cmp.Or(b.at.Compare(a.at), cmp.Compare(a.other, b.other), cmp.Compare(a.encounter, b.encounter))
 	})
 	out := make([]Line, 0, min(len(entries), max))
 	for _, e := range entries {

@@ -321,3 +321,28 @@ func TestStandingOf(t *testing.T) {
 		t.Errorf("both: %+v", got)
 	}
 }
+
+func TestRecallMaxZeroOrNegative(t *testing.T) {
+	evs := []Event{rev("a", TollPaid, "pirate-2", "trader-1", time.Hour)}
+	for _, m := range []int{0, -1, -100} {
+		if got := recallLines(evs, "trader-1", recallNames, m); got != nil {
+			t.Errorf("max %d: got %v, want nil", m, got)
+		}
+	}
+}
+
+func TestRecallSameTimeDeterministic(t *testing.T) {
+	evs := []Event{
+		rev("b", FiredOn, "pirate-2", "trader-1", time.Hour),
+		rev("a", Warned, "pirate-2", "trader-1", time.Hour),
+	}
+	want := texts(recallLines(evs, "trader-1", recallNames, 3))
+	for range 50 {
+		if got := texts(recallLines(evs, "trader-1", recallNames, 3)); !reflect.DeepEqual(got, want) {
+			t.Fatalf("order changed: got %v, want %v", got, want)
+		}
+	}
+	if len(want) != 2 || !strings.Contains(want[0], "warned") {
+		t.Errorf("want encounter a (warned) first, got %v", want)
+	}
+}
