@@ -72,6 +72,11 @@
         "synthetic": {
           "type": "boolean",
           "description": "True for decisions caused only by the shadow echo (fleet replies, openers)."
+        },
+        "memory": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Remembered-event lines put in the prompt; outside players' names replaced by Hasher.ID output."
         }
       }
     },

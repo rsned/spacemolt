@@ -16,6 +16,7 @@ import (
 	"github.com/rsned/spacemolt/pkg/persona/fleetid"
 	"github.com/rsned/spacemolt/pkg/persona/guard"
 	"github.com/rsned/spacemolt/pkg/persona/live"
+	"github.com/rsned/spacemolt/pkg/persona/memory"
 	"github.com/rsned/spacemolt/pkg/persona/model"
 )
 
@@ -74,6 +75,15 @@ func Open(cfg Config, root string, logf func(string, ...any)) (Deps, func() erro
 		} else {
 			d.MarketDB = db
 			closers = append(closers, db.Close)
+		}
+	}
+
+	if cfg.Memory.Enabled {
+		if st, merr := memory.Open(filepath.Join(personas, "memory.db")); merr != nil {
+			logf("persona: memory disabled: %v", merr)
+		} else {
+			d.Memory = st
+			closers = append(closers, st.Close)
 		}
 	}
 

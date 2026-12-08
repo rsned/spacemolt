@@ -386,3 +386,21 @@ func TestListLoadsOnlyLast24h(t *testing.T) {
 		t.Error("summary should read the month")
 	}
 }
+
+func TestListShowsMemory(t *testing.T) {
+	f := newFixture(t)
+	at := testNow.Add(-time.Hour)
+	d := dec(declog.NewID(at), "alpha", "claude", at)
+	d.Memory = []string{"Redbeard took a toll of 1,000 cr off you yesterday."}
+	f.add(t, "alpha", at, d)
+	_, body, _ := f.get(t, "/")
+	if !strings.Contains(body, "remembered") || !strings.Contains(body, "Redbeard took a toll of 1,000 cr off you yesterday.") {
+		t.Fatalf("memory not shown: %s", body)
+	}
+
+	g := newFixture(t)
+	g.add(t, "alpha", at, dec(declog.NewID(at), "alpha", "claude", at))
+	if _, body, _ := g.get(t, "/"); strings.Contains(body, "remembered") {
+		t.Fatalf("remembered shown without memory: %s", body)
+	}
+}

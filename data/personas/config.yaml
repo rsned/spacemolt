@@ -63,6 +63,19 @@ trade_leads:
   max: 2
   channels: [faction, local, system]
 
+# Event memory: what a pilot remembers of the people present (tolls, shots,
+# rescues, ships lost) is put in its shadow prompt from
+# data/personas/memory.db; outside players' names are hashed in the decision
+# log. The stager (shadow only) records made-up toll encounters between a
+# docked pirate and a merchant at the same POI; staged events are read only
+# in shadow mode. Both ship OFF.
+memory:
+  enabled: false
+  max_lines: 3          # 1..5
+  since: ""             # RFC 3339; events before it are ignored ("" = no cutoff)
+  windows: {specific: 72h, specific_refused: 168h, pattern: 336h, core_detail: 720h, core_keep: 4320h}
+  stage: {enabled: false, per_day: 1, toll: 1000, weights: {paid: 0.7, refused: 0.2, refused_fired: 0.1}}
+
 # Engagement caps (UTC days); counted in shadow exactly as if sent.
 caps:
   per_pilot_day: 6

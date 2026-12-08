@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -411,5 +412,52 @@ func TestAppendTightensExistingModes(t *testing.T) {
 		if fi.Mode().Perm() != want {
 			t.Errorf("%s mode = %v, want %v", path, fi.Mode().Perm(), want)
 		}
+	}
+}
+
+func TestDecisionMemoryRoundTripsAndMatchesSchema(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	d := sampleDecision(now)
+	d.Memory = []string{"Redbeard took a toll of 1,000 cr off you yesterday.", "h:abc shot you up last week."}
+	if err := NewLog(dir).Append(now, d); err != nil {
+		t.Fatal(err)
+	}
+	lines := readLines(t, filepath.Join(dir, DecisionsDir, "2026-12-01.jsonl"))
+	if len(lines) != 1 {
+		t.Fatalf("%d lines", len(lines))
+	}
+	var got Decision
+	if err := json.Unmarshal([]byte(lines[0]), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Memory, d.Memory) {
+		t.Fatalf("memory %q, want %q", got.Memory, d.Memory)
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(recordSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	defs, _ := schema["$defs"].(map[string]any)
+	dec, _ := defs["decision"].(map[string]any)
+	props, _ := dec["properties"].(map[string]any)
+	mem, _ := props["memory"].(map[string]any)
+	items, _ := mem["items"].(map[string]any)
+	if mem["type"] != "array" || items["type"] != "string" {
+		t.Fatalf("schema memory = %v", mem)
+	}
+	if req, _ := dec["required"].([]any); slices.Contains(req, any("memory")) {
+		t.Fatal("memory must be optional")
+	}
+	var m map[string]any
+	_ = json.Unmarshal([]byte(lines[0]), &m)
+	for k := range m {
+		if _, ok := props[k]; !ok {
+			t.Errorf("decision key %q not in schema", k)
+		}
+	}
+	// Omitted when empty.
+	if b, _ := json.Marshal(sampleDecision(now)); strings.Contains(string(b), `"memory"`) {
+		t.Fatalf("empty memory marshalled: %s", b)
 	}
 }

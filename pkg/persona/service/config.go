@@ -19,6 +19,7 @@ import (
 
 	"github.com/rsned/spacemolt/pkg/persona/budget"
 	"github.com/rsned/spacemolt/pkg/persona/guard"
+	"github.com/rsned/spacemolt/pkg/persona/memory"
 	"github.com/rsned/spacemolt/pkg/persona/model"
 	"github.com/rsned/spacemolt/pkg/persona/wake"
 )
@@ -52,6 +53,31 @@ type Config struct {
 	LogRetainDays int
 	Echo          EchoConfig
 	TradeLeads    TradeLeadsConfig
+	Memory        MemoryConfig
+}
+
+// MemoryConfig puts remembered events about the people present into a
+// pilot's shadow prompt (from <root>/personas/memory.db).
+type MemoryConfig struct {
+	Enabled bool
+	// MaxLines is how many remembered lines a prompt carries (1..5).
+	MaxLines int
+	// Since ignores events before it; zero = no cutoff.
+	Since   time.Time
+	Windows memory.Windows
+	Stage   StageConfig
+}
+
+// StageConfig switches on the shadow-only stager: each tick, a docked pirate
+// may stage a toll encounter with a merchant docked at the same POI. Staged
+// events are read only in shadow mode.
+type StageConfig struct {
+	Enabled bool
+	// PerDay caps each pirate's staged encounters per UTC day.
+	PerDay int
+	// Toll is the amount recorded for a staged toll_paid.
+	Toll    int
+	Weights memory.StageWeights
 }
 
 // EchoConfig switches on the shadow-only simulation that lets enrolled pilots
@@ -96,6 +122,11 @@ func DefaultConfig() Config {
 		LogRetainDays: 90,
 		Echo:          EchoConfig{OpenerPerDay: 2, OpenerEvery: 45 * time.Minute},
 		TradeLeads:    TradeLeadsConfig{Max: 2, Channels: []string{"faction", "local", "system"}},
+		Memory: MemoryConfig{
+			MaxLines: 3,
+			Windows:  memory.DefaultWindows(),
+			Stage:    StageConfig{PerDay: 1, Toll: 1000, Weights: memory.DefaultStageWeights()},
+		},
 	}
 }
 
@@ -131,6 +162,36 @@ type fileConfig struct {
 	Lexicon       []string             `yaml:"lexicon"`
 	Echo          fileEcho             `yaml:"echo"`
 	TradeLeads    fileTradeLeads       `yaml:"trade_leads"`
+	Memory        fileMemory           `yaml:"memory"`
+}
+
+type fileMemory struct {
+	Enabled  bool        `yaml:"enabled"`
+	MaxLines int         `yaml:"max_lines"`
+	Since    string      `yaml:"since"` // RFC 3339; "" = no cutoff
+	Windows  fileWindows `yaml:"windows"`
+	Stage    fileStage   `yaml:"stage"`
+}
+
+type fileWindows struct {
+	Specific        time.Duration `yaml:"specific"`
+	SpecificRefused time.Duration `yaml:"specific_refused"`
+	Pattern         time.Duration `yaml:"pattern"`
+	CoreDetail      time.Duration `yaml:"core_detail"`
+	CoreKeep        time.Duration `yaml:"core_keep"`
+}
+
+type fileStage struct {
+	Enabled bool        `yaml:"enabled"`
+	PerDay  int         `yaml:"per_day"`
+	Toll    int         `yaml:"toll"`
+	Weights fileWeights `yaml:"weights"`
+}
+
+type fileWeights struct {
+	Paid         float64 `yaml:"paid"`
+	Refused      float64 `yaml:"refused"`
+	RefusedFired float64 `yaml:"refused_fired"`
 }
 
 type fileTradeLeads struct {
@@ -203,6 +264,17 @@ func toFile(c Config) fileConfig {
 		Lexicon:    c.Lexicon,
 		Echo:       fileEcho(c.Echo),
 		TradeLeads: fileTradeLeads(c.TradeLeads),
+		Memory: fileMemory{
+			Enabled: c.Memory.Enabled, MaxLines: c.Memory.MaxLines,
+			Windows: fileWindows(c.Memory.Windows),
+			Stage: fileStage{
+				Enabled: c.Memory.Stage.Enabled, PerDay: c.Memory.Stage.PerDay, Toll: c.Memory.Stage.Toll,
+				Weights: fileWeights(c.Memory.Stage.Weights),
+			},
+		},
+	}
+	if !c.Memory.Since.IsZero() {
+		f.Memory.Since = c.Memory.Since.Format(time.RFC3339)
 	}
 	for k, v := range c.Acting {
 		f.Acting[k] = v
@@ -216,7 +288,7 @@ func toFile(c Config) fileConfig {
 	return f
 }
 
-func fromFile(f fileConfig) Config {
+func fromFile(f fileConfig) (Config, error) {
 	c := Config{
 		Mode: f.Mode, Tick: f.Tick, Coalesce: f.Coalesce, Heartbeat: f.Heartbeat,
 		KnowledgeDB: f.KnowledgeDB, StatusPath: f.StatusPath, LogRetainDays: f.LogRetainDays,
@@ -235,11 +307,26 @@ func fromFile(f fileConfig) Config {
 		Lexicon:    f.Lexicon,
 		Echo:       EchoConfig(f.Echo),
 		TradeLeads: TradeLeadsConfig(f.TradeLeads),
+		Memory: MemoryConfig{
+			Enabled: f.Memory.Enabled, MaxLines: f.Memory.MaxLines,
+			Windows: memory.Windows(f.Memory.Windows),
+			Stage: StageConfig{
+				Enabled: f.Memory.Stage.Enabled, PerDay: f.Memory.Stage.PerDay, Toll: f.Memory.Stage.Toll,
+				Weights: memory.StageWeights(f.Memory.Stage.Weights),
+			},
+		},
 	}
 	for k, v := range f.Prices {
 		c.Prices[k] = budget.Price{InPerMTok: v.InPerMTok, OutPerMTok: v.OutPerMTok, AsOf: v.AsOf}
 	}
-	return c
+	if f.Memory.Since != "" {
+		since, err := time.Parse(time.RFC3339, f.Memory.Since)
+		if err != nil {
+			return Config{}, fmt.Errorf("persona config: memory.since %q is not RFC 3339: %w", f.Memory.Since, err)
+		}
+		c.Memory.Since = since
+	}
+	return c, nil
 }
 
 // LoadConfig reads the YAML config at path over DefaultConfig. A key that is
@@ -257,7 +344,10 @@ func LoadConfig(path string) (Config, error) {
 	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("persona config %s: %w", path, err)
 	}
-	c := fromFile(f)
+	c, ferr := fromFile(f)
+	if ferr != nil {
+		return Config{}, ferr
+	}
 	return c, c.Validate()
 }
 
@@ -279,7 +369,41 @@ func (c Config) Validate() error {
 	if err := guard.ValidateLexicon(c.Lexicon); err != nil {
 		return fmt.Errorf("persona config: %w", err)
 	}
+	if err := c.Memory.validate(); err != nil {
+		return err
+	}
 	return c.validateAmounts()
+}
+
+// validate checks the memory and stager settings.
+func (m MemoryConfig) validate() error {
+	w := m.Windows
+	switch {
+	case m.Enabled && (m.MaxLines < 1 || m.MaxLines > 5):
+		return fmt.Errorf("persona config: memory.max_lines = %d, want 1..5", m.MaxLines)
+	case w.Specific <= 0, w.SpecificRefused <= 0, w.Pattern <= 0, w.CoreDetail <= 0, w.CoreKeep <= 0:
+		return errors.New("persona config: memory.windows must all be positive")
+	case w.Specific > w.Pattern:
+		return errors.New("persona config: memory.windows.specific must not exceed pattern")
+	case w.CoreDetail > w.CoreKeep:
+		return errors.New("persona config: memory.windows.core_detail must not exceed core_keep")
+	case m.Stage.Enabled && !m.Enabled:
+		return errors.New("persona config: memory.stage.enabled needs memory.enabled")
+	case m.Stage.PerDay < 0:
+		return errors.New("persona config: memory.stage.per_day must not be negative")
+	case m.Stage.Toll < 0:
+		return errors.New("persona config: memory.stage.toll must not be negative")
+	}
+	sw := m.Stage.Weights
+	for _, v := range []float64{sw.Paid, sw.Refused, sw.RefusedFired} {
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("persona config: memory.stage.weights: %v, want finite and >= 0", sw)
+		}
+	}
+	if m.Stage.Enabled && sw.Paid+sw.Refused+sw.RefusedFired == 0 {
+		return errors.New("persona config: memory.stage.weights are all zero")
+	}
+	return nil
 }
 
 // validateAmounts rejects a price or spend allowance that is negative, NaN

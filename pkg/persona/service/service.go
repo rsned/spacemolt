@@ -16,6 +16,7 @@ import (
 	"github.com/rsned/spacemolt/pkg/persona/enroll"
 	"github.com/rsned/spacemolt/pkg/persona/fleetid"
 	"github.com/rsned/spacemolt/pkg/persona/guard"
+	"github.com/rsned/spacemolt/pkg/persona/memory"
 	"github.com/rsned/spacemolt/pkg/persona/presence"
 	"github.com/rsned/spacemolt/pkg/persona/spec"
 	"github.com/rsned/spacemolt/pkg/persona/wake"
@@ -72,6 +73,8 @@ type Deps struct {
 	// MarketDB is the market database, opened read-only; nil disables
 	// trade leads.
 	MarketDB *sql.DB
+	// Memory is the event memory store; nil disables memory.
+	Memory *memory.Store
 	// Logf receives operational log lines; nil discards them.
 	Logf func(format string, args ...any)
 }
@@ -131,6 +134,8 @@ type service struct {
 	// pilots who could hear them, and each pilot's next opener attempt.
 	echoes     []echo
 	nextOpener map[string]time.Time
+	// places caches system id -> display name from the knowledge DB.
+	places map[string]string
 }
 
 func newService(cfg Config, d Deps) (*service, error) {
@@ -149,6 +154,7 @@ func newService(cfg Config, d Deps) (*service, error) {
 		logs:       map[string]*declog.Log{},
 		logged:     map[string]bool{},
 		nextOpener: map[string]time.Time{},
+		places:     map[string]string{},
 	}
 	s.coal.Names = s.names
 	return s, nil
@@ -250,6 +256,7 @@ func (s *service) tick(ctx context.Context) {
 		}
 		s.readChat(id, now, true)
 	}
+	s.stageEncounters(live, now)
 
 	var triggers []wake.Trigger
 	for _, t := range s.coal.Due(now) {

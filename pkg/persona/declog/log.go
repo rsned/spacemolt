@@ -71,6 +71,9 @@ type Decision struct {
 	// echo (a fleet reply or a scripted opener), so cost and volume can be
 	// measured apart from decisions real traffic would have caused.
 	Synthetic bool `json:"synthetic,omitempty"`
+	// Memory is the remembered-event lines put in the prompt, with each
+	// outside player's name replaced by Hasher.ID of their player id.
+	Memory []string `json:"memory,omitempty"`
 }
 
 // Label is a hand-review verdict on a Decision.

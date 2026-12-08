@@ -18,7 +18,7 @@
 {{range .ShortIDs}}<div class="trig">from {{.}}</div>{{end}}
 {{range .Trigger.OutsideText}}<div class="trig">&ldquo;{{.}}&rdquo;</div>{{end}}</td>
 <td>{{.Tier}}</td>
-<td class="out">{{.Output}}</td>
+<td class="out">{{.Output}}{{with .Memory}}<div class="trig">remembered{{range .}}<div>&middot; {{.}}</div>{{end}}</div>{{end}}</td>
 <td>{{range .Violations}}<span class="tag">{{.}}</span>{{end}}</td>
 <td>{{if .WouldSend}}<span class="yes">would send</span>{{else}}<span class="no">dropped</span>{{end}}</td>
 <td>{{.DropReason}}</td>

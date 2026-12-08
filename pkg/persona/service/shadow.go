@@ -183,6 +183,14 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 	}
 
 	sit := s.situation(t.Pilot, pres)
+	// Remembered names of outside players join the guard's outside names.
+	var memNames, memLog []string
+	sit.Memory, memLog, memNames = s.recallForShadow(t, pl, sit.Present, pres.SystemID, now)
+	for _, n := range memNames {
+		if !slices.Contains(pl.outside, n) {
+			pl.outside = append(pl.outside, n)
+		}
+	}
 	if tl := s.cfg.TradeLeads; tl.Enabled && p.Archetype == "merchant" && pl.speech && slices.Contains(tl.Channels, pl.channel) {
 		leads, lerr := tradeLeads(s.d.MarketDB, pres.SystemID, now, tl.Max)
 		if lerr != nil {
@@ -236,6 +244,7 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 			InputTokens: res.Resp.InputTokens, OutputTokens: res.Resp.OutputTokens,
 			CostUSD: res.CostUSD, LatencyMS: res.Resp.Latency.Milliseconds(),
 			Channel: pl.channel, Synthetic: pl.synthetic,
+			Memory: slices.Clone(memLog),
 		}
 		ok := s.evaluate(ctx, &d, res, pl, hist.recent, maxWords, acting, now)
 		switch {

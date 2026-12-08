@@ -25,6 +25,7 @@ import (
 	"github.com/rsned/spacemolt/pkg/persona/fleetid"
 	"github.com/rsned/spacemolt/pkg/persona/guard"
 	"github.com/rsned/spacemolt/pkg/persona/live"
+	"github.com/rsned/spacemolt/pkg/persona/memory"
 	"github.com/rsned/spacemolt/pkg/persona/model"
 	"github.com/rsned/spacemolt/pkg/persona/presence"
 	"github.com/rsned/spacemolt/pkg/persona/render"
@@ -913,6 +914,50 @@ func TestShippedConfigLoads(t *testing.T) {
 	}
 	if len(cfg.Filter.NPCSenderPatterns) == 0 || len(cfg.Filter.AdPatterns) == 0 {
 		t.Fatalf("filter %+v", cfg.Filter)
+	}
+	if cfg.Memory.Enabled || cfg.Memory.Stage.Enabled {
+		t.Fatalf("memory ships enabled: %+v", cfg.Memory)
+	}
+}
+
+func TestMemoryConfigDefaultsAndYAML(t *testing.T) {
+	m := DefaultConfig().Memory
+	if m.Enabled || m.MaxLines != 3 || !m.Since.IsZero() || m.Windows != memory.DefaultWindows() {
+		t.Fatalf("memory defaults %+v", m)
+	}
+	if m.Stage != (StageConfig{PerDay: 1, Toll: 1000, Weights: memory.DefaultStageWeights()}) {
+		t.Fatalf("stage defaults %+v", m.Stage)
+	}
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	writeFile(t, p, "memory: {enabled: true, max_lines: 2, since: \"2026-12-10T00:00:00Z\", stage: {enabled: true, per_day: 2, toll: 500}}\n")
+	cfg, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = cfg.Memory
+	if !m.Enabled || m.MaxLines != 2 || !m.Since.Equal(time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)) ||
+		m.Windows != memory.DefaultWindows() {
+		t.Fatalf("loaded memory %+v", m)
+	}
+	if m.Stage != (StageConfig{Enabled: true, PerDay: 2, Toll: 500, Weights: memory.DefaultStageWeights()}) {
+		t.Fatalf("loaded stage %+v", m.Stage)
+	}
+	for _, bad := range []string{
+		"memory: {enabled: true, max_lines: 9}",
+		"memory: {since: tuesday}",
+		"memory: {enabled: false, stage: {enabled: true}}",
+		"memory: {windows: {specific: 0s}}",
+		"memory: {windows: {specific: 400h}}",
+		"memory: {windows: {core_detail: 5000h}}",
+		"memory: {stage: {per_day: -1}}",
+		"memory: {stage: {toll: -5}}",
+		"memory: {stage: {weights: {paid: -0.1}}}",
+		"memory: {enabled: true, stage: {enabled: true, weights: {paid: 0, refused: 0, refused_fired: 0}}}",
+	} {
+		writeFile(t, p, bad+"\n")
+		if _, err := LoadConfig(p); err == nil {
+			t.Errorf("%s: accepted", bad)
+		}
 	}
 }
 
