@@ -22,6 +22,7 @@ type RequestInput struct {
 	Contract   render.Contract
 	Seed       uint64
 	NameFor    func(agentID string) string
+	Recent     []string // the pilot's recent would-send lines, oldest first
 }
 
 // BuildRequest is the one place a model request is built: shadow mode and the
@@ -31,7 +32,7 @@ func BuildRequest(in RequestInput) (render.Prompt, model.Request, error) {
 	prompt, err := render.Render(render.Input{
 		Persona: in.Persona, Crew: in.Crew, Doctrine: in.Doctrine,
 		Situation: in.Situation, Trigger: in.Trigger, Candidates: in.Candidates,
-		Contract: in.Contract, Seed: in.Seed, NameFor: in.NameFor,
+		Contract: in.Contract, Seed: in.Seed, NameFor: in.NameFor, Recent: in.Recent,
 	})
 	if err != nil {
 		return prompt, model.Request{}, err
@@ -50,6 +51,8 @@ type GuardInput struct {
 	OutsideTarget string   // outside sender being answered, or ""
 	OutsideNames  []string // outside senders the line must not mention
 	Recent        []string // the pilot's recent would-send lines, oldest first
+	Examples      []string // the persona's example lines; a line may not copy an opening
+	Source        string   // the rendered prompt; a line may not quote a figure it lacks
 }
 
 // ReplyGuardContext is the one place the production guard.ReplyCtx is built:
@@ -58,7 +61,7 @@ type GuardInput struct {
 func ReplyGuardContext(cfg Config, in GuardInput) guard.ReplyCtx {
 	return guard.ReplyCtx{
 		Channel: in.Channel, OutsideTarget: in.OutsideTarget, OutsideNames: in.OutsideNames,
-		Recent: in.Recent, Lexicon: cfg.Lexicon,
+		Recent: in.Recent, Examples: in.Examples, Source: in.Source, Lexicon: cfg.Lexicon,
 	}
 }
 
@@ -91,6 +94,20 @@ func ArrivalTriggerText(system, poi string) string {
 // the station's display name, or "" when none is known.
 func HeartbeatTriggerText(poi string) string {
 	return fmt.Sprintf("Some quiet time has passed. You are docked at %s.", stationName(poi))
+}
+
+// FleetTriggerText describes a line another of our pilots said (shadow echo).
+// speaker is that pilot's in-character name.
+func FleetTriggerText(speaker, channel, line string) string {
+	return fmt.Sprintf("%s said on the %s channel: %s", speaker, channel, line)
+}
+
+// OpenerTriggerText describes a scripted occasion to speak first. inEarshot
+// are the in-character names of the pilots who would hear the line.
+func OpenerTriggerText(channel string, inEarshot []string) string {
+	return fmt.Sprintf("The %s channel is quiet. In earshot: %s. Say one short sentence in character "+
+		"about what you are doing or have just noticed. You do not have to address anyone.",
+		channel, strings.Join(inEarshot, ", "))
 }
 
 func stationName(poi string) string {

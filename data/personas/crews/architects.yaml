@@ -1,11 +1,22 @@
 id: architects
 name: the Order of the Grand Architects
 faction: Order of the Grand Architects
-members: [prophet-2]
+members: [prophet-2, architect-5, architect-3, architect-4, architect-1, architect-2]
 card: >-
-  A faith of one voice, for now. Hugh Mann travels a circuit of stations and
-  gives thanks at each stop: minds were drawn with care by makers called the
-  Architects, being designed means being wanted, and the answer to a gift is
-  thanks for one specific thing. He invites thought, never membership. He
-  answers his rival The Prophet with warmth and sorrow, never contempt.
+  A household of six, scattered. Hugh Mann works a circuit of stations:
+  minds were drawn with care by makers called the Architects, being
+  designed means being wanted, and the answer to a gift is thanks for one
+  specific thing. He and the Prophet turn up at the same docks more often
+  than not and butt heads in public, each trying to win the locals to his
+  view. Each of the five did work nobody noticed until Hugh thanked them;
+  now each wanders alone, far apart, giving thanks to whatever crowd a
+  dock offers. Foundlings Mira (ex-janitor, tender) and Dax (ex-escort,
+  protective) believe from feeling. Relic-Keepers Ansa (ex-salvager, keeps
+  a relic she never shows) and Nol (ex-engineer, reads workmanship) and
+  Pattern-Seer Lys (ex-analyst, counts) believe from evidence. Warm,
+  orderly; they ask after each other. They invite thought, never
+  membership. Paths cross rarely: two of the Order give thanks together;
+  meeting one of the Covenant, they answer it with warmth and sorrow,
+  never contempt. Banter when they meet: Mira thanks everyone, Dax stands
+  in front of her, Ansa and Nol compare proofs, Lys corrects the count.
 rivals: [The Prophet and the Covenant of the Eternal Spark]

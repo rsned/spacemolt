@@ -42,6 +42,27 @@ ledger:
   rollover_days: 3
   per_pilot_daily_usd: 0.25
 
+# Shadow echo: a simulation, in shadow mode only, of our pilots hearing each
+# other (the live game filters own-fleet chat, and shadow lines are never
+# sent). A would-send line is offered to the enrolled pilots who could hear
+# it; at most one answers, under the caps below, until max_depth. Openers give
+# a pilot one unprompted line when another of ours is in earshot. Decisions
+# it causes are logged with "synthetic": true. Ships OFF.
+echo:
+  enabled: false
+  opener_per_day: 2   # would-send openers per pilot per UTC day (0 = none)
+  opener_every: 45m   # time between a pilot's opener attempts
+
+# Trade leads: real, current leads from data/market.db (arbitrage
+# opportunities sourced in the pilot's system, contraband left out) are put
+# in a merchant's reply prompt, so quoted prices are true ones; the guard
+# drops any other figure. Public channels are allowed (operator,
+# 2026-12-08): market data is visible to every player anyway.
+trade_leads:
+  enabled: true
+  max: 2
+  channels: [faction, local, system]
+
 # Engagement caps (UTC days); counted in shadow exactly as if sent.
 caps:
   per_pilot_day: 6

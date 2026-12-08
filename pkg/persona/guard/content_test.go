@@ -19,7 +19,8 @@ import (
 // example and voice line through CheckReply with the shipped lexicon.
 const contentRoot = "../../../data"
 
-var contentCohort = []string{"pirate-1", "pirate-2", "pirate-3", "pirate-4", "pirate-5", "prophet-1", "prophet-2"}
+var contentCohort = []string{"pirate-1", "pirate-2", "pirate-3", "pirate-4", "pirate-5", "prophet-1", "prophet-2",
+	"trader-1", "trader-3", "trader-4", "trader-5", "trader-6"}
 
 // voiceFile is the shape of data/personas/voice/<pilot>.yaml.
 type voiceFile struct {

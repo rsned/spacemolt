@@ -18,11 +18,12 @@ import (
 )
 
 // MaxTokens is the hard budget for a rendered prompt (system plus user).
-const MaxTokens = 1100
+const MaxTokens = 1300
 
 const (
 	sampledExamples = 3
 	sampledCards    = 5
+	shownRecent     = 3
 	defaultMaxWords = 30
 )
 
@@ -43,6 +44,7 @@ type Situation struct {
 	CreditsBand string
 	Activity    string
 	Present     []string // agent ids present
+	Trade       []string // real trade leads from the market database; quotable
 }
 
 // Input is everything Render needs.
@@ -56,6 +58,9 @@ type Input struct {
 	Contract   Contract
 	Seed       uint64
 	NameFor    func(agentID string) string
+	// Recent is the pilot's own latest lines, oldest first. The last few are
+	// shown to the model so it says something new instead of reusing an opening.
+	Recent []string
 }
 
 // Prompt is the rendered model input.
@@ -89,7 +94,7 @@ func renderSystem(in Input) string {
 	line(&b, "Cover", Sanitize(pp.Cover))
 	list(&b, "Voice", pp.Voice)
 	if ex := sample(pp.Examples, sampledExamples, in.Seed); len(ex) > 0 {
-		b.WriteString("Example lines (match the style; do not repeat them):\n")
+		b.WriteString("Example lines (for tone only; never reuse their wording or their opening words):\n")
 		for _, e := range ex {
 			fmt.Fprintf(&b, "- %s\n", e)
 		}
@@ -126,6 +131,12 @@ func renderUser(in Input) string {
 	line(&b, "Ship class", Sanitize(s.ShipClass))
 	line(&b, "Wealth", Sanitize(s.CreditsBand))
 	line(&b, "Activity", Sanitize(s.Activity))
+	if len(s.Trade) > 0 {
+		b.WriteString("Trade leads from this system (real and current; the only prices you may quote):\n")
+		for _, t := range s.Trade {
+			fmt.Fprintf(&b, "- %s\n", Sanitize(t))
+		}
+	}
 	rels := presentRelationships(in)
 	if len(rels) > 0 {
 		b.WriteString("People nearby you know:\n")
@@ -149,9 +160,46 @@ func renderUser(in Input) string {
 		if w <= 0 {
 			w = defaultMaxWords
 		}
-		fmt.Fprintf(&b, "Write one line, in character, at most %d words. Output only the line.\n", w)
+		if rec := lastN(in.Recent, shownRecent); len(rec) > 0 {
+			b.WriteString("Your last lines (say something new; do not start the same way or reuse their phrases):\n")
+			for _, r := range rec {
+				fmt.Fprintf(&b, "- %s\n", Sanitize(r))
+			}
+		}
+		fmt.Fprintf(&b, "Write one line, in character, at most %d words. %s Use no number, price or percentage that is not written above. Output only the line.\n",
+			promptWords(w), shapes[in.Seed%uint64(len(shapes))])
 	}
 	return b.String()
+}
+
+// shapes are sentence-shape nudges, one picked per call by the seed. Left to
+// itself the model opens almost every line with the listener's name and a
+// term of address ("Hugh, friend, ..."); varying the asked-for shape in code
+// is what keeps a pilot's lines from sharing one template.
+var shapes = []string{
+	"Start with what you are doing or looking at; address nobody.",
+	"Start mid-thought, with no greeting and no name.",
+	"Make it a dry observation about this place; address nobody.",
+	"Make it a short question, with no name and no term of address in it.",
+	"State one plain fact, then your take on it; address nobody.",
+	"If you name someone, put the name at the end of the line, never the start.",
+}
+
+// lastN returns the last n elements of s.
+func lastN(s []string, n int) []string {
+	if len(s) > n {
+		return s[len(s)-n:]
+	}
+	return s
+}
+
+// promptWords is the word limit stated to the model for a persona whose hard
+// cap is limit. The guard rejects a line one word over the cap rather than
+// trimming it, so the prompt asks for about a sixth fewer (at least two) to
+// leave the model headroom.
+func promptWords(limit int) int {
+	headroom := max(limit/6, 2)
+	return max(limit-headroom, 1)
 }
 
 // presentRelationships returns [name, description] pairs for relationships

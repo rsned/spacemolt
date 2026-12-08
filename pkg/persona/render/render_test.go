@@ -156,7 +156,7 @@ func TestRenderChoiceListsCandidatesExactly(t *testing.T) {
 	if strings.Contains(got.User, "hunt_wildlife") || strings.Contains(got.User, `{"choice"`) {
 		t.Errorf("reply contract lists candidates")
 	}
-	if !strings.Contains(got.User, "Write one line, in character, at most 30 words. Output only the line.") {
+	if !strings.Contains(got.User, "Write one line, in character, at most 25 words. ") {
 		t.Errorf("reply instruction missing:\n%s", got.User)
 	}
 }
@@ -190,8 +190,8 @@ func TestRenderChatIsQuotedInUser(t *testing.T) {
 func TestRenderBudget(t *testing.T) {
 	in := baseInput(t)
 	in.Persona.Prompt.Origin = strings.Repeat("long backstory ", 400)
-	if _, err := Render(in); err == nil || !strings.Contains(err.Error(), "1100") {
-		t.Errorf("err = %v, want mention of 1100", err)
+	if _, err := Render(in); err == nil || !strings.Contains(err.Error(), "1300") {
+		t.Errorf("err = %v, want mention of 1300", err)
 	}
 }
 
@@ -204,7 +204,7 @@ func TestRenderDraftCohortUnderBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Tokens > 1100 {
+	if got.Tokens > 1300 {
 		t.Errorf("tokens = %d", got.Tokens)
 	}
 	t.Logf("tokens = %d", got.Tokens)
@@ -290,5 +290,55 @@ func TestRenderSamplesFiveDoctrineCards(t *testing.T) {
 	got, _ := Render(in)
 	if len(picked(got)) != 5 {
 		t.Error("deck of 5 not rendered whole")
+	}
+}
+
+func TestPromptWordsLeavesHeadroom(t *testing.T) {
+	for limit, want := range map[int]int{12: 10, 30: 25, 35: 30, 40: 34, 50: 42, 2: 1} {
+		if got := promptWords(limit); got != want {
+			t.Errorf("promptWords(%d) = %d, want %d", limit, got, want)
+		}
+	}
+}
+
+func TestRenderShowsRecentLinesAndVariesShape(t *testing.T) {
+	in := Input{
+		Persona:  spec.Persona{ID: "p", Prompt: spec.Prompt{Name: "Pat"}},
+		Contract: ContractReply,
+		Recent:   []string{"one", "two", "three", "four"},
+	}
+	seen := map[string]bool{}
+	for seed := range uint64(len(shapes)) {
+		in.Seed = seed
+		got, err := Render(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(got.User, "- one\n") || !strings.Contains(got.User, "- two\n") || !strings.Contains(got.User, "- four\n") {
+			t.Fatalf("want only the last three recent lines, got:\n%s", got.User)
+		}
+		if !strings.Contains(got.User, shapes[seed]) {
+			t.Errorf("seed %d: shape hint missing", seed)
+		}
+		seen[got.User] = true
+	}
+	if len(seen) != len(shapes) {
+		t.Errorf("got %d distinct prompts over %d seeds", len(seen), len(shapes))
+	}
+}
+
+func TestRenderTradeLeads(t *testing.T) {
+	in := baseInput(t)
+	in.Situation.Trade = []string{"363 Titanium Ore at Grand Exchange for 366 cr each; Voss Redoubt pays 407 cr"}
+	got, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.User, "the only prices you may quote") || !strings.Contains(got.User, "- 363 Titanium Ore at Grand Exchange") {
+		t.Errorf("trade leads missing from prompt:\n%s", got.User)
+	}
+	in.Situation.Trade = nil
+	if got, _ := Render(in); strings.Contains(got.User, "Trade leads") {
+		t.Error("trade heading rendered with no leads")
 	}
 }

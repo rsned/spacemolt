@@ -61,6 +61,8 @@ const (
 // plan is how one trigger will be put to the models.
 type plan struct {
 	contract   render.Contract
+	examples   []string // the persona's example lines, for the guard's opening check
+	source     string   // the rendered prompt, for the guard's figure check
 	candidates []string
 	trigger    string // render trigger text (outside text is sanitised by render)
 	channel    string // reply contract: where the line would go
@@ -74,6 +76,12 @@ type plan struct {
 	// the trigger happened; sys and poi are where it happened, as game ids.
 	reach    reach
 	sys, poi string
+	// Shadow echo (echo.go): synthetic marks a fleet reply or an opener;
+	// fleet marks a reply to another of our pilots, whose line sat at
+	// depth in its exchange.
+	synthetic bool
+	fleet     bool
+	depth     int
 }
 
 // reach is the part of the pilot's location a line's audience depends on.
@@ -160,24 +168,42 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 			s.tally.drop(t.Pilot, "channel_day")
 			return
 		}
+		if t.Kind == wake.KindOpener && hist.openers >= s.cfg.Echo.OpenerPerDay {
+			s.tally.drop(t.Pilot, "opener_day")
+			return
+		}
 		depth := hist.depth[pl.sender] + 1
+		if pl.fleet {
+			depth = pl.depth + 1
+		}
 		if ok, token := s.d.Ledger.Allow(t.Pilot, pl.sender, depth, pl.ambient, now); !ok {
 			s.tally.drop(t.Pilot, token)
 			return
 		}
 	}
 
+	sit := s.situation(t.Pilot, pres)
+	if tl := s.cfg.TradeLeads; tl.Enabled && p.Archetype == "merchant" && pl.speech && slices.Contains(tl.Channels, pl.channel) {
+		leads, lerr := tradeLeads(s.d.MarketDB, pres.SystemID, now, tl.Max)
+		if lerr != nil {
+			s.logOnce("leads", "persona: trade leads: %v", lerr)
+		}
+		sit.Trade = leads
+	}
 	prompt, req, err := BuildRequest(RequestInput{
 		Persona:    *p,
 		Crew:       s.crew(p),
 		Doctrine:   s.doctrine(p),
-		Situation:  s.situation(t.Pilot, pres),
+		Situation:  sit,
 		Trigger:    pl.trigger,
 		Candidates: pl.candidates,
 		Contract:   pl.contract,
 		Seed:       seed(t.Pilot, now),
 		NameFor:    s.nameFor,
+		Recent:     hist.recent,
 	})
+	pl.examples = p.Prompt.Examples
+	pl.source = prompt.System + "\n" + prompt.User
 	if err != nil {
 		s.logOnce("render:"+t.Pilot, "persona: %v", err)
 		s.tally.drop(t.Pilot, "render")
@@ -209,6 +235,7 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 			Contract: string(pl.contract), PromptTokens: prompt.Tokens,
 			InputTokens: res.Resp.InputTokens, OutputTokens: res.Resp.OutputTokens,
 			CostUSD: res.CostUSD, LatencyMS: res.Resp.Latency.Milliseconds(),
+			Channel: pl.channel, Synthetic: pl.synthetic,
 		}
 		ok := s.evaluate(ctx, &d, res, pl, hist.recent, maxWords, acting, now)
 		switch {
@@ -232,6 +259,7 @@ func (s *service) runShadow(ctx context.Context, t wake.Trigger, now time.Time) 
 				if err := s.d.Ledger.Record(t.Pilot, pl.channel, pl.sender, pl.ambient, now); err != nil {
 					s.logf("persona: record shadow line: %v", err)
 				}
+				s.queueEcho(d, pl)
 			}
 		}
 		if err := s.log(t.Pilot).Append(now, d); err != nil {
@@ -274,6 +302,7 @@ func (s *service) evaluate(ctx context.Context, d *declog.Decision, res budget.R
 	d.Output = line
 	for _, v := range guard.CheckReply(line, ReplyGuardContext(s.cfg, GuardInput{
 		Channel: pl.channel, OutsideTarget: pl.senderName, OutsideNames: pl.outside, Recent: recent,
+		Examples: pl.examples, Source: pl.source,
 	})) {
 		d.Violations = append(d.Violations, v.Rule)
 	}
@@ -399,6 +428,10 @@ func (s *service) plan(t wake.Trigger, p *spec.Persona, pres presence.Presence) 
 			rec:     rec,
 			reach:   channelReach(killChannel), sys: t.System, poi: t.POI,
 		}, ""
+	case wake.KindFleet:
+		return s.fleetPlan(t, p, rec)
+	case wake.KindOpener:
+		return s.openerPlan(t, p, rec, pres)
 	}
 	return plan{}, "unsupported_" + string(t.Kind)
 }
@@ -590,6 +623,8 @@ func seed(pilot string, now time.Time) uint64 {
 type history struct {
 	recent []string       // reply lines, oldest first, at most recentLines
 	depth  map[string]int // today's exchanges per hashed outside sender
+	// openers is today's would-send scripted openers.
+	openers int
 }
 
 // history reads the last historyDays of the pilot's decision log.
@@ -634,6 +669,9 @@ func (s *service) readHistoryFile(path string, today bool, h *history) {
 			continue
 		}
 		h.recent = append(h.recent, d.Output)
+		if today && d.Trigger.Kind == string(wake.KindOpener) {
+			h.openers++
+		}
 		if today {
 			for _, id := range d.Trigger.OutsideIDs {
 				h.depth[id]++

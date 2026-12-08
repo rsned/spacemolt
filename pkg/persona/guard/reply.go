@@ -25,6 +25,11 @@ const (
 	maxLenDefault = 500
 	recentWindow  = 50
 	similarLimit  = 0.6
+	// A line may not share its first openingWords words with any of the
+	// pilot's last openingWindow lines or with one of its example lines:
+	// the model otherwise settles on one opening ("Name, friend, ...").
+	openingWords  = 2
+	openingWindow = 10
 	capsMinLetter = 4
 	minPrefixStem = 3
 )
@@ -38,6 +43,8 @@ type ReplyCtx struct {
 	OutsideTarget string   // sender name being replied to, or ""
 	OutsideNames  []string // names of outside players the line must not mention
 	Recent        []string // lines already sent, oldest first; the last 50 are compared
+	Examples      []string // the persona's example lines; copying an opening is a violation
+	Source        string   // the prompt the line was written from; "" skips the figure check
 	Lexicon       []string // banned terms: plain = whole word (plus s/'s), "stem*" = word prefix; see lexiconRegexp
 	Profanity     []string // extra profanity stems; DefaultProfanity always applies
 }
@@ -106,7 +113,46 @@ func CheckReply(text string, c ReplyCtx) []Violation {
 			break
 		}
 	}
+	if op := opening(text); op != "" {
+		openers := recent
+		if len(openers) > openingWindow {
+			openers = openers[len(openers)-openingWindow:]
+		}
+		switch {
+		case hasOpening(openers, op):
+			add("opening", "starts the same way as a recent line")
+		case hasOpening(c.Examples, op):
+			add("opening", "copies the opening of an example line")
+		}
+	}
+	if c.Source != "" {
+		if f := unsourcedFigure(text, c.Source); f != "" {
+			add("figure", fmt.Sprintf("quotes %q, which is not in its prompt", f))
+		}
+	}
+
 	return vs
+}
+
+// opening is the first openingWords words of text, lowercased with
+// punctuation dropped, or "" when the text is shorter than that.
+func opening(text string) string {
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\''
+	})
+	if len(words) < openingWords {
+		return ""
+	}
+	return strings.Join(words[:openingWords], " ")
+}
+
+func hasOpening(lines []string, op string) bool {
+	for _, l := range lines {
+		if opening(l) == op {
+			return true
+		}
+	}
+	return false
 }
 
 var lexiconCache sync.Map // term -> *regexp.Regexp

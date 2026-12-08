@@ -8,3 +8,8 @@ pirate:
 prophet:
   moves: [travel_to, preach_at, rest_at, none]
   default_weights: {preach_at: 0.9, travel_to: 0.4, rest_at: 0.2, none: 0.1}
+# Merchant coalition (spec §8). Speech-first: no trade or flee verbs exist
+# yet, so the menu is the generic one.
+merchant:
+  moves: [travel_to, rest_at, none]
+  default_weights: {travel_to: 0.5, rest_at: 0.4, none: 0.2}

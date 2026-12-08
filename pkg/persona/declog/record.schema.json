@@ -29,6 +29,17 @@
           "type": "integer",
           "minimum": 0,
           "description": "Older messages of the batch left out of the prompt."
+        },
+        "fleet_speaker": {
+          "type": "string",
+          "description": "Shadow echo: the enrolled pilot whose would-send line this answers."
+        },
+        "fleet_text": { "type": "string", "description": "Shadow echo: that pilot's line." },
+        "reply_to": { "type": "string", "description": "Shadow echo: the decision id of that line." },
+        "depth": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Shadow echo: place of the answered line in the exchange (1 = first)."
         }
       }
     },
@@ -56,7 +67,12 @@
         "choice": { "type": "string" },
         "violations": { "type": "array", "items": { "type": "string" } },
         "would_send": { "type": "boolean" },
-        "drop_reason": { "type": "string" }
+        "drop_reason": { "type": "string" },
+        "channel": { "type": "string", "description": "Where a reply line would go." },
+        "synthetic": {
+          "type": "boolean",
+          "description": "True for decisions caused only by the shadow echo (fleet replies, openers)."
+        }
       }
     },
     "label": {

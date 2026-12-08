@@ -50,10 +50,15 @@ type claudeMessage struct {
 	Content string `json:"content"`
 }
 
+type claudeThinking struct {
+	Type string `json:"type"`
+}
+
 type claudeRequest struct {
 	Model     string          `json:"model"`
 	MaxTokens int             `json:"max_tokens"`
 	System    string          `json:"system,omitempty"`
+	Thinking  claudeThinking  `json:"thinking"`
 	Messages  []claudeMessage `json:"messages"`
 }
 
@@ -62,7 +67,8 @@ type claudeResponse struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"content"`
-	Usage struct {
+	StopReason string `json:"stop_reason"`
+	Usage      struct {
 		InputTokens  int `json:"input_tokens"`
 		OutputTokens int `json:"output_tokens"`
 	} `json:"usage"`
@@ -78,7 +84,11 @@ func (c *Claude) Complete(ctx context.Context, r Request) (Response, error) {
 		Model:     c.cfg.Model,
 		MaxTokens: r.MaxTokens,
 		System:    r.System,
-		Messages:  []claudeMessage{{Role: "user", Content: r.User}},
+		// Persona calls are one line or one choice inside a small output
+		// allowance. Left on (the model's default), thinking can spend the
+		// whole allowance and return no answer at all.
+		Thinking: claudeThinking{Type: "disabled"},
+		Messages: []claudeMessage{{Role: "user", Content: r.User}},
 	}
 	var out claudeResponse
 	err := postJSON(ctx, c.hc, c.cfg.BaseURL+"/v1/messages", map[string]string{
@@ -103,7 +113,13 @@ func (c *Claude) Complete(ctx context.Context, r Request) (Response, error) {
 		}
 	}
 	if !found {
-		return resp, errors.New("claude: response has no text block")
+		// Name what did come back: an answer cut off at max_tokens inside a
+		// non-text block is a budget problem, not a transport one.
+		types := make([]string, 0, len(out.Content))
+		for _, b := range out.Content {
+			types = append(types, b.Type)
+		}
+		return resp, fmt.Errorf("claude: response has no text block (stop_reason %q, blocks %v)", out.StopReason, types)
 	}
 	resp.Text = text.String()
 	return resp, nil

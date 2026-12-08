@@ -68,6 +68,15 @@ func Open(cfg Config, root string, logf func(string, ...any)) (Deps, func() erro
 		closers = append(closers, db.Close)
 	}
 
+	if cfg.TradeLeads.Enabled {
+		if db, merr := openKnowledgeRO(filepath.Join(root, "market.db")); merr != nil {
+			logf("persona: trade leads disabled: %v", merr)
+		} else {
+			d.MarketDB = db
+			closers = append(closers, db.Close)
+		}
+	}
+
 	if cfg.Mode != ModeShadow {
 		return d, closeAll, nil
 	}

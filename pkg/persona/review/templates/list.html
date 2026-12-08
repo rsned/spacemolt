@@ -12,7 +12,9 @@
 {{range .Rows}}<tr data-id="{{.ID}}" data-pilot="{{.Pilot}}">
 <td>{{.At.UTC.Format "01-02 15:04:05"}}</td>
 <td>{{.Pilot}}</td>
-<td>{{.Trigger.Kind}}{{with .Trigger.System}} @{{.}}{{end}}
+<td>{{.Trigger.Kind}}{{with .Trigger.System}} @{{.}}{{end}}{{with .Channel}} · {{.}}{{end}}{{if .Synthetic}} · <span class="tag">echo</span>{{end}}
+{{with .Trigger.FleetSpeaker}}<div class="trig">from {{.}}</div>{{end}}
+{{with .Trigger.FleetText}}<div class="trig">&ldquo;{{.}}&rdquo;</div>{{end}}
 {{range .ShortIDs}}<div class="trig">from {{.}}</div>{{end}}
 {{range .Trigger.OutsideText}}<div class="trig">&ldquo;{{.}}&rdquo;</div>{{end}}</td>
 <td>{{.Tier}}</td>

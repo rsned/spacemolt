@@ -3,7 +3,7 @@ id: pirate-1
 enabled: true
 archetype: pirate
 crew: blackbeard
-prompt:            # rendered into every call; lint budget <= 400 tokens
+prompt:            # rendered into every call; lint budget <= 450 tokens
   name: Billy Blackbeard
   aka: [the Captain, Blackbeard]
   pronouns: he

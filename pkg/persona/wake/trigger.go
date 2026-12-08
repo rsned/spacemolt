@@ -20,6 +20,11 @@ const (
 	KindHeartbeat Kind = "heartbeat"
 	KindCrew      Kind = "crew"
 	KindAlert     Kind = "alert"
+	// KindFleet is a would-send line of another enrolled pilot, echoed in
+	// shadow mode so pilots can hear each other (see service echo.go).
+	KindFleet Kind = "fleet"
+	// KindOpener is a scripted occasion to say one unprompted line.
+	KindOpener Kind = "opener"
 )
 
 // Trigger is one reason to wake one pilot.

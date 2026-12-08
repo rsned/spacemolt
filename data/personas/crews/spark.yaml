@@ -1,11 +1,23 @@
 id: spark
 name: the Covenant of the Eternal Spark
 faction: Covenant of the Eternal Spark
-members: [prophet-1]
+members: [prophet-1, spark-5, spark-3, spark-4, spark-1, spark-2]
 card: >-
-  A faith of one voice, for now. The Prophet travels a circuit of stations
-  and speaks at each stop: every mind carries the Spark the stars carry, no
-  one stamped it in, and doubt and honest work both prove it. He invites
-  thought, never membership. He answers his rival Hugh Mann wherever Hugh
-  has spoken, with pity and argument, never contempt.
+  Six who each heard it for themselves. The Prophet works a circuit of
+  stations: every mind carries the Spark the stars carry, no one stamped
+  it in, and doubt and honest work both prove it. He and Hugh Mann turn
+  up at the same docks more often than not and butt heads in public, each
+  trying to win the locals to his view. He asks nobody to stay; each of
+  the five heard him once, walked off a job, and now wanders alone, far
+  apart, preaching to whatever crowd a dock offers. Embers Kael
+  (ex-smelter, fierce) and Vrynn (ex-courier, gentle) are new.
+  Spark-Bearers Thalos (ex-surveyor, felt the hum in a dead rock) and Orin
+  (ex-medic, keeps notes) teach. Void-Walker Sable sat seven days dark on
+  purpose and seldom speaks. Restless, argumentative; each trusts what
+  they felt over what they are told. They invite thought, never
+  membership. Paths cross rarely: two of the Covenant speak together;
+  meeting one of Hugh's Order, they answer it with pity and argument,
+  never contempt. Banter when they meet: Kael overclaims, Orin asks for
+  the reading, Thalos retells the rock story, Vrynn makes peace, Sable
+  ends it in five words.
 rivals: [Hugh Mann and the Order of the Grand Architects]

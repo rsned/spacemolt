@@ -50,6 +50,33 @@ type Config struct {
 	KnowledgeDB   string
 	StatusPath    string
 	LogRetainDays int
+	Echo          EchoConfig
+	TradeLeads    TradeLeadsConfig
+}
+
+// EchoConfig switches on the shadow-only simulation that lets enrolled pilots
+// hear each other: a would-send line is offered to the pilots who could have
+// heard it, at most one of whom answers, and each pilot may say a scripted
+// opening line now and then. Nothing is sent to the game either way.
+type EchoConfig struct {
+	Enabled bool
+	// OpenerPerDay caps a pilot's would-send openers per UTC day; 0 = none.
+	OpenerPerDay int
+	// OpenerEvery is the time between a pilot's opener attempts.
+	OpenerEvery time.Duration
+}
+
+// TradeLeadsConfig puts real, current trade leads from the market database
+// into a merchant's reply prompt, so the prices it quotes are true ones (the
+// guard's figure rule drops any other number).
+type TradeLeadsConfig struct {
+	Enabled bool
+	// Max is how many leads a prompt carries.
+	Max int
+	// Channels are the reply channels that get leads. Public channels are
+	// allowed (operator, 2026-12-08): market data is visible to every
+	// player, and what wins a listing is a nearby empty hold, not the tip.
+	Channels []string
 }
 
 // DefaultConfig returns the built-in defaults. StatusPath and KnowledgeDB
@@ -67,6 +94,8 @@ func DefaultConfig() Config {
 		Ledger:        budget.DefaultLedgerConfig(),
 		Caps:          guard.DefaultCaps(),
 		LogRetainDays: 90,
+		Echo:          EchoConfig{OpenerPerDay: 2, OpenerEvery: 45 * time.Minute},
+		TradeLeads:    TradeLeadsConfig{Max: 2, Channels: []string{"faction", "local", "system"}},
 	}
 }
 
@@ -100,6 +129,20 @@ type fileConfig struct {
 	Caps          fileCaps             `yaml:"caps"`
 	Filter        fileFilter           `yaml:"filter"`
 	Lexicon       []string             `yaml:"lexicon"`
+	Echo          fileEcho             `yaml:"echo"`
+	TradeLeads    fileTradeLeads       `yaml:"trade_leads"`
+}
+
+type fileTradeLeads struct {
+	Enabled  bool     `yaml:"enabled"`
+	Max      int      `yaml:"max"`
+	Channels []string `yaml:"channels"`
+}
+
+type fileEcho struct {
+	Enabled      bool          `yaml:"enabled"`
+	OpenerPerDay int           `yaml:"opener_per_day"`
+	OpenerEvery  time.Duration `yaml:"opener_every"`
 }
 
 type fileAPIModel struct {
@@ -149,15 +192,17 @@ func toFile(c Config) fileConfig {
 	f := fileConfig{
 		Mode: c.Mode, Tick: c.Tick, Coalesce: c.Coalesce, Heartbeat: c.Heartbeat,
 		KnowledgeDB: c.KnowledgeDB, StatusPath: c.StatusPath, LogRetainDays: c.LogRetainDays,
-		Acting:  map[string]string{},
-		Claude:  fileAPIModel{Model: c.Claude.Model, BaseURL: c.Claude.BaseURL, Timeout: c.Claude.Timeout},
-		Gemini:  fileAPIModel{Model: c.Gemini.Model, BaseURL: c.Gemini.BaseURL, Timeout: c.Gemini.Timeout},
-		Ollama:  fileOllama{BaseURL: c.Ollama.BaseURL, Model: c.Ollama.Model, KeepAlive: c.Ollama.KeepAlive, NumCtx: c.Ollama.NumCtx, Timeout: c.Ollama.Timeout, Think: c.Ollama.Profile.Think, UseFormat: c.Ollama.Profile.UseFormat},
-		Prices:  map[string]filePrice{},
-		Ledger:  fileLedger{DailyUSD: map[string]float64{}, RolloverDays: c.Ledger.RolloverDays, PerPilotDailyUSD: c.Ledger.PerPilotDailyUSD},
-		Caps:    fileCaps(c.Caps),
-		Filter:  fileFilter{NPCSenderPatterns: c.Filter.NPCSenderPatterns, AdPatterns: c.Filter.AdPatterns},
-		Lexicon: c.Lexicon,
+		Acting:     map[string]string{},
+		Claude:     fileAPIModel{Model: c.Claude.Model, BaseURL: c.Claude.BaseURL, Timeout: c.Claude.Timeout},
+		Gemini:     fileAPIModel{Model: c.Gemini.Model, BaseURL: c.Gemini.BaseURL, Timeout: c.Gemini.Timeout},
+		Ollama:     fileOllama{BaseURL: c.Ollama.BaseURL, Model: c.Ollama.Model, KeepAlive: c.Ollama.KeepAlive, NumCtx: c.Ollama.NumCtx, Timeout: c.Ollama.Timeout, Think: c.Ollama.Profile.Think, UseFormat: c.Ollama.Profile.UseFormat},
+		Prices:     map[string]filePrice{},
+		Ledger:     fileLedger{DailyUSD: map[string]float64{}, RolloverDays: c.Ledger.RolloverDays, PerPilotDailyUSD: c.Ledger.PerPilotDailyUSD},
+		Caps:       fileCaps(c.Caps),
+		Filter:     fileFilter{NPCSenderPatterns: c.Filter.NPCSenderPatterns, AdPatterns: c.Filter.AdPatterns},
+		Lexicon:    c.Lexicon,
+		Echo:       fileEcho(c.Echo),
+		TradeLeads: fileTradeLeads(c.TradeLeads),
 	}
 	for k, v := range c.Acting {
 		f.Acting[k] = v
@@ -183,11 +228,13 @@ func fromFile(f fileConfig) Config {
 			NumCtx: f.Ollama.NumCtx, Timeout: f.Ollama.Timeout,
 			Profile: model.Profile{Think: f.Ollama.Think, UseFormat: f.Ollama.UseFormat},
 		},
-		Prices:  map[string]budget.Price{},
-		Ledger:  budget.LedgerConfig{DailyUSD: f.Ledger.DailyUSD, RolloverDays: f.Ledger.RolloverDays, PerPilotDailyUSD: f.Ledger.PerPilotDailyUSD},
-		Caps:    guard.Caps(f.Caps),
-		Filter:  wake.FilterConfig{NPCSenderPatterns: f.Filter.NPCSenderPatterns, AdPatterns: f.Filter.AdPatterns},
-		Lexicon: f.Lexicon,
+		Prices:     map[string]budget.Price{},
+		Ledger:     budget.LedgerConfig{DailyUSD: f.Ledger.DailyUSD, RolloverDays: f.Ledger.RolloverDays, PerPilotDailyUSD: f.Ledger.PerPilotDailyUSD},
+		Caps:       guard.Caps(f.Caps),
+		Filter:     wake.FilterConfig{NPCSenderPatterns: f.Filter.NPCSenderPatterns, AdPatterns: f.Filter.AdPatterns},
+		Lexicon:    f.Lexicon,
+		Echo:       EchoConfig(f.Echo),
+		TradeLeads: TradeLeadsConfig(f.TradeLeads),
 	}
 	for k, v := range f.Prices {
 		c.Prices[k] = budget.Price{InPerMTok: v.InPerMTok, OutPerMTok: v.OutPerMTok, AsOf: v.AsOf}
@@ -224,6 +271,10 @@ func (c Config) Validate() error {
 		return errors.New("persona config: tick, coalesce and heartbeat must be positive")
 	case c.LogRetainDays <= 0:
 		return errors.New("persona config: log_retain_days must be positive")
+	case c.Echo.OpenerPerDay < 0:
+		return errors.New("persona config: echo.opener_per_day must not be negative")
+	case c.Echo.Enabled && c.Echo.OpenerPerDay > 0 && c.Echo.OpenerEvery <= 0:
+		return errors.New("persona config: echo.opener_every must be positive when openers are on")
 	}
 	if err := guard.ValidateLexicon(c.Lexicon); err != nil {
 		return fmt.Errorf("persona config: %w", err)

@@ -60,7 +60,7 @@ func TestLoadDraftPirate1(t *testing.T) {
 
 func TestLintPromptBudget(t *testing.T) {
 	p, c, a := loadClean(t)
-	p.Prompt.Origin = strings.Repeat("word ", 400)
+	p.Prompt.Origin = strings.Repeat("word ", 500)
 	if !hasField(Lint(p, c, a, known), "prompt") {
 		t.Error("expected prompt budget problem")
 	}
@@ -68,7 +68,7 @@ func TestLintPromptBudget(t *testing.T) {
 
 func TestLintCrewBudget(t *testing.T) {
 	p, c, a := loadClean(t)
-	c.Card = strings.Repeat("word ", 250)
+	c.Card = strings.Repeat("word ", 400)
 	if !hasField(Lint(p, c, a, known), "crew.card") {
 		t.Error("expected crew budget problem")
 	}

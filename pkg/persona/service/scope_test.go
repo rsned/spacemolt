@@ -148,7 +148,7 @@ func TestBurstRecordsOmitted(t *testing.T) {
 }
 
 // I3: a 30-message burst of 100-character lines renders for the shipped
-// persona with the largest prompt, inside the 1,100-token budget.
+// persona with the largest prompt, inside the 1,300-token budget.
 func TestBurstRendersWithinBudget(t *testing.T) {
 	agents := filepath.Join("..", "..", "..", "data", "agents")
 	personas := filepath.Join("..", "..", "..", "data", "personas")

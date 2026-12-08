@@ -141,7 +141,7 @@ prompt:
   pronouns: he
   role: pirate captain
   voice: [gravelly, boastful]
-  examples: ["Arr, the void is wide and my guns are wider."]
+  examples: ["The void is wide, arr, and my guns are wider."]
   topics: [salvage, plunder, the void]
 relationships:
   pirate-2: "first mate, loyal to a fault"

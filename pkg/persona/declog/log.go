@@ -35,6 +35,13 @@ type TriggerRec struct {
 	// Omitted is how many older messages of the batch were left out of the
 	// prompt (only the newest wake.MaxMessages are rendered).
 	Omitted int `json:"omitted,omitempty"`
+	// FleetSpeaker and FleetText are the enrolled pilot and the would-send
+	// line a fleet-echo trigger answers; ReplyTo is that line's Decision id
+	// and Depth its place in the exchange (1 = the line that started it).
+	FleetSpeaker string `json:"fleet_speaker,omitempty"`
+	FleetText    string `json:"fleet_text,omitempty"`
+	ReplyTo      string `json:"reply_to,omitempty"`
+	Depth        int    `json:"depth,omitempty"`
 }
 
 // Decision is the log line for one persona decision.
@@ -58,6 +65,12 @@ type Decision struct {
 	Violations   []string   `json:"violations,omitempty"`
 	WouldSend    bool       `json:"would_send"`
 	DropReason   string     `json:"drop_reason,omitempty"`
+	// Channel is where a reply line would go ("" for a move choice).
+	Channel string `json:"channel,omitempty"`
+	// Synthetic marks a decision that exists only because of the shadow
+	// echo (a fleet reply or a scripted opener), so cost and volume can be
+	// measured apart from decisions real traffic would have caused.
+	Synthetic bool `json:"synthetic,omitempty"`
 }
 
 // Label is a hand-review verdict on a Decision.

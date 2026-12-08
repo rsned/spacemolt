@@ -447,3 +447,63 @@ func TestAllowChannelPerDayCap(t *testing.T) {
 		t.Fatal("other pilot counted")
 	}
 }
+
+func TestCheckReplyOpening(t *testing.T) {
+	has := func(vs []Violation, rule string) bool {
+		for _, v := range vs {
+			if v.Rule == rule {
+				return true
+			}
+		}
+		return false
+	}
+	recent := []string{"Hugh, friend, you hear the quiet too. Rise."}
+	examples := []string{"Put the coat on the ship fund, Bartleby. It is a costume."}
+	cases := []struct {
+		line string
+		want bool
+	}{
+		{"Hugh, friend, the ore under your hands burns like the stars.", true},
+		{"hugh friend - a different sentence entirely about docking clamps", true},
+		{"Put the kettle on, the survey can wait for a civilised hour.", true},
+		{"The mineral fields are quiet today, and so, for once, am I.", false},
+		{"Rise.", false},
+	}
+	for _, c := range cases {
+		got := has(CheckReply(c.line, ReplyCtx{Channel: "local", Recent: recent, Examples: examples}), "opening")
+		if got != c.want {
+			t.Errorf("opening violation for %q = %v, want %v", c.line, got, c.want)
+		}
+	}
+}
+
+func TestCheckReplyFigure(t *testing.T) {
+	src := "You hold 92 Ghost Rounds. Thirteen days dark. Fuel 1,250 units."
+	for _, tc := range []struct {
+		line string
+		bad  bool
+	}{
+		{"All ninety-two Ghost Rounds, bound for the Nexus.", false},
+		{"92 rounds aboard and 1250 fuel.", false},
+		{"Thirteen days I sat dark.", false},
+		{"Two of us at one dock, five words between us.", false},
+		{"Spread's roughly forty percent over the ask.", true},
+		{"A ten percent cut, no more.", true},
+		{"I can get you 3000 credits for that.", true},
+		{"Three hundred credits says you are wrong.", true},
+		{"Eleven minutes at the counter.", false},
+		{"Fourteen minutes at the counter.", true},
+	} {
+		vs := CheckReply(tc.line, ReplyCtx{Channel: "local", Source: src})
+		got := false
+		for _, v := range vs {
+			got = got || v.Rule == "figure"
+		}
+		if got != tc.bad {
+			t.Errorf("%q: figure violation = %v, want %v (%v)", tc.line, got, tc.bad, vs)
+		}
+	}
+	if vs := CheckReply("Forty percent, easy.", ReplyCtx{Channel: "local"}); len(vs) != 0 {
+		t.Errorf("no source must skip the figure check, got %v", vs)
+	}
+}

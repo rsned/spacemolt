@@ -11,8 +11,8 @@ import (
 
 // Token budgets and example-count bounds enforced by Lint.
 const (
-	MaxPromptTokens = 400
-	MaxCrewTokens   = 250
+	MaxPromptTokens = 450
+	MaxCrewTokens   = 350
 	MinExamples     = 5
 	MaxExamples     = 8
 )

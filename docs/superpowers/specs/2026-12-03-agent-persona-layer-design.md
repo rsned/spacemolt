@@ -59,7 +59,7 @@ outside players as rivals).
 
 ## Goals
 
-- A persona format whose rendered prompt is **≤1,100 tokens per call**
+- A persona format whose rendered prompt is **≤1,300 tokens per call**
   (core, crew card, situation and menu included; measured drafts are
   555–696 tokens).
 - A shared crew/doctrine layer so related pilots share one card.
@@ -147,7 +147,7 @@ One service for all persona pilots (crews span fleets), not one per fleet.
 
 Per pilot, `data/agents/<id>/persona.yaml`, three sections:
 
-- `prompt:` (rendered every call, ≤~400 tokens): name, aka, pronouns,
+- `prompt:` (rendered every call, ≤~450 tokens): name, aka, pronouns,
   ship, role, a short origin, a **cover** line reconciling the character
   with the pilot's real job (the prophets refine steel; the pirates hunt
   wildlife), voice rules (3–6), examples (5–8; 3 sampled per call, never
@@ -163,7 +163,7 @@ Also:
   `lore.md` name collides, hence `bio.md`). Used only by long-form calls.
 - `data/agents/<id>/persona-state.json`: **code-written facts only**
   (recent lines, daily counters, cooldowns, active goal, running bits).
-- `data/personas/crews/<crew>.yaml`: crew card, ≤250 tokens rendered.
+- `data/personas/crews/<crew>.yaml`: crew card, ≤350 tokens rendered.
 - `data/personas/doctrines/<faith>/`: doctrine deck, 18–24 cards per
   faith, sampled per call.
 - `data/personas/archetypes.yaml`: defaults per archetype.

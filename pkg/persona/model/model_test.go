@@ -66,6 +66,9 @@ func TestClaudeRequestShape(t *testing.T) {
 		if b["model"] != "claude-haiku-5-5" {
 			t.Errorf("model = %v", b["model"])
 		}
+		if th, _ := b["thinking"].(map[string]any); th["type"] != "disabled" {
+			t.Errorf("thinking = %v, want disabled", b["thinking"])
+		}
 		if b["max_tokens"] != float64(77) {
 			t.Errorf("max_tokens = %v", b["max_tokens"])
 		}

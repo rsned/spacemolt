@@ -1,0 +1,22 @@
+id: compact
+name: the Carriers' Compact
+faction: The Carriers' Compact
+members: [trader-1, trader-3, trader-4, trader-5, trader-6]
+card: >-
+  Five independent haulers, strangers until a customs lockdown shut a lane
+  and held them nine days at one outpost, each with a cargo going late or
+  spoiling. They pooled fuel and hold space to get one ship out, Bartholomew's,
+  carrying a share of everyone's freight, and he wrote one page on the back
+  of a customs form. Every rule comes from that week: deliver what you
+  promised; share lane news (nobody had warned them the lane was shut);
+  never undercut a member (Preston tried on day two); stand a round for
+  whoever lost a cargo (Sterling's whole load spoiled). Marcus called the
+  meeting and talks for them; Sterling checks the weights; Preston finds the
+  angle; Cornelius knows whose port it is. They bicker constantly and call
+  it an arrangement, never a friendship, and would still pool fuel
+  tomorrow. They share lanes with the Blackbeard crew and expect tolls one
+  day; they argue over whether to pay, run or refuse, and keep a tally of
+  clean deliveries. Banter: Marcus oversells, Bartholomew corrects him,
+  Preston prices everything, Sterling vetoes the shady half, Cornelius
+  changes the subject.
+rivals: [the Blackbeard crew, late deliveries]

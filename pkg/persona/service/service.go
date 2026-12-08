@@ -69,6 +69,9 @@ type Deps struct {
 	OpenMbox func(agentID string) (MboxReader, error)
 	// KillDB is the knowledge DB, opened read-only; nil disables kill triggers.
 	KillDB *sql.DB
+	// MarketDB is the market database, opened read-only; nil disables
+	// trade leads.
+	MarketDB *sql.DB
 	// Logf receives operational log lines; nil discards them.
 	Logf func(format string, args ...any)
 }
@@ -124,6 +127,10 @@ type service struct {
 	logs     map[string]*declog.Log
 	logged   map[string]bool // keys already logged once
 	purged   string          // UTC day of the last retention purge
+	// Shadow echo state (echo.go): lines waiting to be offered to the
+	// pilots who could hear them, and each pilot's next opener attempt.
+	echoes     []echo
+	nextOpener map[string]time.Time
 }
 
 func newService(cfg Config, d Deps) (*service, error) {
@@ -133,14 +140,15 @@ func newService(cfg Config, d Deps) (*service, error) {
 	}
 	s := &service{
 		cfg: cfg, d: d,
-		coal:     wake.NewCoalescer(cfg.Coalesce),
-		cur:      cur,
-		tally:    seedTally(cfg.StatusPath, d.Clock()),
-		personas: map[string]*spec.Persona{},
-		prevPres: map[string]presence.Presence{},
-		lastHB:   map[string]time.Time{},
-		logs:     map[string]*declog.Log{},
-		logged:   map[string]bool{},
+		coal:       wake.NewCoalescer(cfg.Coalesce),
+		cur:        cur,
+		tally:      seedTally(cfg.StatusPath, d.Clock()),
+		personas:   map[string]*spec.Persona{},
+		prevPres:   map[string]presence.Presence{},
+		lastHB:     map[string]time.Time{},
+		logs:       map[string]*declog.Log{},
+		logged:     map[string]bool{},
+		nextOpener: map[string]time.Time{},
 	}
 	s.coal.Names = s.names
 	return s, nil
@@ -255,6 +263,10 @@ func (s *service) tick(ctx context.Context) {
 	s.prevPres = s.pres
 	triggers = append(triggers, s.killTriggers(live, now)...)
 	triggers = append(triggers, s.heartbeats(live, now)...)
+	if s.echoOn() {
+		triggers = append(triggers, s.fleetTriggers(live, now)...)
+		triggers = append(triggers, s.openers(live, now)...)
+	}
 
 	for _, t := range triggers {
 		s.tally.trigger(t.Pilot, string(t.Kind), now)
