@@ -190,7 +190,7 @@ func (s *Store) Events(q Query) ([]Event, error) {
 			return nil, fmt.Errorf("memory: scan: %w", err)
 		}
 		e.Kind = Kind(kind)
-		e.At = time.Unix(0, at)
+		e.At = time.Unix(0, at).UTC()
 		out = append(out, e)
 	}
 	return out, rows.Err()
