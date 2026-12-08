@@ -342,3 +342,42 @@ func TestRenderTradeLeads(t *testing.T) {
 		t.Error("trade heading rendered with no leads")
 	}
 }
+
+func TestRenderMemory(t *testing.T) {
+	in := baseInput(t)
+	in.Trigger = "hello there"
+	in.Situation.Memory = []string{
+		"Roland Redbeard took a toll of 1,000 cr off you yesterday; four times this week.",
+		"Yancy Yellowbeard shot you up a while back.",
+	}
+	got, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const header = "What you remember of those here (true; add nothing to it):\n"
+	if strings.Count(got.User, header) != 1 {
+		t.Fatalf("header count != 1:\n%s", got.User)
+	}
+	a := strings.Index(got.User, "- Roland Redbeard took a toll")
+	b := strings.Index(got.User, "- Yancy Yellowbeard shot you up")
+	h := strings.Index(got.User, header)
+	trig := strings.Index(got.User, "What just happened")
+	if h < 0 || a < h || b < a || trig < b {
+		t.Errorf("memory block misplaced (h=%d a=%d b=%d trigger=%d):\n%s", h, a, b, trig, got.User)
+	}
+	if rel := strings.LastIndex(got.User, "People nearby you know:"); rel >= 0 && rel > h {
+		t.Errorf("memory precedes relationships:\n%s", got.User)
+	}
+}
+
+func TestRenderNoMemory(t *testing.T) {
+	in := baseInput(t)
+	in.Situation.Memory = nil
+	got, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got.User, "What you remember") {
+		t.Error("memory heading rendered with no memory")
+	}
+}

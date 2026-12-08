@@ -45,6 +45,7 @@ type Situation struct {
 	Activity    string
 	Present     []string // agent ids present
 	Trade       []string // real trade leads from the market database; quotable
+	Memory      []string // remembered-event lines about those present; true, rendered as given
 }
 
 // Input is everything Render needs.
@@ -142,6 +143,12 @@ func renderUser(in Input) string {
 		b.WriteString("People nearby you know:\n")
 		for _, r := range rels {
 			fmt.Fprintf(&b, "- %s: %s\n", Sanitize(r[0]), r[1])
+		}
+	}
+	if len(s.Memory) > 0 {
+		b.WriteString("What you remember of those here (true; add nothing to it):\n")
+		for _, m := range s.Memory {
+			fmt.Fprintf(&b, "- %s\n", Sanitize(m))
 		}
 	}
 	if t := Sanitize(in.Trigger); t != "" {

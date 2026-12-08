@@ -61,6 +61,9 @@ func TestRenderRealCohortUnderBudget(t *testing.T) {
 			for rel := range p.Relationships {
 				in.Situation.Present = append(in.Situation.Present, rel)
 			}
+			for range 3 {
+				in.Situation.Memory = append(in.Situation.Memory, strings.Repeat("m", 110))
+			}
 			most := 0
 			for seed := range uint64(32) {
 				in.Seed = seed
