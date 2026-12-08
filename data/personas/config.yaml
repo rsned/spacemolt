@@ -63,12 +63,14 @@ trade_leads:
   max: 2
   channels: [faction, local, system]
 
-# Event memory: what a pilot remembers of the people present (tolls, shots,
-# rescues, ships lost) is put in its shadow prompt from
-# data/personas/memory.db; outside players' names are hashed in the decision
-# log. The stager (shadow only) records made-up toll encounters between a
-# docked pirate and a merchant at the same POI; staged events are read only
-# in shadow mode. Both ship OFF.
+# Event memory (spec: docs/superpowers/specs/2026-12-08-persona-event-memory-design.md).
+# What a pilot remembers of the people present (tolls, shots, rescues, ships
+# lost) is put in its shadow prompt from data/personas/memory.db; outside
+# players' names are hashed in the decision log. The stager records made-up
+# toll encounters between a docked pirate and a merchant at the same POI.
+# Staged events are SHADOW-ONLY: they are read only in shadow mode and never
+# in a live prompt. `since` (RFC 3339) ignores every event before it, so the
+# trial can start from a clean slate. Both switches ship OFF.
 memory:
   enabled: false
   max_lines: 3          # 1..5

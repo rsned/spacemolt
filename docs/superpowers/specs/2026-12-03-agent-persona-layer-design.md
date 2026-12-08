@@ -465,6 +465,18 @@ Promotion between phases is an operator config edit, gated on numbers.
      changes.
   3. Verify the commit in each pilot's presence file.
 
+### 10a. Event memory (addendum, 2026-12-08)
+
+A fading memory of who did what to whom (tolls, shots, rescues, ships lost)
+reaches the shadow prompt as short lines about the people present. It is
+specified in `2026-12-08-persona-event-memory-design.md`. The parts: the
+store `data/personas/memory.db`; the operator subcommands `persona remember`
+(record an event) and `persona memory` (show what a pilot would recall, or
+`--list` the raw events); the `memory:` block in `data/personas/config.yaml`
+(shipped off, as is its shadow-only stager); and the new decision-log field
+`memory`, which holds the lines put in the prompt with outside players'
+names hashed.
+
 ### 11. Cohort prep (operator-approved ops, no code)
 
 - **pirate-1:** rescue and refuel him (quarantined, fuel 2/90, no worker).
