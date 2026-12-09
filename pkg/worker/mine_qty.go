@@ -129,6 +129,10 @@ func (d *WorkerDispatch) MineQtyAt(ctx context.Context, itemID string, qty int, 
 		return fmt.Errorf("mine_qty_at: %s is a pirate stronghold and this agent lacks the pirate unlock", systemID)
 	}
 	blocked, reason := lawlessBlocked(sys, d.pirateUnlocked(ctx))
+	if blocked && sys != nil && mineLawlessWaiver(sys.ID, d.Station) {
+		blocked = false
+		fmt.Fprintf(d.Out, "mine_qty_at: lawless gate waived: %s is station #2 mining ground and this bot is based there\n", sys.ID) //nolint:errcheck
+	}
 	if blocked {
 		return fmt.Errorf("mine_qty_at: lawless gate: %s", reason)
 	}
@@ -351,6 +355,23 @@ func lawlessBlocked(sys *knowledge.System, unlocked bool) (blocked bool, reason 
 		return false, ""
 	}
 	return true, fmt.Sprintf("%s is Lawless (%s) and this agent lacks the pirate unlock", sys.ID, sys.SecurityStatus)
+}
+
+// Station #2 (Jim Bob's Backwater Shack) sits in beid, a Lawless system;
+// ironpeak, also Lawless, is the next system over.
+const (
+	beidSystemID     = "beid"
+	ironpeakSystemID = "ironpeak"
+	beidStationPOIID = "4650c48e3b6787e6cbeb69ebb3c61933"
+)
+
+// mineLawlessWaiver is the ONE exception to the mining Lawless gate: a bot
+// whose home station is station #2 may mine in beid, that station's own
+// system, and in neighbouring ironpeak (its exotic matter node) without the
+// pirate unlock (operator, 2026-12-09). It waives nothing for any other
+// system, and nothing for a miner based elsewhere.
+func mineLawlessWaiver(systemID, homeStation string) bool {
+	return homeStation == beidStationPOIID && (systemID == beidSystemID || systemID == ironpeakSystemID)
 }
 
 // pirateUnlocked reports whether this agent holds the pirate unlock, read from

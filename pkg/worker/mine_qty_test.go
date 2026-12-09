@@ -545,6 +545,26 @@ func TestLawlessBlockedIgnoresCase(t *testing.T) {
 	}
 }
 
+func TestMineLawlessWaiverOnlyBeidHomeBots(t *testing.T) {
+	cases := []struct {
+		system, home string
+		want         bool
+	}{
+		{"beid", beidStationPOIID, true},
+		{"beid", "frontier_station", false},
+		{"beid", "", false},
+		{"ironpeak", beidStationPOIID, true},
+		{"ironpeak", "frontier_station", false},
+		{"cloverfield", beidStationPOIID, false},
+		{"glenhaven", "glenhaven_station", false},
+	}
+	for _, c := range cases {
+		if got := mineLawlessWaiver(c.system, c.home); got != c.want {
+			t.Errorf("mineLawlessWaiver(%q, %q) = %v, want %v", c.system, c.home, got, c.want)
+		}
+	}
+}
+
 func TestPirateUnlockedFalseWithoutAssets(t *testing.T) {
 	d := &WorkerDispatch{AgentID: "miner-1", Out: io.Discard}
 	if d.pirateUnlocked(context.Background()) {
