@@ -8285,6 +8285,17 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 	case "list_ships":
 		return simpleCommand(client, client.ListShips, ctx, 2*time.Second, cmd, format)
 
+	case "refit_ship":
+		// Free, docked: brings an old-spec hull to its class's current stats
+		// and default modules. All cargo and the old modules go to this
+		// station's storage.
+		err := simpleCommand(client, client.RefitShip, ctx, 5*time.Second, cmd, format)
+		if err == nil {
+			_ = client.GetShip(ctx)
+			invalidateSurveyScannerCache()
+		}
+		return err
+
 	case "switch_ship":
 		if len(parts) < 2 {
 			return fmt.Errorf("usage: switch_ship <ship-id>")
