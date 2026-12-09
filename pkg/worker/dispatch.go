@@ -346,6 +346,7 @@ var supported = map[string]bool{
 	// schedule seed is recognised and skipped instead of falling through to the
 	// unknown-command error on every cycle, forever. See its case in Run.
 	"get_system_agents": true, "get_nearby": true,
+	"release": true, "release_at": true, "faction_accept_invite": true, "switch_hull": true,
 }
 
 // Supports reports whether cmd is in the curated worker vocabulary.

@@ -13,7 +13,7 @@
 // Examples:
 //
 //	fleet-do craftsman-2 deliver cargo_expander_iii 10 faction:<base> <base> miningbot_0100
-//	fleet-do miningbot_0000 release hydrogen_gas <base> trucker-100 2000
+//	fleet-do miningbot_0000 release hydrogen_gas <base> trucker-100 2000   (gifts all above 2000)
 //	fleet-do craftsman-2 faction_withdraw modulated_mining_laser 4
 //
 // The command must be one the worker's schedule accepts (the curated set in
