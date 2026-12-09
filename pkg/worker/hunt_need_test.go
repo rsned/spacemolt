@@ -88,14 +88,14 @@ func TestHuntAdmissibleNeedRefusesUnknownRole(t *testing.T) {
 	}
 }
 
-func TestHuntAdmissibleNeedCapsDifficultyAt2(t *testing.T) {
+func TestHuntAdmissibleNeedCapsDifficultyAt5(t *testing.T) {
 	n := huntNeed{Species: []string{"frost_moth"}}
 	grazer := func(string) string { return "grazer" }
-	if ok, _ := huntAdmissibleNeed(n, 2, grazer, nil, huntThreat{}); !ok {
-		t.Error("difficulty 2 should pass")
+	if ok, _ := huntAdmissibleNeed(n, 5, grazer, nil, huntThreat{}); !ok {
+		t.Error("difficulty 5 should pass")
 	}
-	if ok, _ := huntAdmissibleNeed(n, 3, grazer, nil, huntThreat{}); ok {
-		t.Error("difficulty 3 should be refused")
+	if ok, _ := huntAdmissibleNeed(n, 6, grazer, nil, huntThreat{}); ok {
+		t.Error("difficulty 6 should be refused")
 	}
 }
 

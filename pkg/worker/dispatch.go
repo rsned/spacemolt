@@ -56,6 +56,10 @@ type WorkerDispatch struct {
 	AgentID         string // claim owner for opportunity-claiming roles (e.g. hauler)
 	Station         string // home base id: pins the assist and missionrunner roles
 	GiftTo          string // hunt: collector agent id banked parts are gifted to (empty = bank only)
+	// ResidentStatusPath is the marketbot overmind's status file (hunt): docked
+	// beside a marketbot listed there, banked parts are gifted to it. Empty =
+	// never.
+	ResidentStatusPath string
 	// HuntAmmoCap is the most credits a hunt sortie spends on ammunition
 	// (0 -> huntDefaultAmmoCreditCap). HuntExplore is the per-kind exploration
 	// rate of the hunt decisions; nil or empty leaves every kind at 0.
@@ -658,6 +662,7 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 			// The hunter's base: docked there, a pass banks its spare parts.
 			HomeStation: d.Station,
 			GiftTo:      d.GiftTo,
+			ResidentAt:  ResidentAtFromStatus(d.ResidentStatusPath, time.Now),
 		})
 	case "collect_gifts":
 		// collect_gifts STATION... : the hunter base stations to collect from.

@@ -282,6 +282,10 @@ type HuntDeps struct {
 	// gifted to at HomeStation (resolved to its username for send_gift).
 	// Empty = bank only, never gift.
 	GiftTo string
+	// ResidentAt names the marketbot of ours docked at a station POI ("" =
+	// none); nil = no marketbot anywhere. Docked beside one, banked parts are
+	// gifted to it (hunt_surplus.go).
+	ResidentAt func(poi string) string
 	// usernameFor resolves an agent id to its in-game username (nil ->
 	// UsernameFor under AgentsDir); a test seam.
 	usernameFor func(agentID string) (string, error)
@@ -402,6 +406,7 @@ func Hunt(ctx context.Context, deps HuntDeps) error {
 		return nil
 	}
 	// A docked hunter with an empty tank and no way to fill it stays put.
+	huntPayBounties(ctx, deps, out, who)
 	if huntStrandedAtDock(ctx, deps, out, who) {
 		return nil
 	}
@@ -507,6 +512,16 @@ func Hunt(ctx context.Context, deps HuntDeps) error {
 	// grow back, so top it up here or carry the damage into every pass that
 	// follows.
 	huntRepairAtDock(ctx, deps, out, who, deps.Client.GetState())
+	huntRefuelAtHome(ctx, deps, out, who)
+
+	// A one-off errand the operator left (hunt_errand.go) goes before the
+	// next job: no sortie is open here.
+	if huntRunErrand(ctx, deps, out, who, huntFlyTo) {
+		return nil
+	}
+	// At Conjunction Junction the faction's own posted deliveries are filled
+	// from the hold before anything is banked (hunt_faction_need.go).
+	huntFactionHandIn(ctx, deps, out, who)
 
 	// Where we are reading the board FROM. The gate keys on this so docking
 	// somewhere new always reads the new board immediately.
@@ -1219,6 +1234,7 @@ func huntReadBoard(ctx context.Context, deps HuntDeps, out io.Writer) (serverapi
 		// for eight hours on 2026-11-23, because only a dry board roams.
 		if huntNoMissionServices(err) {
 			fmt.Fprintf(out, "hunt: no mission board here (%v); treating it as dry\n", err) //nolint:errcheck
+			huntAppendFactionMissions(ctx, deps, out, &board)
 			return board, true
 		}
 		fmt.Fprintf(out, "hunt: get_missions: %v\n", err) //nolint:errcheck

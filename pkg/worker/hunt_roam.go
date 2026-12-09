@@ -52,6 +52,9 @@ type huntRoam struct {
 	// HomeBoardUTC is when a home-grounds sortie last ended at a station
 	// with a mission board instead of at home (huntHomeSortieEndsAtBoard).
 	HomeBoardUTC string `json:"home_board_utc,omitempty"`
+	// HomeEmptyUTC is when a home-grounds sortie last closed without a kill
+	// (huntNoteHomeSweep); the grounds rest for huntHomeRestAfterEmpty.
+	HomeEmptyUTC string `json:"home_empty_utc,omitempty"`
 	UpdatedUTC   string `json:"updated_utc,omitempty"`
 }
 
@@ -158,6 +161,11 @@ const (
 	// of fuel a day each on that commute and banked 2,500 parts there that
 	// nothing collects.
 	huntHomeBoardEvery = 2 * time.Hour
+	// huntHomeRestAfterEmpty is how long the home grounds are left alone
+	// after a sweep that killed nothing. On 2026-12-06 four hunters swept the
+	// same three Cloverfield grounds about 40 times an hour between them,
+	// nearly all empty, and each burned most of a tank every two hours.
+	huntHomeRestAfterEmpty = 30 * time.Minute
 
 	// The kinds huntNextMove returns.
 	huntMoveStation = "station"
@@ -426,6 +434,11 @@ func huntRoamAfterDry(ctx context.Context, deps HuntDeps, out io.Writer, who str
 	roam.Visited = huntAddVisited(roam.Visited, current)
 	stations := huntNearbyEmpireStations(ctx, deps.KB, graph, current, systems, huntPoliceFloor(deps))
 	kind, target := huntNextMove(graph, current, stations, roam, systems)
+	// A hunter with a beat works that region's boards and nothing else
+	// (hunt_beat.go).
+	if beat := huntLoadBeat(deps, out); beat != "" {
+		kind, target = huntBeatMove(graph, current, huntBeatStations(ctx, deps.KB, graph, beat, systems, huntPoliceFloor(deps)), roam)
+	}
 
 	switch kind {
 	case huntMoveStation, huntMoveCapital:
@@ -442,6 +455,9 @@ func huntRoamAfterDry(ctx context.Context, deps HuntDeps, out io.Writer, who str
 	case huntMoveHome:
 		huntSaveRoam(deps, out, roam)
 		if st.CurrentPOI == huntHomePOI && st.Doc {
+			if huntHomeResting(roam, huntNow(deps)) {
+				return false
+			}
 			fmt.Fprintf(out, "hunt[%s]: boards nearby are dry; hunting the home grounds\n", who) //nolint:errcheck
 			return true
 		}
@@ -584,4 +600,29 @@ func huntHomeSortieEndsAtBoard(deps HuntDeps, out io.Writer) bool {
 func huntEndHomeSortieAtHome(ctx context.Context, deps HuntDeps, out io.Writer, who string) error {
 	fmt.Fprintf(out, "hunt[%s]: home grounds sortie over; docking at Conjunction Junction\n", who) //nolint:errcheck
 	return huntFlyTo(ctx, deps, out, true, huntHomeSystem, huntHomePOI)
+}
+
+// huntHomeResting reports whether the home grounds are still resting after an
+// empty sweep.
+func huntHomeResting(r huntRoam, now time.Time) bool {
+	last, err := time.Parse(time.RFC3339, r.HomeEmptyUTC)
+	return err == nil && now.Sub(last) < huntHomeRestAfterEmpty
+}
+
+// huntNoteHomeSweep records how a home-grounds sortie ended: one without a
+// kill starts the rest, one with a kill clears it.
+func huntNoteHomeSweep(deps HuntDeps, out io.Writer, kills int) {
+	r := huntLoadRoam(deps, out)
+	if kills > 0 {
+		if r.HomeEmptyUTC == "" {
+			return
+		}
+		r.HomeEmptyUTC = ""
+		huntSaveRoam(deps, out, r)
+		return
+	}
+	now := huntNow(deps)
+	r.HomeEmptyUTC = rfc(now)
+	huntSaveRoam(deps, out, r)
+	fmt.Fprintf(out, "hunt[%s]: home grounds swept empty; leaving them alone for %s\n", huntWho(deps), huntHomeRestAfterEmpty) //nolint:errcheck
 }

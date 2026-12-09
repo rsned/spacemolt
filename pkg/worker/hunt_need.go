@@ -11,7 +11,9 @@ import (
 )
 
 // huntNeedMaxDifficulty is the hardest Station Need the hunt worker accepts.
-const huntNeedMaxDifficulty = 2
+// Raised from 2 to 5 on 2026-12-05 (operator); the species gates
+// (huntAdmissibleNeed) are what keep a hunter off a strong predator.
+const huntNeedMaxDifficulty = 5
 
 // huntDroppedByMarker introduces the source creature in a Station Need
 // description: "Dropped by: Frost-Moth (only where it still feeds on ...)."
@@ -35,6 +37,24 @@ type huntNeed struct {
 	// Radius is the ground search radius (jumps) the need was taken at; every
 	// re-pick of its ground stays within it.
 	Radius int
+}
+
+// home reports whether the need is delivered to the home system. Only our own
+// faction posts there (Conjunction Junction has no mission board), so a home
+// need is the operator's own request: it is exempt from the difficulty cap,
+// may be delivered into cloverfield, and may be hunted on cloverfield's own
+// grounds, all under the home-hunting waiver.
+func (n huntNeed) home() bool { return n.SystemID != "" && n.SystemID == huntHomeSystem }
+
+// huntNeedDifficulty is the difficulty a need is admitted at: a home need is
+// the faction's own posting and its number is not a danger rating (the server
+// stamped 5 on "deliver one Raw Xeno Meat", 2026-12-05), so it counts as 0.
+// The species gates still apply.
+func huntNeedDifficulty(n huntNeed, difficulty int) int {
+	if n.home() {
+		return 0
+	}
+	return difficulty
 }
 
 // huntParseNeed reads a Station Need from a board entry. It accepts only a

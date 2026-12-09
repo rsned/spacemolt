@@ -255,7 +255,7 @@ func huntNeedGroundUpTo(ctx context.Context, kb knowledge.Base, nk huntNeedKB, n
 		c := byPOI[id]
 		ok, seen := policed[c.system]
 		if !seen {
-			ok = huntPolicedSystem(ctx, kb, c.system, floor)
+			ok = huntPolicedSystem(ctx, kb, c.system, floor) || (need.home() && huntHomeLawlessWaiver(c.system))
 			policed[c.system] = ok
 		}
 		if !ok || huntPOIHazardous(ctx, kb, c.system, c.poi) {
@@ -455,7 +455,7 @@ func huntNeedJob(ctx context.Context, deps HuntDeps, out io.Writer, who string, 
 			fmt.Fprintf(out, "hunt: skip need %s (%s): abandoned after dry searches within the last %s\n", e.MissionID, e.Title, huntNeedGaveUpFor) //nolint:errcheck
 			continue
 		}
-		if admit, reason := huntAdmissibleNeed(n, e.Difficulty, lk.roleOf, lk.hullOf, th); !admit {
+		if admit, reason := huntAdmissibleNeed(n, huntNeedDifficulty(n, e.Difficulty), lk.roleOf, lk.hullOf, th); !admit {
 			fmt.Fprintf(out, "hunt: skip need %s (%s): %s\n", e.MissionID, e.Title, reason) //nolint:errcheck
 			continue
 		}
@@ -463,7 +463,7 @@ func huntNeedJob(ctx context.Context, deps HuntDeps, out io.Writer, who string, 
 			fmt.Fprintf(out, "hunt: skip need %s (%s): no delivery base named\n", e.MissionID, e.Title) //nolint:errcheck
 			continue
 		}
-		if !huntPolicedSystem(ctx, deps.KB, n.SystemID, huntPoliceFloor(deps)) {
+		if !n.home() && !huntPolicedSystem(ctx, deps.KB, n.SystemID, huntPoliceFloor(deps)) {
 			fmt.Fprintf(out, "hunt: skip need %s (%s): delivery system %s is not empire-policed\n", e.MissionID, e.Title, n.SystemID) //nolint:errcheck
 			continue
 		}
@@ -547,7 +547,7 @@ func huntResumeNeed(ctx context.Context, deps HuntDeps, out io.Writer, who strin
 	if !ok {
 		return huntJob{}, false // not a creature need
 	}
-	if admit, reason := huntAdmissibleNeed(n, m.Difficulty, lk.roleOf, lk.hullOf, huntLoadThreat(ctx, deps)); !admit {
+	if admit, reason := huntAdmissibleNeed(n, huntNeedDifficulty(n, m.Difficulty), lk.roleOf, lk.hullOf, huntLoadThreat(ctx, deps)); !admit {
 		fmt.Fprintf(out, "hunt[%s]: holding need %s (%s), not resuming: %s\n", who, m.MissionID, m.Title, reason) //nolint:errcheck
 		return huntJob{}, false
 	}
@@ -561,7 +561,7 @@ func huntResumeNeed(ctx context.Context, deps HuntDeps, out io.Writer, who strin
 	}
 	// The accept-time guard, re-checked: policing can change, and a held
 	// need must not be delivered into Lawless space.
-	if !huntPolicedSystem(ctx, deps.KB, n.SystemID, huntPoliceFloor(deps)) {
+	if !n.home() && !huntPolicedSystem(ctx, deps.KB, n.SystemID, huntPoliceFloor(deps)) {
 		fmt.Fprintf(out, "hunt[%s]: holding need %s (%s), not resuming: delivery system %s is not empire-policed\n", who, m.MissionID, m.Title, n.SystemID) //nolint:errcheck
 		return huntJob{}, false
 	}
@@ -620,7 +620,7 @@ func huntTravelToNeedGround(ctx context.Context, deps HuntDeps, out io.Writer, n
 		}
 	}
 	fmt.Fprintf(out, "hunt: heading to %s/%s (%s) for %s\n", sys, poi, why, need.ItemID) //nolint:errcheck
-	if err := huntFlyPoliced(ctx, deps, out, false, sys, poi); err != nil {
+	if err := huntFlyPoliced(ctx, deps, out, need.home(), sys, poi); err != nil {
 		return "", fmt.Errorf("transit to %s: %w", poi, err)
 	}
 	return poi, nil
@@ -684,7 +684,7 @@ func huntDeliverNeed(ctx context.Context, deps HuntDeps, out io.Writer, who stri
 			}
 		}
 		fmt.Fprintf(out, "hunt[%s]: delivering %d %s to %s/%s\n", who, need.Quantity, need.ItemID, need.SystemID, targetPOI) //nolint:errcheck
-		if err := huntFlyPoliced(ctx, deps, out, false, need.SystemID, targetPOI); err != nil {
+		if err := huntFlyPoliced(ctx, deps, out, need.home(), need.SystemID, targetPOI); err != nil {
 			fmt.Fprintf(out, "hunt: transit to %s: %v; %s held for next pass\n", targetPOI, err, job.boardID) //nolint:errcheck
 			huntEscapeBattle(ctx, deps, out, who, "on the delivery leg", err)
 			return false

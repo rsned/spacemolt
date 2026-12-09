@@ -548,7 +548,7 @@ func TestHuntResumedNeedHeldWhenNoLongerAdmissible(t *testing.T) {
 	kb := huntNeedKBFixture(t)
 	f := newHuntNeedFake(t, "gauntlet", huntFakeOpts{
 		heldAtStart:    true,
-		activeMissions: []serverapi.ActiveMission{huntCausticActive(3)},
+		activeMissions: []serverapi.ActiveMission{huntCausticActive(huntNeedMaxDifficulty + 1)},
 		creatures:      huntGrazers("c1"),
 	})
 	f.raw["missions"] = boardJSON(t)

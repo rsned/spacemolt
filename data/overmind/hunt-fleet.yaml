@@ -18,14 +18,17 @@
 # a mission board, travels to the quarry's own POI type, and stays out for the
 # whole sortie.
 #
-# Optional agent fields, both left unset in this file (defaults apply):
+# Optional agent fields:
 #   hunt_ammo_cap  most credits one sortie may spend on ammunition from the
 #                  market. Default 5000. A hunter never spends below a small
 #                  credit floor kept for fuel and repair.
 #   hunt_explore   exploration rates for the hunt decisions, comma-separated
-#                  kind=epsilon with kind provision or return and epsilon 0 to
+#                  kind=epsilon with kind provision, return or target and epsilon 0 to
 #                  1, for example "provision=0.15,return=0.05". Default empty,
-#                  which means the rules decide every time.
+#                  which means the rules decide every time. SET for the
+#                  seven running hunters on 2026-12-04 at the design's
+#                  rates, to give the hunt model data on choices the rules
+#                  never make.
 # Decision records are written to data/agents/<agent>/hunt-decisions/. See
 # docs/ops/hunt-refit-and-depot.md.
 #
@@ -55,17 +58,18 @@
 # out and unnecessary. The hunt role finds its own ground; this is recorded for
 # the operator.
 workers:
-  - { agent_id: pirate-6, role: hunt, station: frontier_station }   # pirate unlock done 2026-11-24
-  - { agent_id: pirate-7, role: hunt, station: frontier_station }   # pirate unlock done 2026-11-24
-  - { agent_id: pirate-8, role: hunt, station: frontier_station }   # pirate unlock done 2026-11-24
-  - { agent_id: pirate-9, role: hunt, station: frontier_station }   # pirate unlock done 2026-11-24
-  - { agent_id: pirate-10, role: hunt, station: frontier_station }   # pirate unlock done 2026-11-24
+  - { agent_id: pirate-6, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }   # pirate unlock done 2026-11-24
+  - { agent_id: pirate-7, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }   # pirate unlock done 2026-11-24
+  - { agent_id: pirate-8, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }   # pirate unlock done 2026-11-24
+  - { agent_id: pirate-9, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }   # pirate unlock done 2026-11-24
+  - { agent_id: pirate-10, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }   # pirate unlock done 2026-11-24
 
   # UNLOCK GRADUATES 2026-09-09 — pirate-1/5/13 banked the pirate unlock and were
   # idling in the unlock pool. Role follows the id prefix: pirate-* is `hunt`.
   # They are the ONLY unlocked agents in this fleet — pirate-6..10 are all still
   # pirate-locked, and hunt.go carries no stronghold guard, so these three are
   # currently the safest hunters on the roster.
-  - { agent_id: pirate-1, role: hunt, station: frontier_station }
-  - { agent_id: pirate-5, role: hunt, station: frontier_station }
-  - { agent_id: pirate-13, role: hunt, station: frontier_station }
+  # pirate-1 left the hunt fleet 2026-12-04 (operator: going to a different fleet)
+  # - { agent_id: pirate-1, role: hunt, station: frontier_station }
+  - { agent_id: pirate-5, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }
+  - { agent_id: pirate-13, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }

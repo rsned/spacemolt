@@ -133,6 +133,9 @@ func huntCloseSortie(ctx context.Context, deps HuntDeps, out io.Writer, s *huntd
 		}
 		fmt.Fprintf(out, "hunt[%s]: sortie %s closed: %s (%d ground(s), %d fight(s), %d kill(s))\n", //nolint:errcheck
 			huntWho(deps), s.ID, result, len(s.Grounds), s.Fights, s.Kills)
+		if job.home {
+			huntNoteHomeSweep(deps, out, s.Kills)
+		}
 	}
 	if deps.ReportSortie != nil {
 		deps.ReportSortie(result)

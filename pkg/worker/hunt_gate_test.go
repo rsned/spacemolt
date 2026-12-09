@@ -127,10 +127,11 @@ func TestHuntAdmissibleNeedsAKillObjective(t *testing.T) {
 	}
 }
 
-// Defaults are the safe end: cap 1, wildlife only.
+// Defaults: cap 5 (operator, 2026-12-05), wildlife only, and the cap still
+// under leviathan_bounty's 6.
 func TestHuntGateDefaults(t *testing.T) {
-	if huntDefaultMaxDifficulty != 1 {
-		t.Errorf("default cap = %d, want 1", huntDefaultMaxDifficulty)
+	if huntDefaultMaxDifficulty != 5 {
+		t.Errorf("default cap = %d, want 5", huntDefaultMaxDifficulty)
 	}
 	if !huntWildlifeOnlyDefault {
 		t.Error("wildlife-only must default on")

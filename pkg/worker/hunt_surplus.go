@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
@@ -82,7 +85,8 @@ func huntUsername(deps HuntDeps, agentID string) (string, error) {
 // reserved consumables and up to keep[item] units of the active need goes to
 // personal storage. When the bankable parts in storage there total at least
 // huntGiftBatch, each is gifted from storage -- at CJ to haulDumpRecipient, at
-// the base to the GiftTo collector (empty GiftTo banks only).
+// a station where one of our marketbots is docked to that marketbot, at the
+// base to the GiftTo collector (empty GiftTo banks only).
 //
 // At any other station the parts are stored and nothing is gifted. A hunter
 // never flies anywhere just to bank.
@@ -101,12 +105,19 @@ func huntBankSurplus(ctx context.Context, deps HuntDeps, out io.Writer, keep map
 	// 2026-11-23, "for now"): the base is out of reach of most hunters and a
 	// hold full of loot leaves no room for ammunition. Nothing collects them
 	// from there yet.
-	storeOnly := !atCJ && (deps.HomeStation == "" || !huntAtStation(ctx, deps.KB, st, deps.HomeStation))
+	// Docked beside one of our marketbots, the batch goes to it (operator,
+	// 2026-12-05): its station is on the haul network, so parts banked
+	// anywhere a marketbot lives no longer wait for a collector.
+	resident := ""
+	if !atCJ && deps.ResidentAt != nil {
+		resident = deps.ResidentAt(st.CurrentPOI)
+	}
+	storeOnly := !atCJ && resident == "" && (deps.HomeStation == "" || !huntAtStation(ctx, deps.KB, st, deps.HomeStation))
 	where := deps.HomeStation
 	switch {
 	case atCJ:
 		where = haulDumpSystem
-	case storeOnly:
+	case storeOnly || resident != "":
 		where = st.CurrentPOI
 	}
 
@@ -152,8 +163,11 @@ func huntBankSurplus(ctx context.Context, deps HuntDeps, out io.Writer, keep map
 	}
 
 	recipientID := deps.GiftTo
-	if atCJ {
+	switch {
+	case atCJ:
 		recipientID = haulDumpRecipient
+	case resident != "":
+		recipientID = resident
 	}
 	if recipientID == "" {
 		fmt.Fprintf(out, "hunt: %d part(s) banked at %s; no collector configured, holding\n", total, where) //nolint:errcheck
@@ -255,7 +269,56 @@ func huntBankAtDock(ctx context.Context, deps HuntDeps, out io.Writer, who strin
 		}
 		keep[id] = max(keep[id], q)
 	}
+	// At home, sell into the station's buy orders first (hunt_home_sell.go).
+	huntSellAtHome(ctx, deps, out, who, keep)
 	if err := huntBankSurplus(ctx, deps, out, keep); err != nil {
 		fmt.Fprintf(out, "hunt[%s]: banking: %v; hunting on\n", who, err) //nolint:errcheck
+	}
+}
+
+// huntResidentMaxAge is how old a marketbot's last heartbeat may be for its
+// station to count: an older row may describe a marketbot that has since left.
+const huntResidentMaxAge = time.Hour
+
+// ResidentAtFromStatus returns a lookup from a station POI id to the resident
+// marketbot docked there, read from the marketbot overmind's status file on
+// every call (the file is small and rewritten every few seconds). A missing or
+// unreadable file, an undocked or stale marketbot, and an empty POI all give
+// "". Two marketbots at one station give the lowest agent id.
+//
+// A gift lands in the recipient's storage at the sending station, so a
+// marketbot that left since its last heartbeat still owns what it is given;
+// the parts only wait for it there.
+func ResidentAtFromStatus(path string, now func() time.Time) func(poi string) string {
+	return func(poi string) string {
+		if poi == "" || path == "" {
+			return ""
+		}
+		raw, err := os.ReadFile(path) //nolint:gosec // operator-configured status file
+		if err != nil {
+			return ""
+		}
+		var status struct {
+			Workers []struct {
+				AgentID  string    `json:"agent_id"`
+				Role     string    `json:"role"`
+				POI      string    `json:"poi"`
+				Docked   bool      `json:"docked"`
+				LastSeen time.Time `json:"last_seen"`
+			} `json:"workers"`
+		}
+		if json.Unmarshal(raw, &status) != nil {
+			return ""
+		}
+		best := ""
+		for _, w := range status.Workers {
+			if w.POI != poi || !w.Docked || !strings.HasPrefix(w.Role, "resident") || now().Sub(w.LastSeen) > huntResidentMaxAge {
+				continue
+			}
+			if best == "" || w.AgentID < best {
+				best = w.AgentID
+			}
+		}
+		return best
 	}
 }

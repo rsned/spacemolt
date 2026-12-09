@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -256,4 +257,62 @@ func huntLegRefused(err, reason error) string {
 		rest = rest[:end]
 	}
 	return rest
+}
+
+// huntHomeRefuelBelow is the tank fraction under which a hunter docked at
+// Conjunction Junction fills up. Fuel there is 3 cr a unit (operator,
+// 2026-12-06) against about 8 at First Step, where the tanks were being
+// filled until then.
+const huntHomeRefuelBelow = 0.75
+
+// huntRefuelAtHome fills the tank of a hunter docked at home once it is under
+// huntHomeRefuelBelow. A refusal is logged and the pass goes on.
+func huntRefuelAtHome(ctx context.Context, deps HuntDeps, out io.Writer, who string) {
+	st := deps.Client.GetState()
+	if st == nil || !st.Doc || st.CurrentPOI != huntHomePOI {
+		return
+	}
+	fuel, maxFuel := st.GetFuel()
+	if maxFuel <= 0 || fuel/maxFuel >= huntHomeRefuelBelow {
+		return
+	}
+	if err := deps.Client.Refuel(ctx); err != nil {
+		fmt.Fprintf(out, "hunt[%s]: refuel at home (fuel %d of %d): %v\n", who, int(fuel), int(maxFuel), err) //nolint:errcheck
+		return
+	}
+	fmt.Fprintf(out, "hunt[%s]: refuelled at home from %d of %d\n", who, int(fuel), int(maxFuel)) //nolint:errcheck
+}
+
+// huntBountyTried is when this process last tried to pay a bounty, so a
+// refused payment is retried once per board poll and not once per pass.
+var huntBountyTried time.Time
+
+// huntPayBounties clears each empire bounty the wallet covers. A bounty is
+// unpaid tax (647 cr of Outerrim property tax on pirate-7, 2026-12-07), and
+// an empire detains a pilot who docks while owing one (operator, 2026-12-08),
+// so it is paid before the credits go on fuel. pay_bounty works anywhere and
+// is all-or-nothing per empire.
+func huntPayBounties(ctx context.Context, deps HuntDeps, out io.Writer, who string) {
+	st := deps.Client.GetState()
+	if st == nil {
+		return
+	}
+	now := huntNow(deps)
+	if !huntBountyTried.IsZero() && now.Sub(huntBountyTried) < game.SleepMissionBoardPoll {
+		return
+	}
+	credits := int(st.Player.Credits)
+	for _, empire := range slices.Sorted(maps.Keys(st.Player.Standings)) {
+		owed := st.Player.Standings[empire].OutstandingBounty
+		if owed <= 0 || owed > credits {
+			continue
+		}
+		huntBountyTried = now
+		if err := deps.Client.PayBounty(ctx, empire, ""); err != nil {
+			fmt.Fprintf(out, "hunt[%s]: pay %s bounty of %d: %v\n", who, empire, owed, err) //nolint:errcheck
+			continue
+		}
+		credits -= owed
+		fmt.Fprintf(out, "hunt[%s]: paid %s bounty of %d\n", who, empire, owed) //nolint:errcheck
+	}
 }

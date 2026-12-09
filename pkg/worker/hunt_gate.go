@@ -22,7 +22,11 @@ const (
 	// table, and is REPEATABLE — so a selector optimising reward would choose it
 	// not once but forever, and the docs describe the Molt Leviathan as a
 	// predator that hunts ships and fights to the death.
-	huntDefaultMaxDifficulty = 1
+	//
+	// Raised to 5 on 2026-12-05 (operator: the fleet is working well, try up
+	// to 5). Gate 2 still refuses every combat mission that is not a curated
+	// wildlife hunt, and leviathan_bounty stays out at 6.
+	huntDefaultMaxDifficulty = 5
 
 	// huntWildlifeOnlyDefault is gate 2. Difficulty 2 holds both the safe
 	// repeatable wildlife culls and pirate_bounty / convoy_defense, which shoot

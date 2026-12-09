@@ -102,6 +102,7 @@ func main() {
 	sweepLaunchCost := flag.Float64("sweep-launch-cost", 0, "pathfinder_sweep: estimated fuel per pathfinder launch (the first launch measures it)")
 	freightMaxPackages := flag.Int("freight-max-packages", 1, "Max concurrent freight contracts for the missions role (sub-project C multi-package trips; 1 = single-contract v1 behavior)")
 	consignSpec := flag.String("consign", "", "Standing consignment rules, comma-separated item:recipient:min[:keep] — hand allow-listed goods from this station's personal storage to a named hauler on each idle pass (e.g. adamantite_ore:salvager-2:50). Explicit allow-list only: gifting is irreversible.")
+	residentStatus := flag.String("resident-status", "data/overmind/mb-status.json", "Marketbot overmind status file (hunt role): docked at a station where a marketbot listed there is docked, banked creature parts are gifted to it (empty = never)")
 	giftTo := flag.String("gift-to", "", "Collector hauler agent id (hunt role): banked creature parts are gifted to it at the home station (empty = bank only)")
 	huntAmmoCap := flag.Float64("hunt-ammo-cap", 5000, "Most credits a hunter spends on ammunition per sortie (hunt role)")
 	huntExploreSpec := flag.String("hunt-explore", "", "Hunt decision exploration rates, comma-separated kind=epsilon with kind provision, return or target, epsilon 0 to 1 (e.g. provision=0.15,return=0.05,target=0.15). Empty leaves exploration off.")
@@ -582,6 +583,7 @@ func main() {
 			dispatch.AgentID = *agentID
 			dispatch.Station = *station
 			dispatch.GiftTo = *giftTo
+			dispatch.ResidentStatusPath = *residentStatus
 			dispatch.HuntAmmoCap = *huntAmmoCap
 			dispatch.HuntExplore = huntExplore
 			dispatch.Role = *role
