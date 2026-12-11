@@ -185,11 +185,13 @@ func TestStateClone_AllFieldsCopied(t *testing.T) {
 		PendingTrades: []map[string]any{
 			{"trade_id": "trade-1", "partner": "Rival"},
 		},
-		PirateName:   "Blackbeard",
-		PirateTier:   "elite",
-		PirateID:     "pirate-001",
-		LastDamage:   25.5,
-		LastBattleID: "13ec2c95ba853a657b00385cf2683d49",
+		PirateName:      "Blackbeard",
+		PirateTier:      "elite",
+		PirateID:        "pirate-001",
+		LastDamage:      25.5,
+		LastBattleID:    "13ec2c95ba853a657b00385cf2683d49",
+		MinesSeen:       map[string]MineSighting{"p": {POIID: "p", Hostile: 1}},
+		MinesCheckedPOI: "p",
 		LastHazardDose: HazardDose{
 			HazardWarning: serverapi.HazardWarning{POIID: "the_maw", Hazard: &serverapi.POIHazard{Type: "radiation", Severity: 4}, Hull: 50, MaxHull: 200},
 			Tick:          7,

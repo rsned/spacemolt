@@ -545,6 +545,12 @@ type State struct {
 	// lands. Workers compare its At against "now" to decide whether to leave.
 	LastHazardDose HazardDose
 
+	// MinesSeen maps POI id -> the hostile mines a get_poi read last showed
+	// there (v0.767.0). MinesCheckedPOI is the POI of the latest get_poi read,
+	// so a worker can tell whether the POI it just arrived at was looked at.
+	MinesSeen       map[string]MineSighting
+	MinesCheckedPOI string
+
 	// ActiveHold is the hold on the ship from the latest hold_update push
 	// (e.g. a customs warp scrambler): the ship cannot jump, travel or dock
 	// while it is set. Nil when no hold is active.
@@ -732,6 +738,8 @@ func (s *State) Clone() *State {
 		PirateID:          s.PirateID,
 		LastDamage:        s.LastDamage,
 		LastHazardDose:    s.LastHazardDose.clone(),
+		MinesSeen:         copyMineSightings(s.MinesSeen),
+		MinesCheckedPOI:   s.MinesCheckedPOI,
 		ActiveHold:        s.ActiveHold.clone(),
 		ServerRestart:     s.ServerRestart.clone(),
 		LastRestartAt:     s.LastRestartAt,

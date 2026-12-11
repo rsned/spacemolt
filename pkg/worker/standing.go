@@ -528,6 +528,12 @@ func (deps StandingDeps) dispatch(ctx context.Context, tokens []string) error {
 	if gerr := hazardGate(ctx, deps.Out, st, time.Now(), resolved, deps.Runner.Run); gerr != nil {
 		return gerr
 	}
+	// Mines (v0.767.0): read a newly reached POI once, leave it if it shows
+	// hostile mines, and refuse to fly into or mine at one seen mined.
+	mc, _ := deps.Client.(mineClient)
+	if merr := mineGate(ctx, deps.Out, mc, st, time.Now(), resolved, deps.Runner.Run); merr != nil {
+		return merr
+	}
 	// Bound the command. Without this a reply lost to a disconnect parks the
 	// caller forever inside RequestHandle.Result (a sync.Cond wait that only
 	// the reply or a context cancel releases) while holding ExecMu -- which

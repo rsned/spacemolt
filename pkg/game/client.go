@@ -4210,16 +4210,20 @@ func (c *Client) parsePOIData(payload map[string]any) {
 	poi := POIFromAPI(ext)
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
+	// Mines (v0.767.0) sit beside "poi" in the payload, not inside it.
+	alert := c.recordMinesLocked(poi, payload)
 	for i, existing := range c.state.System.POIs {
 		if existing.ID == poi.ID {
 			c.state.System.POIs[i] = poi
-			return
+			break
 		}
 	}
 	// POI not in the system list — skip appending to avoid stale cross-system POIs.
 	// The authoritative POI list comes from get_system; get_poi only enriches existing entries.
+	c.mu.Unlock()
+	if alert != "" {
+		c.logEvent(alert)
+	}
 }
 
 // parseMapData extracts map information from get_map response
