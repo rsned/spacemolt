@@ -661,3 +661,28 @@ func TestCaptureActionLog_NoStoreIsNotAnError(t *testing.T) {
 }
 
 var errNoConnection = fmt.Errorf("not connected")
+
+// TestCaptureActionLog_ReturnsPlunderAlerts: a combat.ship_plundered event in
+// the walk comes back in Alerts, and only that event.
+func TestCaptureActionLog_ReturnsPlunderAlerts(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	reply := `{"entries":[` +
+		`{"id":5,"event_type":"combat.scan_detected","created_at":"2026-12-10T09:00:00Z","data":{"scanner":"x"}},` +
+		`{"id":6,"event_type":"combat.ship_plundered","created_at":"2026-12-10T09:01:00Z","data":{"plunderer":"Rook","value":"0"}}` +
+		`],"has_more":false,"next_since_id":6}`
+
+	res, err := CaptureActionLog(context.Background(), newActionLogClient(reply), st, "trucker-103", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Alerts) != 1 || res.Alerts[0].EventType != "combat.ship_plundered" {
+		t.Fatalf("alerts = %+v, want the one plunder", res.Alerts)
+	}
+	line := FormatActionLogAlert("trucker-103", res.Alerts[0])
+	for _, want := range []string{"PLUNDERED", "agent=trucker-103", "plunderer=Rook", "value=0"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("alert line %q missing %q", line, want)
+		}
+	}
+}

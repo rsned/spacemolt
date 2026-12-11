@@ -12207,21 +12207,22 @@ func runScript(client game.GameClient, ctx context.Context, arg string, format o
 }
 
 // battlePayload builds the battle message from `battle <action> [value]
-// [--stance s] [--target_id id] [--side_id n]`. A positional value fills the
+// [--stance s] [--target_id id] [--side_id n] [--intent capture|plunder]
+// [--marines n]`. intent and marines go with stance=board (v0.760 plunder). A positional value fills the
 // action's own field (`battle stance fire`, `battle target <id>`); it used to
 // be dropped silently, so the server saw a stance with no stance.
 func battlePayload(parts []string) (map[string]any, error) {
 	if len(parts) < 2 {
-		return nil, fmt.Errorf("usage: battle <action> [value] [--stance <stance>] [--target_id <id>] [--side_id <id>]")
+		return nil, fmt.Errorf("usage: battle <action> [value] [--stance <stance>] [--target_id <id>] [--side_id <id>] [--intent capture|plunder] [--marines <n>]")
 	}
 	action := parts[1]
 	payload := map[string]any{"action": action}
-	flags, err := parseFlagArgs(parts[2:], "stance", "target_id", "side_id")
+	flags, err := parseFlagArgs(parts[2:], "stance", "target_id", "side_id", "intent", "marines")
 	if err != nil {
 		return nil, err
 	}
 	for k, v := range flags {
-		if k == "side_id" {
+		if k == "side_id" || k == "marines" {
 			if n, ok := flagInt(v); ok {
 				payload[k] = n
 			}

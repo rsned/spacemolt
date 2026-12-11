@@ -3300,9 +3300,9 @@ func (c *Client) handleResponse(resp protocol.Response) {
 		c.debugLogger.Printf("[BATTLE JOINED] %s (%s) joined side %d", ev.Username, ev.PlayerID, ev.SideID)
 
 	case protocol.TypeBattleLeft:
-		// A combatant left the fight. This is NOT the battle ending -- that is
-		// battle_ended -- so InBattle stays as it is: the remaining hostiles
-		// are still shooting. The frame carries no battle_id, so the remembered
+		// A combatant left the fight. For anyone else this is NOT the battle
+		// ending -- that is battle_ended -- so InBattle stays as it is: the
+		// remaining hostiles are still shooting. The frame carries no battle_id, so the remembered
 		// id must survive untouched, and player_id may name a creature
 		// (crt_ prefix) with an empty username.
 		var ev serverapi.BattleLeft
@@ -3314,6 +3314,21 @@ func (c *Client) handleResponse(resp protocol.Response) {
 			who = ev.PlayerID
 		}
 		c.debugLogger.Printf("[BATTLE LEFT] %s left (%s)", who, ev.Reason)
+
+		// Our own ship leaving IS the end of the fight for us. A ship that
+		// surrendered to boarders (plunder) gets no battle_ended, so without
+		// this InBattle stays set and the worker keeps acting as if in combat.
+		c.mu.Lock()
+		self := ev.PlayerID != "" && ev.PlayerID == c.state.Player.ID
+		if self {
+			c.state.InBattle = false
+			c.state.InCombat = false
+		}
+		system, poi := c.state.CurrentSystem, c.state.CurrentPOI
+		c.mu.Unlock()
+		if self && ev.Reason == "surrendered" {
+			c.logEvent(fmt.Sprintf("🏴 PLUNDERED: boarded and surrendered at %s (%s); cargo was taken -- re-read cargo before trading", poi, system))
+		}
 
 	case protocol.TypeBattleUpdate:
 		// Periodic authoritative snapshot of a battle we are in.

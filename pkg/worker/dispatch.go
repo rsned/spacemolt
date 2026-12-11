@@ -989,7 +989,10 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 		// Unlike the other captures this one races expiry: the server keeps
 		// roughly 85 days, and nothing else records what an agent was carrying
 		// when it died.
-		_, err := assets.CaptureActionLog(ctx, d.Client, d.Assets, d.AgentID, time.Now())
+		res, err := assets.CaptureActionLog(ctx, d.Client, d.Assets, d.AgentID, time.Now())
+		for _, ev := range res.Alerts {
+			fmt.Fprintln(d.Out, assets.FormatActionLogAlert(d.AgentID, ev)) //nolint:errcheck
+		}
 		return err
 	case "customs_map":
 		// Rebuilds data/overmind/customs-monitored.json from the captured

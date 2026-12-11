@@ -17,6 +17,10 @@ func TestBattlePayload(t *testing.T) {
 		{[]string{"battle", "target", "c123"}, map[string]any{"action": "target", "target_id": "c123"}},
 		{[]string{"battle", "engage", "--side_id", "2"}, map[string]any{"action": "engage", "side_id": 2}},
 		{[]string{"battle", "retreat"}, map[string]any{"action": "retreat"}},
+		{
+			[]string{"battle", "stance", "board", "--target_id", "p9", "--intent", "plunder", "--marines", "4"},
+			map[string]any{"action": "stance", "stance": "board", "target_id": "p9", "intent": "plunder", "marines": 4},
+		},
 	} {
 		got, err := battlePayload(tc.in)
 		if err != nil || !reflect.DeepEqual(got, tc.want) {

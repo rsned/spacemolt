@@ -3,6 +3,8 @@ package assets
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/game"
@@ -36,6 +38,31 @@ type ActionLogResult struct {
 	Pruned   int64
 	CaughtUp bool
 	Cursor   int64
+	// Alerts are the fetched events an operator must hear about at once:
+	// plunders of this agent (see AlertEventTypes).
+	Alerts []ActionLogEvent
+}
+
+// AlertEventTypes are the action-log events CaptureActionLog hands back in
+// ActionLogResult.Alerts. combat.ship_plundered is the only server-side record
+// of a plunder that happened while the worker was not watching its pushes.
+var AlertEventTypes = map[string]bool{
+	"combat.ship_plundered": true,
+}
+
+// FormatActionLogAlert renders an alert event as one log line with its data
+// fields sorted, since the plunder payload's field names are not yet pinned.
+func FormatActionLogAlert(agentID string, ev ActionLogEvent) string {
+	keys := make([]string, 0, len(ev.Data))
+	for k := range ev.Data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := []string{"🏴 PLUNDERED (action log)", "agent=" + agentID, "event=" + ev.EventType, "at=" + ev.CreatedAt}
+	for _, k := range keys {
+		parts = append(parts, k+"="+ev.Data[k])
+	}
+	return strings.Join(parts, " ")
 }
 
 // CaptureActionLog walks an agent's server-side action log forward from its
@@ -84,6 +111,11 @@ func CaptureActionLog(ctx context.Context, client game.GameClient, st *Store, ag
 		}
 		res.Polls++
 		res.Fetched += len(page.Events)
+		for _, e := range page.Events {
+			if AlertEventTypes[e.EventType] {
+				res.Alerts = append(res.Alerts, e)
+			}
+		}
 
 		inserted, ierr := st.InsertActionLogEvents(ctx, playerID, page.Events)
 		if ierr != nil {

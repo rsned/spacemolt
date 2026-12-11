@@ -1,6 +1,9 @@
 package game
 
 import (
+	"bytes"
+	"log"
+	"strings"
 	"testing"
 
 	"github.com/rsned/spacemolt/internal/protocol"
@@ -59,5 +62,49 @@ func TestHandleResponse_BattleLeft_KeepsBattleID(t *testing.T) {
 	defer c.mu.Unlock()
 	if c.state.LastBattleID != "242b5fd8676d27c997f9dcd6b76a8cb7" {
 		t.Errorf("LastBattleID = %q; battle_left carries no id and must not clear it", c.state.LastBattleID)
+	}
+}
+
+// A battle_left naming our own ship means we are out of the fight: the server
+// sends no battle_ended to a ship that surrendered to boarders, so InBattle
+// would otherwise stay set until the next state_update.
+func TestHandleResponse_BattleLeftSelfSurrenderClearsBattleAndAlerts(t *testing.T) {
+	c := newHandleResponseTestClient("lawless")
+	var buf bytes.Buffer
+	c.eventLogger = log.New(&buf, "", 0)
+	c.state.Player.ID = "me"
+	c.state.InBattle = true
+	c.state.InCombat = true
+
+	c.handleResponse(protocol.Response{Type: protocol.TypeBattleLeft, Payload: payloadMarshal(t, map[string]any{
+		"player_id": "me", "reason": "surrendered", "username": "trucker",
+	})})
+
+	st := c.GetState()
+	if st.InBattle || st.InCombat {
+		t.Errorf("InBattle=%v InCombat=%v, want both false", st.InBattle, st.InCombat)
+	}
+	if !strings.Contains(buf.String(), "PLUNDERED") {
+		t.Errorf("event log %q, want a PLUNDERED alert", buf.String())
+	}
+}
+
+// Our own ship leaving by fleeing clears the flags but raises no plunder alert.
+func TestHandleResponse_BattleLeftSelfFledClearsBattleQuietly(t *testing.T) {
+	c := newHandleResponseTestClient("lawless")
+	var buf bytes.Buffer
+	c.eventLogger = log.New(&buf, "", 0)
+	c.state.Player.ID = "me"
+	c.state.InBattle = true
+
+	c.handleResponse(protocol.Response{Type: protocol.TypeBattleLeft, Payload: payloadMarshal(t, map[string]any{
+		"player_id": "me", "reason": "fled",
+	})})
+
+	if c.GetState().InBattle {
+		t.Error("InBattle still set after our own battle_left")
+	}
+	if strings.Contains(buf.String(), "PLUNDERED") {
+		t.Errorf("event log %q, want no plunder alert for a flee", buf.String())
 	}
 }
