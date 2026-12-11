@@ -152,3 +152,20 @@ body {
 .trend .tl { display: flex; justify-content: space-between; font-size: 9px; color: var(--dim); letter-spacing: 1px; }
 .trend .tl span:last-child { color: var(--text); }
 .trend svg { display: block; width: 100%; height: 36px; }
+
+/* Maintenance runway: days of upkeep stock left. Flashing red = a facility
+   went short (benefit lost), red < 1 day, yellow < 3 days. */
+.u-ok { color: var(--good); }
+.u-yellow { color: var(--warn); }
+.u-red { color: var(--bad); }
+.u-degraded { color: var(--bad); animation: uflash 1s steps(2, start) infinite; }
+@keyframes uflash { 50% { opacity: .25; } }
+#maint {
+  display: block; margin-top: 8px; padding: 4px 10px; cursor: pointer;
+  background: #03060ad9; border: 1px solid currentColor; font: inherit;
+  font-size: 11px; letter-spacing: 2px; box-shadow: 0 0 10px -4px currentColor;
+}
+#maint[hidden] { display: none; }
+#pop tr.u-degraded td, #pop tr.u-red td, #pop tr.u-yellow td { color: inherit; }
+#pop .ufac td { padding-left: 14px; color: var(--dim); font-size: 10px; }
+.card .mt { display: block; margin-top: 2px; font-size: 9px; letter-spacing: 2px; }

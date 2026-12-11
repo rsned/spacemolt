@@ -611,6 +611,81 @@ function facilityTable(facs) {
   return `<table>${head}${body}</table>`;
 }
 
+// ---- maintenance runway -----------------------------------------------------
+
+const MAINT = '__maint'; // openZone value for the maintenance popup
+let upkeep = null; // /api/upkeep for the station on screen
+const upkeepState = {}; // station id -> last /api/upkeep, for the rail
+const UPKEEP_WORD = { degraded: 'DEGRADED', red: '< 1 DAY', yellow: '< 3 DAYS', ok: 'OK', nodata: 'NO DATA' };
+const days = d => (d == null || d < 0 ? '∞' : d >= 100 ? `${Math.round(d)}d` : `${d.toFixed(1)}d`);
+const uclass = st => `u-${st || 'ok'}`;
+
+function renderMaintButton() {
+  const b = $('maint');
+  if (!upkeep || upkeep.status === 'nodata') {
+    b.hidden = true;
+    return;
+  }
+  b.hidden = false;
+  b.className = uclass(upkeep.status);
+  const short = (upkeep.facilities ?? []).filter(f => f.status === 'degraded').length;
+  b.textContent = `MAINTENANCE · ${days(upkeep.days_left)} LEFT` + (short ? ` · ${short} DEGRADED` : '');
+  b.title = 'Days of upkeep stock left; click for items and facilities';
+}
+
+function renderMaintPopup(pop) {
+  const u = upkeep;
+  pop.hidden = false;
+  pop.style.color = u.status === 'ok' ? 'var(--good)' : u.status === 'yellow' ? 'var(--warn)' : 'var(--bad)';
+  pop.style.width = '560px';
+  pop.classList.remove('left');
+  $('popt').textContent = 'MAINTENANCE RUNWAY';
+  const age = t => (t && !t.startsWith('0001') ? `${Math.round((Date.now() - Date.parse(t)) / 60000)} min ago` : 'never');
+  let html = `<div class="sev ${uclass(u.status)}">${esc(UPKEEP_WORD[u.status] ?? u.status)} · shortest ${days(u.days_left)}</div>`;
+  html += `<div class="row"><span>facility list read</span><span>${age(u.facilities_at)}</span></div>`;
+  html += `<div class="row"><span>storage read</span><span>${age(u.stock_at)}</span></div>`;
+  html += '<h5>BY ITEM · STATION STOCK VS COMBINED BURN</h5>';
+  html += '<table><tr><th>ITEM</th><th class="n">STOCK</th><th class="n">BURN/DAY</th><th class="n">LEFT</th><th>USED BY</th></tr>';
+  for (const it of u.items ?? []) {
+    html += `<tr class="${uclass(it.status)}"><td>${esc(it.item_id)}</td><td class="n">${num(it.stock)}</td>`
+      + `<td class="n">${it.estimated ? '≈' : ''}${it.burn_per_day.toFixed(1)}</td><td class="n">${days(it.days_left)}</td>`
+      + `<td>${esc((it.facilities ?? []).length)} facilities</td></tr>`;
+  }
+  html += '</table>';
+  if ((u.items ?? []).some(it => it.estimated)) html += '<div class="none">≈ estimated from the facility catalog (listed upkeep ÷ 30); the server reports burn for only some facilities</div>';
+  html += '<h5>BY FACILITY</h5>';
+  html += '<table><tr><th>FACILITY</th><th>UPKEEP</th><th class="n">SUPPLIED</th><th class="n">LEFT</th></tr>';
+  for (const f of u.facilities ?? []) {
+    const sup = f.damaged ? 'DAMAGED' : f.satisfied == null ? '—' : `${Math.round((f.maintenance_level ?? 0) * 100)}%`;
+    html += `<tr class="${uclass(f.status)}"><td>${esc(f.name || f.type)}</td><td>${esc(UPKEEP_WORD[f.status])}</td>`
+      + `<td class="n">${sup}</td><td class="n">${days(f.days_left)}</td></tr>`;
+    for (const it of f.items ?? []) {
+      html += `<tr class="ufac"><td>${esc(it.item_id)}</td><td></td><td class="n">${it.estimated ? '≈' : ''}${it.burn_per_day.toFixed(1)}/day</td><td class="n">${days(it.days_left)}</td></tr>`;
+    }
+  }
+  html += '</table>';
+  $('popb').innerHTML = html;
+}
+
+$('maint').onclick = () => {
+  openZone = openZone === MAINT ? null : MAINT;
+  renderPopup();
+};
+
+async function pollUpkeep() {
+  await Promise.all(stations.map(async st => {
+    try {
+      upkeepState[st.id] = await getJSON(`/api/upkeep?${q(st.id)}`);
+    } catch (err) {
+      console.warn('upkeep', st.id, err);
+    }
+  }));
+  upkeep = current ? upkeepState[current.id] ?? null : null;
+  renderMaintButton();
+  if (openZone === MAINT) renderPopup();
+  renderRail();
+}
+
 function openPopup(zone) {
   openZone = zone;
   renderPopup();
@@ -618,6 +693,11 @@ function openPopup(zone) {
 
 function renderPopup() {
   const pop = $('pop');
+  if (openZone === MAINT) {
+    if (upkeep && upkeep.status !== 'nodata') renderMaintPopup(pop);
+    else pop.hidden = true;
+    return;
+  }
   if (!openZone || !state) {
     pop.hidden = true;
     return;
@@ -715,6 +795,13 @@ function renderRail() {
     light.style.color = !r ? 'var(--nodata)' : r.Overall === 'ok' ? 'var(--good)' : severityColor(r.Overall);
     sy.append(sys, light);
     b.append(art, nm, sy);
+    const u = upkeepState[st.id];
+    if (u && u.status !== 'nodata') {
+      const mt = document.createElement('span');
+      mt.className = `mt ${uclass(u.status)}`;
+      mt.textContent = `MAINT ${days(u.days_left)}`;
+      b.append(mt);
+    }
     b.onclick = () => selectStation(st.id);
     box.append(b);
   }
@@ -760,6 +847,8 @@ async function selectStation(id, { modelOverride } = {}) {
   else url.searchParams.set('station', st.id);
   window.history.replaceState(null, '', url);
   if (changed) {
+    upkeep = upkeepState[st.id] || null;
+    renderMaintButton();
     state = cardState[st.id] || null;
     history = [];
     openZone = null;
@@ -822,6 +911,7 @@ async function init(params) {
   const pick = [params.get('station'), stored(STATION_KEY), stations.find(s => s.default)?.id, stations[0]?.id].find(id => id && has(id));
   await selectStation(pick, { modelOverride: params.get('model') });
   pollRail();
+  pollUpkeep();
 }
 
 const params = new URLSearchParams(location.search);
@@ -830,5 +920,6 @@ await init(params);
 if (params.get('zone')) openPopup(params.get('zone'));
 setInterval(pollState, STATE_EVERY);
 setInterval(pollRail, STATE_EVERY);
+setInterval(pollUpkeep, STATE_EVERY);
 setInterval(pollHistory, HISTORY_EVERY);
 setInterval(() => state && renderHeader(), 30_000);

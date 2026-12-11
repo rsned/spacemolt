@@ -22,9 +22,14 @@ type FacilityRow struct {
 	FacilityID, Type, Name, Category, Recipe string
 	Level                                    int64
 	MaintenanceSatisfied                     *bool
-	MaintenanceLevel                         int64
+	MaintenanceLevel                         float64 // 0..1 share of upkeep covered
 	QueuedRuns, QueuedItems, BacklogTicks    int64
 	ItemsPerHour                             float64
+	// UpkeepBurn is the average units of each upkeep item the facility
+	// destroys per 100-tick cycle ("fuel" = the station tank). Damaged is a
+	// facility knocked out in battle.
+	UpkeepBurn map[string]float64
+	Damaged    bool
 }
 
 // FacilityRowsFrom decodes a raw `facility list` reply. ok is false when the
@@ -33,13 +38,15 @@ func FacilityRowsFrom(raw []byte) (baseID string, rows []FacilityRow, ok bool) {
 	var r struct {
 		BaseID     string `json:"base_id"`
 		Facilities []struct {
-			FacilityID           string `json:"facility_id"`
-			Type                 string `json:"type"`
-			Name                 string `json:"name"`
-			Category             string `json:"category"`
-			Level                int64  `json:"level"`
-			MaintenanceSatisfied *bool  `json:"maintenance_satisfied"`
-			MaintenanceLevel     int64  `json:"maintenance_level"`
+			FacilityID           string             `json:"facility_id"`
+			Type                 string             `json:"type"`
+			Name                 string             `json:"name"`
+			Category             string             `json:"category"`
+			Level                int64              `json:"level"`
+			MaintenanceSatisfied *bool              `json:"maintenance_satisfied"`
+			MaintenanceLevel     float64            `json:"maintenance_level"` // 0..1, not an int
+			UpkeepBurn           map[string]float64 `json:"maintenance_average_burn_per_cycle"`
+			Damaged              bool               `json:"damaged"`
 			Production           *struct {
 				Recipe       string  `json:"recipe"`
 				QueuedRuns   int64   `json:"queued_runs"`
@@ -57,6 +64,7 @@ func FacilityRowsFrom(raw []byte) (baseID string, rows []FacilityRow, ok bool) {
 		row := FacilityRow{
 			FacilityID: f.FacilityID, Type: f.Type, Name: f.Name, Category: f.Category,
 			Level: f.Level, MaintenanceSatisfied: f.MaintenanceSatisfied, MaintenanceLevel: f.MaintenanceLevel,
+			UpkeepBurn: f.UpkeepBurn, Damaged: f.Damaged,
 		}
 		if p := f.Production; p != nil {
 			row.Recipe, row.QueuedRuns, row.QueuedItems = p.Recipe, p.QueuedRuns, p.QueuedItems
@@ -115,14 +123,24 @@ func (s *Store) InsertFacilityRows(ctx context.Context, baseID, agentID string, 
 				sat = 1
 			}
 		}
+		burn := ""
+		if len(f.UpkeepBurn) > 0 {
+			if b, err := json.Marshal(f.UpkeepBurn); err == nil {
+				burn = string(b)
+			}
+		}
+		damaged := 0
+		if f.Damaged {
+			damaged = 1
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO facility_snapshots (base_id, agent_id, captured_at, facility_id, type, name, category,
 				recipe, level, maintenance_satisfied, maintenance_level, queued_runs, queued_items,
-				backlog_ticks, items_per_hour)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				backlog_ticks, items_per_hour, upkeep_burn, damaged)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			baseID, agentID, rfc3339(now), f.FacilityID, f.Type, f.Name, f.Category,
 			f.Recipe, f.Level, sat, f.MaintenanceLevel, f.QueuedRuns, f.QueuedItems,
-			f.BacklogTicks, f.ItemsPerHour); err != nil {
+			f.BacklogTicks, f.ItemsPerHour, burn, damaged); err != nil {
 			return fmt.Errorf("assets: insert facility row %s/%s: %w", baseID, f.FacilityID, err)
 		}
 	}
@@ -146,8 +164,8 @@ func (s *Store) InsertPassengerSnapshot(ctx context.Context, baseID, agentID str
 	return nil
 }
 
-// CaptureFacilities records the docked station's `facility list`. A failed or
-// unparseable read leaves the history unchanged and never fails the pass.
+// CaptureFacilities records the docked station's `facility list`. A failed
+// read leaves the history unchanged; an unreadable reply is an error.
 func CaptureFacilities(ctx context.Context, client game.GameClient, st *Store, agentID string, now time.Time) error {
 	if st == nil || client == nil {
 		return nil
@@ -159,10 +177,19 @@ func CaptureFacilities(ctx context.Context, client game.GameClient, st *Store, a
 		return nil //nolint:nilerr // a source failure must never fail the capture pass
 	}
 	baseID, rows, ok := FacilityRowsFrom(client.GetRawJSON("facility"))
-	if !ok || len(rows) == 0 {
+	if !ok {
+		// A reply we cannot decode is drift, not an outage: say so, or the
+		// history stops while the task keeps reporting ok (12-04..12-11, when
+		// maintenance_level turned fractional).
+		return fmt.Errorf("assets: facility list reply unreadable (%d bytes)", len(client.GetRawJSON("facility")))
+	}
+	if len(rows) == 0 {
 		return nil
 	}
-	return st.InsertFacilityRows(ctx, baseID, agentID, rows, now)
+	if err := st.InsertFacilityRows(ctx, baseID, agentID, rows, now); err != nil {
+		return err
+	}
+	return st.PruneStationVitals(ctx, baseID, now)
 }
 
 // CapturePassengers records the docked station's passenger board. baseID is the
@@ -188,6 +215,7 @@ func CapturePassengers(ctx context.Context, client game.GameClient, st *Store, a
 type StationReading struct {
 	Base           BaseSnapshot
 	Facilities     []FacilityRow
+	FacilitiesAt   time.Time // when the facility pass was read; zero when none
 	Passengers     *PassengerSnapshot
 	CapturedAt     time.Time
 	TourismPerHour *float64
@@ -248,9 +276,13 @@ func (s *Store) LatestStation(ctx context.Context, baseID string) (StationReadin
 		return out, false, fmt.Errorf("assets: latest station %s: %w", baseID, err)
 	}
 
+	var facAt sql.NullString
+	if ferr := s.db.QueryRowContext(ctx, `SELECT max(captured_at) FROM facility_snapshots WHERE base_id=?`, baseID).Scan(&facAt); ferr == nil && facAt.Valid {
+		out.FacilitiesAt = parseCapturedAt(facAt.String)
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT facility_id, type, name, category, recipe, level, maintenance_satisfied, maintenance_level,
-			queued_runs, queued_items, backlog_ticks, items_per_hour
+			queued_runs, queued_items, backlog_ticks, items_per_hour, upkeep_burn, damaged
 		FROM facility_snapshots
 		WHERE base_id=? AND captured_at=(SELECT max(captured_at) FROM facility_snapshots WHERE base_id=?)
 		ORDER BY rowid`, baseID, baseID)
@@ -261,9 +293,16 @@ func (s *Store) LatestStation(ctx context.Context, baseID string) (StationReadin
 	for rows.Next() {
 		var f FacilityRow
 		var sat sql.NullInt64
+		var burn string
+		var damaged int64
 		if err = rows.Scan(&f.FacilityID, &f.Type, &f.Name, &f.Category, &f.Recipe, &f.Level, &sat,
-			&f.MaintenanceLevel, &f.QueuedRuns, &f.QueuedItems, &f.BacklogTicks, &f.ItemsPerHour); err != nil {
+			&f.MaintenanceLevel, &f.QueuedRuns, &f.QueuedItems, &f.BacklogTicks, &f.ItemsPerHour,
+			&burn, &damaged); err != nil {
 			return out, false, fmt.Errorf("assets: latest facilities %s: %w", baseID, err)
+		}
+		f.Damaged = damaged != 0
+		if burn != "" {
+			_ = json.Unmarshal([]byte(burn), &f.UpkeepBurn)
 		}
 		if sat.Valid {
 			v := sat.Int64 != 0

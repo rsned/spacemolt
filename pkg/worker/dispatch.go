@@ -340,7 +340,8 @@ var supported = map[string]bool{
 	"capture_action_log": true, "capture_wildlife_attacks": true, "capture_tax": true, "customs_map": true,
 	"capture_citizenship": true, "capture_base": true, "pay_credit_requests": true,
 	"capture_facilities": true, "capture_station_passengers": true, "capture_intel": true,
-	"get_status": true, "get_system": true, "get_cargo": true,
+	"capture_station_info": true,
+	"get_status":           true, "get_system": true, "get_cargo": true,
 	// get_system_agents stays in the vocabulary although it is deprecated and
 	// dispatches to nothing: Supports() must keep returning true so a stale
 	// schedule seed is recognised and skipped instead of falling through to the
@@ -976,6 +977,10 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 	case "capture_facilities":
 		// The docked station's `facility list`: production queues, maintenance.
 		return assets.CaptureFacilities(ctx, d.Client, d.Assets, d.AgentID, time.Now())
+	case "capture_station_info":
+		// `station info` at the docked station (one of ours): access, fees,
+		// contraband and gate config over time.
+		return assets.CaptureStationInfo(ctx, d.Client, d.Assets, d.AgentID, time.Now())
 	case "capture_station_passengers":
 		// The docked station's passenger board; the reply names only the
 		// station, so the base id comes from client state.

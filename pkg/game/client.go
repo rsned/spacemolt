@@ -5657,6 +5657,16 @@ func (c *Client) storeRawJSON(resp protocol.Response) {
 				shouldStore = true
 			}
 		}
+		// station info: the owner-facing config of one of our stations. Its
+		// generic "action":"info" would otherwise land only in "_last".
+		if action, _ := resp.Payload["action"].(string); action == "info" {
+			_, hasBaseID := resp.Payload["base_id"]
+			_, hasPublic := resp.Payload["public_access"]
+			if hasBaseID && hasPublic && storeKey == "" {
+				storeKey = "station_info"
+				shouldStore = true
+			}
+		}
 		// Store get_notes response (notes list with total_count).
 		if _, hasNotes := resp.Payload["notes"]; hasNotes {
 			if storeKey == "" {

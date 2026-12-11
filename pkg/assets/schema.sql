@@ -510,9 +510,29 @@ CREATE TABLE IF NOT EXISTS facility_snapshots (
     queued_runs           INTEGER NOT NULL DEFAULT 0,
     queued_items          INTEGER NOT NULL DEFAULT 0,
     backlog_ticks         INTEGER NOT NULL DEFAULT 0,
-    items_per_hour        REAL    NOT NULL DEFAULT 0
+    items_per_hour        REAL    NOT NULL DEFAULT 0,
+    upkeep_burn           TEXT    NOT NULL DEFAULT '',  -- JSON {item_id: avg units per 100-tick cycle}
+    damaged               INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_facility_snapshots_base ON facility_snapshots(base_id, captured_at);
+
+-- station_info_snapshots: one row per capture_station_info pass (`station
+-- info` at one of our stations): access, fees, contraband and gate config.
+-- raw keeps the whole reply. Like base/facility snapshots it is pruned to
+-- StationVitalsTTL per station on every capture.
+CREATE TABLE IF NOT EXISTS station_info_snapshots (
+    base_id               TEXT    NOT NULL,
+    agent_id              TEXT    NOT NULL DEFAULT '',
+    captured_at           TEXT    NOT NULL,
+    name                  TEXT    NOT NULL DEFAULT '',
+    public_access         INTEGER NOT NULL DEFAULT 0,
+    build_access          TEXT    NOT NULL DEFAULT '',
+    market_fee_bps        INTEGER NOT NULL DEFAULT 0,
+    refuel_price_each     INTEGER NOT NULL DEFAULT 0,
+    repair_price_per_hull INTEGER NOT NULL DEFAULT 0,
+    raw                   TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_station_info_snapshots_base ON station_info_snapshots(base_id, captured_at);
 
 -- station_passenger_snapshots: one row per capture_station_passengers pass
 -- (list_station_passengers at the docked station): queue, lounge and fare state.

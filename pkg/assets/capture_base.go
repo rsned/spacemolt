@@ -160,5 +160,8 @@ func CaptureBase(ctx context.Context, client game.GameClient, st *Store, agentID
 	if !ok {
 		return nil
 	}
-	return st.InsertBaseSnapshot(ctx, agentID, snap, now)
+	if err := st.InsertBaseSnapshot(ctx, agentID, snap, now); err != nil {
+		return err
+	}
+	return st.PruneStationVitals(ctx, snap.BaseID, now)
 }

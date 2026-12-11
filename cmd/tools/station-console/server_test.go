@@ -241,3 +241,28 @@ func TestZoneMaps(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIUpkeep(t *testing.T) {
+	s, store := newTestServer(t)
+	if rec := get(t, s, "/api/upkeep"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"nodata"`) {
+		t.Fatalf("empty: %d %s", rec.Code, rec.Body)
+	}
+	ctx := context.Background()
+	if err := store.InsertBaseSnapshot(ctx, "a", assets.BaseSnapshot{BaseID: testBase, FuelReserve: 0}, testNow); err != nil {
+		t.Fatal(err)
+	}
+	sat := false
+	facs := []assets.FacilityRow{{FacilityID: "r", Name: "Recycler", MaintenanceSatisfied: &sat,
+		UpkeepBurn: map[string]float64{"fuel": 1}}}
+	if err := store.InsertFacilityRows(ctx, testBase, "a", facs, testNow); err != nil {
+		t.Fatal(err)
+	}
+	rec := get(t, s, "/api/upkeep")
+	var u assets.StationUpkeep
+	if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil {
+		t.Fatal(err)
+	}
+	if u.Status != assets.UpkeepDegraded || len(u.Facilities) != 1 || len(u.Items) != 1 || u.Items[0].DaysLeft != 0 {
+		t.Fatalf("upkeep = %+v", u)
+	}
+}

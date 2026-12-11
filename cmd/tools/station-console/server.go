@@ -25,7 +25,8 @@ const (
 // server answers the console's JSON and model-file requests.
 type server struct {
 	store     *assets.Store
-	baseID    string // the station shown when a request names none
+	upkeepCat assets.UpkeepCatalog // facility type -> listed upkeep; nil = server burns only
+	baseID    string               // the station shown when a request names none
 	modelsDir string
 	now       func() time.Time
 }
@@ -55,6 +56,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/stations", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, consoleStations) })
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("GET /api/history", s.handleHistory)
+	mux.HandleFunc("GET /api/upkeep", s.handleUpkeep)
 	mux.HandleFunc("GET /api/models", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, stationModels) })
 	mux.HandleFunc("GET /models/{id}/mesh.glb", s.modelFile("mesh.glb", "model/gltf-binary"))
 	mux.HandleFunc("GET /models/{id}/keyed.png", s.modelFile("keyed.png", "image/png"))
@@ -117,6 +119,25 @@ func (s *server) handleState(w http.ResponseWriter, r *http.Request) {
 		TourismPerHour: reading.TourismPerHour,
 		Base:           reading.Base,
 	})
+}
+
+// handleUpkeep is the station's maintenance runway: days of upkeep stock left
+// per item and per facility, from the newest facility pass and storage read.
+func (s *server) handleUpkeep(w http.ResponseWriter, r *http.Request) {
+	st, found := s.station(w, r)
+	if !found {
+		return
+	}
+	u, ok, err := s.store.StationUpkeepReport(r.Context(), st.ID, s.upkeepCat)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !ok {
+		writeJSON(w, map[string]any{"base_id": st.ID, "status": "nodata"})
+		return
+	}
+	writeJSON(w, u)
 }
 
 func (s *server) handleHistory(w http.ResponseWriter, r *http.Request) {

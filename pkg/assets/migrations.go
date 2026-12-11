@@ -28,6 +28,8 @@ func runMigrations(db *sql.DB) error {
 		{"base_snapshots", "role_facility", "TEXT NOT NULL DEFAULT ''"},
 		{"base_snapshots", "category_modifiers", "TEXT NOT NULL DEFAULT ''"},
 		{"base_snapshots", "role_effects", "TEXT NOT NULL DEFAULT ''"},
+		{"facility_snapshots", "upkeep_burn", "TEXT NOT NULL DEFAULT ''"},
+		{"facility_snapshots", "damaged", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if err := ensureColumn(db, c.table, c.column, c.colType); err != nil {
 			return err
