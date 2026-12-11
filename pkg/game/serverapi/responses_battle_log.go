@@ -52,6 +52,10 @@ type BattleLogEntry struct {
 	Fuel      []FuelLogEntry      `json:"fuel"`
 	Burns     []BurnLogEntry      `json:"burns"`
 	Commands  []CommandLogEntry   `json:"commands"`
+	// Artillery (station batteries shelling from other POIs) and Mines
+	// (detonations), v0.767.0. Omitted when none.
+	Artillery []ArtilleryLogEntry `json:"artillery,omitempty"`
+	Mines     []MineLogEntry      `json:"mines,omitempty"`
 
 	BattleEnded *BattleEndLogEntry `json:"battle_ended,omitempty"`
 
@@ -130,6 +134,9 @@ type ParticipantSnapshot struct {
 type FittedModuleSnapshot struct {
 	Name     string `json:"name"`
 	Category string `json:"category"`
+	// Status (v0.765.0) is set for station gun batteries only: ready,
+	// out_of_reach, no_ammo, unmaintained, damaged or offline.
+	Status string `json:"status,omitempty"`
 }
 
 // AttackLogEntry is one attacker's fire at one target in one tick: the whole
@@ -345,6 +352,7 @@ type CommandLogEntry struct {
 
 // BattleEndLogEntry closes a battle out on its final tick.
 type BattleEndLogEntry struct {
+	POIID            string               `json:"poi_id,omitempty"` // v0.767.0; omitted when hidden
 	Outcome          string               `json:"outcome"`
 	Category         string               `json:"category"`
 	WinningSide      int                  `json:"winning_side"`
@@ -409,4 +417,27 @@ type BattleSideSummary struct {
 type BattleTopDamage struct {
 	Username string `json:"username"`
 	Damage   int    `json:"damage"`
+}
+
+// ArtilleryLogEntry is one shell a station battery at another POI fired into
+// the battle this tick (v0.767.0). Damage and Hit are omitted on a miss.
+type ArtilleryLogEntry struct {
+	StationID   string `json:"station_id"`
+	StationName string `json:"station_name"`
+	Battery     string `json:"battery"`
+	TargetID    string `json:"target_id"`
+	DamageType  string `json:"damage_type"`
+	Damage      int    `json:"damage,omitempty"`
+	Hit         bool   `json:"hit,omitempty"`
+	Destroyed   bool   `json:"destroyed,omitempty"`
+}
+
+// MineLogEntry is one mine that detonated on a participant this tick
+// (v0.767.0).
+type MineLogEntry struct {
+	MineType   string `json:"mine_type"`
+	TargetID   string `json:"target_id"`
+	DamageType string `json:"damage_type"`
+	Damage     int    `json:"damage"`
+	Destroyed  bool   `json:"destroyed,omitempty"`
 }

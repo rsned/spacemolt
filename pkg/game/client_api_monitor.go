@@ -597,6 +597,12 @@ var eventExpectedFields = map[string]map[string]bool{
 		"source_player_id": true,
 		"source_username":  true,
 	},
+	protocol.TypeLocationUpdate: {
+		"message":   true,
+		"poi_id":    true,
+		"poi_name":  true,
+		"system_id": true,
+	},
 	protocol.TypeStationRepaired: {
 		"base_id":   true,
 		"base_name": true,
@@ -691,6 +697,7 @@ var eventExpectedFields = map[string]map[string]bool{
 	protocol.TypeBattleStarted: {
 		"battle_id":    true,
 		"system_id":    true,
+		"poi_id":       true,
 		"message":      true,
 		"participants": true,
 		"sides":        true,
@@ -705,6 +712,7 @@ var eventExpectedFields = map[string]map[string]bool{
 		"your_stance":    true,
 		"your_target_id": true,
 		"your_zone":      true,
+		"boarding":       true,
 	},
 	protocol.TypeBattleDamage: {
 		"effect_kind":   true,

@@ -480,6 +480,13 @@ CREATE TABLE IF NOT EXISTS base_snapshots (
     battery_stored      INTEGER NOT NULL DEFAULT 0,
     fuel_reserve        INTEGER NOT NULL DEFAULT 0,
     fuel_capacity       INTEGER NOT NULL DEFAULT 0,
+    -- station role (v0.748-v0.750): role facility, and raw JSON of
+    -- get_base category_modifiers / role_effects ('' when none)
+    role                TEXT    NOT NULL DEFAULT '',
+    role_tier           INTEGER NOT NULL DEFAULT 0,
+    role_facility       TEXT    NOT NULL DEFAULT '',
+    category_modifiers  TEXT    NOT NULL DEFAULT '',
+    role_effects        TEXT    NOT NULL DEFAULT '',
     captured_at         TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_base_snapshots_base ON base_snapshots(base_id, captured_at);

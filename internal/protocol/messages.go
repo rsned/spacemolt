@@ -94,6 +94,9 @@ const (
 	// TypeRefueledBy is sent to a ship another player has just refuelled
 	// (observed 2026-12-05, an assist tanker rescuing a fuel-dead ship).
 	TypeRefueledBy = "refueled_by"
+	// TypeLocationUpdate (v0.767.0) is the server moving the ship without a
+	// command of ours, such as fleeing a battle to another POI in the system.
+	TypeLocationUpdate = "location_update"
 
 	// Facility events
 	TypeFacilityRentWarning = "facility_rent_warning"

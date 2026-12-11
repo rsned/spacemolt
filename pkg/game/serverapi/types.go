@@ -469,6 +469,9 @@ type MapSystem struct {
 	// GateConnections lists player-built jump gates from this system
 	// (v0.720.0). An online gate is also listed in Connections.
 	GateConnections []MapGateLink `json:"gate_connections,omitempty"`
+	// BattleIDs lists every battle running in the system, one per POI,
+	// largest first (v0.767.0). Omitted when there is none.
+	BattleIDs []string `json:"battle_id,omitempty"`
 }
 
 // MapGateLink is one player-built jump gate from a map system (v0.720.0).
@@ -1132,7 +1135,10 @@ type CombatState struct {
 // integer and the field set is a lightweight overview of who is fighting in the
 // system, not full combat telemetry.
 type ActiveBattle struct {
-	BattleID     string                    `json:"battle_id"`
+	BattleID string `json:"battle_id"`
+	// POIID (v0.767.0) is where the battle runs; only ships at that POI can
+	// join it. Omitted when the POI is hidden.
+	POIID        string                    `json:"poi_id,omitempty"`
 	Sides        []ActiveBattleSide        `json:"sides"`
 	Participants []ActiveBattleParticipant `json:"participants"`
 }
@@ -1212,6 +1218,9 @@ type InsurancePolicy struct {
 	ExpiresAt            string            `json:"expires_at,omitempty"`
 	SelfDestructExcluded bool              `json:"self_destruct_excluded,omitempty"`
 	RiskFactors          []InsuranceFactor `json:"risk_factors,omitempty"`
+	// PayoutNow (v0.762.0) is what the policy pays if the ship is lost now:
+	// the lower of coverage and the fitted value at market price.
+	PayoutNow int `json:"payout_now,omitempty"`
 }
 
 // CommissionDetail represents an active ship commission.
@@ -1689,8 +1698,11 @@ type ShipModule struct {
 	HazardScanFilter      int            `json:"hazard_scan_filter,omitempty"`
 	// Boarding, personnel, medical, and fleet-support module stats (server
 	// v0.572.0). Zero on modules that lack the capability.
-	BoardingCapability      int  `json:"boarding_capability,omitempty"`
-	BoardingContactDefense  int  `json:"boarding_contact_defense,omitempty"`
+	// BoardingCapability and BoardingContactDefense are booleans on the wire
+	// (live get_ship 2026-12-11; OpenAPI Module schema): as ints the whole
+	// get_ship parse failed on any ship fitted with a boarding module.
+	BoardingCapability      bool `json:"boarding_capability,omitempty"`
+	BoardingContactDefense  bool `json:"boarding_contact_defense,omitempty"`
 	BoardingDefenseBonusPct int  `json:"boarding_defense_bonus_pct,omitempty"`
 	LatchStrength           int  `json:"latch_strength,omitempty"`
 	LatchResistance         int  `json:"latch_resistance,omitempty"`
@@ -1737,4 +1749,56 @@ type UnreadChat struct {
 	System  int `json:"system,omitempty"`
 	Faction int `json:"faction,omitempty"`
 	Private int `json:"private,omitempty"`
+}
+
+// VisibleMineGroup is one group of mines at a POI that our ship can see,
+// grouped by type and tier (get_poi mines, v0.767.0). Mines we placed are
+// always listed; Yours counts them.
+type VisibleMineGroup struct {
+	MineType string `json:"mine_type"`
+	Tier     int    `json:"tier"`
+	Count    int    `json:"count"`
+	Yours    int    `json:"yours,omitempty"`
+}
+
+// POILocationEffect is one recipe category a station anchored at a POI would
+// change (get_poi location_effects, v0.767.0). A run's labor = base x
+// (100+LaborPct)/100; its time = time x 100/(100+SpeedPct).
+type POILocationEffect struct {
+	Category       string `json:"category"`
+	ExtraOutputPct int    `json:"extra_output_pct"`
+	LaborPct       int    `json:"labor_pct"`
+	SpeedPct       int    `json:"speed_pct,omitempty"`
+}
+
+// StationCategoryModifier is one recipe category a station's production runs
+// change (get_base category_modifiers, v0.767.0). Sources names what sets it:
+// role, star and/or anchor; each value is the sum over its sources.
+type StationCategoryModifier struct {
+	Category       string   `json:"category"`
+	ExtraOutputPct int      `json:"extra_output_pct"`
+	LaborPct       int      `json:"labor_pct"`
+	SpeedPct       int      `json:"speed_pct,omitempty"`
+	Sources        []string `json:"sources"`
+}
+
+// StationSpecialization is a station's working role facility (get_base
+// specialization, v0.767.0). Tier is 1-3; an empire station reports 2.
+type StationSpecialization struct {
+	FacilityID   string `json:"facility_id"`
+	FacilityName string `json:"facility_name"`
+	Role         string `json:"role"`
+	Tier         int    `json:"tier"`
+}
+
+// StationRoleEffects is what a Promenade, Exchange, Garrison or Command role
+// facility changes (get_base role_effects, v0.767.0). Only the fields for the
+// station's role are set.
+type StationRoleEffects struct {
+	ArmorBonus           int `json:"armor_bonus,omitempty"`
+	HullShieldPct        int `json:"hull_shield_pct,omitempty"`
+	AuthenticatorBillPct int `json:"authenticator_bill_pct,omitempty"`
+	HirePoolPct          int `json:"hire_pool_pct,omitempty"`
+	HirePricePct         int `json:"hire_price_pct,omitempty"`
+	TourismAppealPct     int `json:"tourism_appeal_pct,omitempty"`
 }

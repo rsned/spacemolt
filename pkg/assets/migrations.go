@@ -23,6 +23,11 @@ func runMigrations(db *sql.DB) error {
 		{"agent_tax", "outstanding_bounty_total", "INTEGER NOT NULL DEFAULT 0"},
 		{"agent_tax", "inactivity_exempt", "INTEGER NOT NULL DEFAULT 0"},
 		{"base_snapshots", "armor", "INTEGER NOT NULL DEFAULT 0"},
+		{"base_snapshots", "role", "TEXT NOT NULL DEFAULT ''"},
+		{"base_snapshots", "role_tier", "INTEGER NOT NULL DEFAULT 0"},
+		{"base_snapshots", "role_facility", "TEXT NOT NULL DEFAULT ''"},
+		{"base_snapshots", "category_modifiers", "TEXT NOT NULL DEFAULT ''"},
+		{"base_snapshots", "role_effects", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := ensureColumn(db, c.table, c.column, c.colType); err != nil {
 			return err

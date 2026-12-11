@@ -3116,6 +3116,29 @@ func (c *Client) handleResponse(resp protocol.Response) {
 			c.mu.Unlock()
 		}
 
+	case protocol.TypeLocationUpdate:
+		// The server moved the ship (a battle flee lands at another POI in the
+		// system, v0.767.0). Take the new position so the next pass travels
+		// from where the ship really is.
+		var ev serverapi.LocationUpdate
+		if data, err := json.Marshal(resp.Payload); err == nil {
+			_ = json.Unmarshal(data, &ev)
+		}
+		c.debugLogger.Printf("📍 LOCATION UPDATE: now at %s (%s) in %s: %s", ev.POIName, ev.POIID, ev.SystemID, ev.Message)
+		if ev.POIID != "" {
+			c.mu.Lock()
+			if ev.SystemID != "" {
+				c.enterSystem(ev.SystemID, "")
+				c.state.CurrentSystem = ev.SystemID
+			}
+			c.state.CurrentPOI = ev.POIID
+			c.state.System.ShipPOI = ev.POIID
+			c.state.Doc = false
+			c.state.Traveling = false
+			c.state.TravelProgress = nil
+			c.mu.Unlock()
+		}
+
 	case protocol.TypeStationRepaired:
 		// A wrecked base we can see finished its repairs. Informational, like
 		// base_destroyed: nothing in State tracks bases.
@@ -3342,8 +3365,12 @@ func (c *Client) handleResponse(resp protocol.Response) {
 		c.rememberBattleIDLocked(ev.BattleID)
 		c.mu.Unlock()
 		c.notifyPlayersFromBattleUpdate("battle_update", ev.Participants)
-		c.debugLogger.Printf("[BATTLE UPDATE] battle=%s tick=%d your_side=%d stance=%s zone=%s target=%s participants=%d",
-			ev.BattleID, ev.Tick, ev.YourSideID, ev.YourStance, ev.YourZone, ev.YourTargetID, len(ev.Participants))
+		boarding := ""
+		for _, b := range ev.Boarding {
+			boarding += fmt.Sprintf(" boarding=%s->%s:%s(%s)", b.AttackerID, b.TargetID, b.Phase, b.Progress)
+		}
+		c.debugLogger.Printf("[BATTLE UPDATE] battle=%s tick=%d your_side=%d stance=%s zone=%s target=%s participants=%d%s",
+			ev.BattleID, ev.Tick, ev.YourSideID, ev.YourStance, ev.YourZone, ev.YourTargetID, len(ev.Participants), boarding)
 
 	case protocol.TypeBattleDamage:
 		// Per-hit combat telemetry. Record damage taken when we are the target.

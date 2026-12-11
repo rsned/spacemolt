@@ -14,17 +14,19 @@ import (
 // GetSystemResponse wraps the response from get_system command.
 type GetSystemResponse struct {
 	// Kind is the v0.531.4 response discriminator: normal|transit (transit variant folded into this one struct; in_transit bool is the behavioral source).
-	Kind           string        `json:"kind,omitempty"`
-	Action         string        `json:"action"`
-	POI            CurrentPOI    `json:"poi,omitempty"`
-	SecurityStatus string        `json:"security_status"`
-	System         SystemData    `json:"system"`
-	ActiveBattle   *ActiveBattle `json:"active_battle,omitempty"`
-	FromSystem     string        `json:"from_system,omitempty"`
-	InTransit      bool          `json:"in_transit,omitempty"`
-	TicksRemaining int           `json:"ticks_remaining,omitempty"`
-	ToSystem       string        `json:"to_system,omitempty"`
-	TransitType    string        `json:"transit_type,omitempty"`
+	Kind           string     `json:"kind,omitempty"`
+	Action         string     `json:"action"`
+	POI            CurrentPOI `json:"poi,omitempty"`
+	SecurityStatus string     `json:"security_status"`
+	System         SystemData `json:"system"`
+	// ActiveBattles lists every battle in the system, one per POI, largest
+	// first (v0.767.0; a single object before). Omitted when there is none.
+	ActiveBattles  []ActiveBattle `json:"active_battle,omitempty"`
+	FromSystem     string         `json:"from_system,omitempty"`
+	InTransit      bool           `json:"in_transit,omitempty"`
+	TicksRemaining int            `json:"ticks_remaining,omitempty"`
+	ToSystem       string         `json:"to_system,omitempty"`
+	TransitType    string         `json:"transit_type,omitempty"`
 }
 
 // GetPOIResponse wraps the response from get_poi command.
@@ -52,7 +54,11 @@ type GetPOIResponse struct {
 	PoliceWarning  string            `json:"police_warning,omitempty"`
 	Resources      []ResourceDisplay `json:"resources,omitempty"`
 	Services       []string          `json:"services,omitempty"`
-	ActiveBattle   *ActiveBattle     `json:"active_battle,omitempty"`
+	ActiveBattle   *ActiveBattle     `json:"active_battle,omitempty"` // v0.767.0: the battle at THIS POI
+	// LocationEffects (v0.767.0): recipe categories a station anchored at this
+	// POI changes. Mines (v0.767.0): mines here our ship can see.
+	LocationEffects []POILocationEffect `json:"location_effects,omitempty"`
+	Mines           []VisibleMineGroup  `json:"mines,omitempty"`
 
 	// Fuel pricing at this POI's base. all_in folds in the per-unit tax.
 	FuelPrice           int `json:"fuel_price,omitempty"`
@@ -132,7 +138,12 @@ type GetBaseResponse struct {
 	Condition *StationHealth    `json:"condition,omitempty"`
 	POI       POI               `json:"poi,omitempty"`
 	Resources []ResourceDisplay `json:"resources,omitempty"`
-	Market    []MarketListing   `json:"market,omitempty"`
+	// v0.767.0 station roles: the working role facility, the recipe
+	// categories this station changes, and what the role facility does.
+	Specialization    *StationSpecialization    `json:"specialization,omitempty"`
+	CategoryModifiers []StationCategoryModifier `json:"category_modifiers,omitempty"`
+	RoleEffects       *StationRoleEffects       `json:"role_effects,omitempty"`
+	Market            []MarketListing           `json:"market,omitempty"`
 
 	FactionFuelCapacity int   `json:"faction_fuel_capacity,omitempty"`
 	FactionFuelReserve  int   `json:"faction_fuel_reserve,omitempty"`
@@ -271,19 +282,22 @@ type GetCargoResponse struct {
 
 // GetNearbyResponse wraps the response from get_nearby command.
 type GetNearbyResponse struct {
-	RepeaterCount    int              `json:"repeater_count,omitempty"` // v0.687.0
-	Repeaters        []RepeaterInfo   `json:"repeaters,omitempty"`      // v0.687.0: Frontier Repeaters at this POI
-	Action           string           `json:"action,omitempty"`
-	Nearby           []NearbyPlayer   `json:"nearby"`
-	Pirates          []NearbyPirate   `json:"pirates,omitempty"`
-	Creatures        []NearbyCreature `json:"creatures,omitempty"`
-	CreatureCount    int              `json:"creature_count,omitempty"`
-	Count            int              `json:"count"`
-	PirateCount      int              `json:"pirate_count,omitempty"`
-	POIID            string           `json:"poi_id,omitempty"`
-	EmpireNPCCount   int              `json:"empire_npc_count,omitempty"`
-	EmpireNPCs       json.RawMessage  `json:"empire_npcs,omitempty"`
-	OfflineCollapsed int              `json:"offline_collapsed,omitempty"`
+	RepeaterCount int              `json:"repeater_count,omitempty"` // v0.687.0
+	Repeaters     []RepeaterInfo   `json:"repeaters,omitempty"`      // v0.687.0: Frontier Repeaters at this POI
+	Action        string           `json:"action,omitempty"`
+	Nearby        []NearbyPlayer   `json:"nearby"`
+	Pirates       []NearbyPirate   `json:"pirates,omitempty"`
+	Creatures     []NearbyCreature `json:"creatures,omitempty"`
+	CreatureCount int              `json:"creature_count,omitempty"`
+	Count         int              `json:"count"`
+	// TotalPlayers (v0.767.0): every other visible player here, listed or
+	// not; nearby holds at most 50.
+	TotalPlayers     int             `json:"total_players,omitempty"`
+	PirateCount      int             `json:"pirate_count,omitempty"`
+	POIID            string          `json:"poi_id,omitempty"`
+	EmpireNPCCount   int             `json:"empire_npc_count,omitempty"`
+	EmpireNPCs       json.RawMessage `json:"empire_npcs,omitempty"`
+	OfflineCollapsed int             `json:"offline_collapsed,omitempty"`
 	// Intact captured ships at this POI (server v0.572.0).
 	Prizes     []NearbyPrize `json:"prizes,omitempty"`
 	PrizeCount int           `json:"prize_count,omitempty"`
@@ -345,6 +359,7 @@ type BattleAlertSide struct {
 type BattleAlertResponse struct {
 	BattleID     string                   `json:"battle_id"`
 	SystemID     string                   `json:"system_id,omitempty"`
+	POIID        string                   `json:"poi_id,omitempty"` // v0.767.0: only ships at this POI can join
 	Message      string                   `json:"message,omitempty"`
 	Participants []BattleAlertParticipant `json:"participants,omitempty"`
 	Sides        []BattleAlertSide        `json:"sides,omitempty"`
@@ -384,6 +399,15 @@ type StanceResponse struct {
 	Action  string `json:"action"`
 	Message string `json:"message"`
 	Stance  string `json:"stance"`
+	// Board-stance echoes (v0.760). MarinesRequested is the requested
+	// commitment, not what latched. Observed live 2026-12-11:
+	// {"action":"stance","marines_requested":6,"stance":"board","target_id":"573b..."}
+	BattleID         string `json:"battle_id,omitempty"`
+	MarinesRequested int    `json:"marines_requested,omitempty"`
+	TargetID         string `json:"target_id,omitempty"`
+	OperationID      string `json:"operation_id,omitempty"`
+	Phase            string `json:"phase,omitempty"`
+	Progress         string `json:"progress,omitempty"`
 }
 
 // TargetResponse is the reply to the battle sub-action `battle target`, which
@@ -723,6 +747,7 @@ type BuyInsuranceResponse struct {
 	ExpiresAt        string            `json:"expires_at"`
 	RemainingCredits int               `json:"remaining_credits"`
 	Message          string            `json:"message"`
+	Refunded         int               `json:"refunded,omitempty"` // v0.762.0: unused premium refunded from the replaced policy
 	Factors          []InsuranceFactor `json:"factors,omitempty"`
 	RiskScore        float64           `json:"risk_score,omitempty"`
 }
@@ -2709,12 +2734,20 @@ type ReloadResponse struct {
 
 // UseItemResponse wraps the response from use_item command.
 type UseItemResponse struct {
-	Action            string       `json:"action"`
-	EffectType        string       `json:"effect_type"`
-	ItemID            string       `json:"item_id"`
-	ItemName          string       `json:"item_name"`
-	QuantityUsed      int          `json:"quantity_used"`
-	QuantityRemaining int          `json:"quantity_remaining"`
+	Action            string `json:"action"`
+	EffectType        string `json:"effect_type"`
+	ItemID            string `json:"item_id"`
+	ItemName          string `json:"item_name"`
+	QuantityUsed      int    `json:"quantity_used"`
+	QuantityRemaining int    `json:"quantity_remaining"`
+	// Mine launcher / clearer results (v0.767.0). ClearOutcome is
+	// recovered|failed|safe_detonation|detonated; Placer is set only for a
+	// recovered mine; DamageTaken only when a mine detonated on us.
+	MineType          string       `json:"mine_type,omitempty"`
+	MinesPlaced       int          `json:"mines_placed,omitempty"`
+	ClearOutcome      string       `json:"clear_outcome,omitempty"`
+	Placer            string       `json:"placer,omitempty"`
+	DamageTaken       int          `json:"damage_taken,omitempty"`
 	ActiveBuffs       []ActiveBuff `json:"active_buffs,omitempty"`
 	Amount            int          `json:"amount,omitempty"`
 	Duration          int          `json:"duration,omitempty"`
@@ -3137,6 +3170,7 @@ type LoadDroneResponse struct {
 // UnloadDroneResponse is returned by unload_drone.
 //   - unload_drone
 type UnloadDroneResponse struct {
+	Action  string `json:"action,omitempty"` // "unload_drone"
 	DroneID string `json:"drone_id"`
 	ItemID  string `json:"item_id"`
 	Message string `json:"message"`
@@ -4094,4 +4128,14 @@ type ArenaResponse struct {
 
 	// challenges
 	Challenges []ArenaChallengeDefInfo `json:"challenges,omitempty"`
+}
+
+// UnloadAllDronesResponse is unload_drone's reply when called with all=true
+// (v0.767.0): every in-bay drone back to cargo in one tick, skipping those
+// that do not fit.
+type UnloadAllDronesResponse struct {
+	Action   string `json:"action"` // "unload_all_drones"
+	Message  string `json:"message"`
+	Unloaded int    `json:"unloaded"`
+	Skipped  int    `json:"skipped"`
 }

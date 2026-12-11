@@ -63,3 +63,25 @@ func TestInsertBaseSnapshot_AppendsHistory(t *testing.T) {
 		t.Fatalf("rows=%d latest=%d, want 2 and 9000", n, latest)
 	}
 }
+
+func TestBaseSnapshotFrom_StationRole(t *testing.T) {
+	raw := `{"base":{"id":"sol_central"},
+"specialization":{"facility_id":"f1","facility_name":"Grand Exchange","role":"exchange","tier":2},
+"category_modifiers":[{"category":"Smelting","extra_output_pct":3,"labor_pct":-10,"sources":["role"]}],
+"role_effects":{"authenticator_bill_pct":-20}}`
+	got, ok := BaseSnapshotFrom([]byte(raw))
+	if !ok {
+		t.Fatal("ok = false")
+	}
+	if got.Role != "exchange" || got.RoleTier != 2 || got.RoleFacility != "Grand Exchange" {
+		t.Errorf("role = %q tier %d facility %q", got.Role, got.RoleTier, got.RoleFacility)
+	}
+	if got.CategoryModifiers == "" || got.RoleEffects != `{"authenticator_bill_pct":-20}` {
+		t.Errorf("modifiers %q effects %q", got.CategoryModifiers, got.RoleEffects)
+	}
+	// A station without a role leaves every role column empty.
+	plain, _ := BaseSnapshotFrom([]byte(`{"base":{"id":"x"},"role_effects":null}`))
+	if plain.Role != "" || plain.CategoryModifiers != "" || plain.RoleEffects != "" {
+		t.Errorf("no-role snapshot = %+v", plain)
+	}
+}

@@ -62,6 +62,7 @@ type PlayerDied struct {
 type BattleStarted struct {
 	BattleID     string                   `json:"battle_id"`
 	SystemID     string                   `json:"system_id,omitempty"`
+	POIID        string                   `json:"poi_id,omitempty"` // v0.767.0: only ships at this POI can join
 	Message      string                   `json:"message,omitempty"`
 	Participants []BattleAlertParticipant `json:"participants,omitempty"`
 	Sides        []BattleAlertSide        `json:"sides,omitempty"`
@@ -496,6 +497,16 @@ type RefueledBy struct {
 	FuelMax        float64 `json:"fuel_max"`
 	SourcePlayerID string  `json:"source_player_id"`
 	SourceUsername string  `json:"source_username"`
+}
+
+// LocationUpdate is sent when the server moves the ship without a command,
+// such as fleeing a battle to another POI in the same system (v0.767.0).
+// Server event type: location_update (spec schema Notification_location_update).
+type LocationUpdate struct {
+	Message  string `json:"message"`
+	POIID    string `json:"poi_id"`
+	POIName  string `json:"poi_name"`
+	SystemID string `json:"system_id"`
 }
 
 // StationRepaired is sent when a wrecked base finishes its repairs and comes

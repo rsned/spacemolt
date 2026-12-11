@@ -34,6 +34,13 @@ type BaseSnapshot struct {
 	BatteryStored     int64
 	FuelReserve       int64
 	FuelCapacity      int64
+	// Station role (v0.748-v0.750): the working role facility, and the raw
+	// category_modifiers / role_effects JSON ("" when the reply has none).
+	Role              string
+	RoleTier          int64
+	RoleFacility      string
+	CategoryModifiers string
+	RoleEffects       string
 }
 
 // BaseSnapshotFrom decodes a raw get_base reply. ok is false when the reply
@@ -69,8 +76,15 @@ func BaseSnapshotFrom(raw []byte) (BaseSnapshot, bool) {
 			BatteryCapacity int64 `json:"battery_capacity"`
 			BatteryStored   int64 `json:"battery_stored"`
 		} `json:"power"`
-		FuelReserve  int64 `json:"faction_fuel_reserve"`
-		FuelCapacity int64 `json:"faction_fuel_capacity"`
+		FuelReserve    int64 `json:"faction_fuel_reserve"`
+		FuelCapacity   int64 `json:"faction_fuel_capacity"`
+		Specialization *struct {
+			FacilityName string `json:"facility_name"`
+			Role         string `json:"role"`
+			Tier         int64  `json:"tier"`
+		} `json:"specialization"`
+		CategoryModifiers json.RawMessage `json:"category_modifiers"`
+		RoleEffects       json.RawMessage `json:"role_effects"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &r) != nil || r.Base.ID == "" {
 		return BaseSnapshot{}, false
@@ -84,7 +98,7 @@ func BaseSnapshotFrom(raw []byte) (BaseSnapshot, bool) {
 	if r.Base.MaxFuel != nil {
 		fuelCap = *r.Base.MaxFuel
 	}
-	return BaseSnapshot{
+	snap := BaseSnapshot{
 		BaseID: r.Base.ID, Armor: r.Base.Armor, Condition: r.Condition.Condition,
 		Hull: r.Base.Hull, MaxHull: r.Base.MaxHull, Shield: r.Base.Shield, MaxShield: r.Base.MaxShield,
 		WeaponDPS: r.Base.WeaponDPS, WeaponReach: r.Base.WeaponReach,
@@ -94,7 +108,20 @@ func BaseSnapshotFrom(raw []byte) (BaseSnapshot, bool) {
 		PowerSupply: r.Power.Supply, PowerDraw: r.Power.CurrentDraw,
 		BatteryCapacity: r.Power.BatteryCapacity, BatteryStored: r.Power.BatteryStored,
 		FuelReserve: fuel, FuelCapacity: fuelCap,
-	}, true
+		CategoryModifiers: rawOrEmpty(r.CategoryModifiers), RoleEffects: rawOrEmpty(r.RoleEffects),
+	}
+	if sp := r.Specialization; sp != nil {
+		snap.Role, snap.RoleTier, snap.RoleFacility = sp.Role, sp.Tier, sp.FacilityName
+	}
+	return snap, true
+}
+
+// rawOrEmpty keeps a JSON section as text, "" when absent or null.
+func rawOrEmpty(m json.RawMessage) string {
+	if len(m) == 0 || string(m) == "null" {
+		return ""
+	}
+	return string(m)
 }
 
 // InsertBaseSnapshot appends one get_base reading.
@@ -103,12 +130,14 @@ func (s *Store) InsertBaseSnapshot(ctx context.Context, agentID string, b BaseSn
 		INSERT INTO base_snapshots (base_id, agent_id, condition, hull, max_hull, shield, max_shield,
 			weapon_dps, weapon_reach, armor, satisfaction_pct, dining_points, leisure_points, tourism_revenue,
 			life_support_supply, life_support_demand, power_supply, power_draw, battery_capacity,
-			battery_stored, fuel_reserve, fuel_capacity, captured_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			battery_stored, fuel_reserve, fuel_capacity, role, role_tier, role_facility,
+			category_modifiers, role_effects, captured_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		b.BaseID, agentID, b.Condition, b.Hull, b.MaxHull, b.Shield, b.MaxShield,
 		b.WeaponDPS, b.WeaponReach, b.Armor, b.SatisfactionPct, b.DiningPoints, b.LeisurePoints, b.TourismRevenue,
 		b.LifeSupportSupply, b.LifeSupportDemand, b.PowerSupply, b.PowerDraw, b.BatteryCapacity,
-		b.BatteryStored, b.FuelReserve, b.FuelCapacity, rfc3339(now))
+		b.BatteryStored, b.FuelReserve, b.FuelCapacity, b.Role, b.RoleTier, b.RoleFacility,
+		b.CategoryModifiers, b.RoleEffects, rfc3339(now))
 	if err != nil {
 		return fmt.Errorf("assets: insert base snapshot %s: %w", b.BaseID, err)
 	}
