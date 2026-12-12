@@ -201,6 +201,7 @@ The fleet dashboards run in one launcher, `bin/dashboard` (`go build -o bin/dash
 | `/overmind/` | Overmind |
 | `/market/` | Market (disabled by default) |
 | `/craft/` | Craft plans (disabled by default) |
+| `/resources/` | Resources (enabled by default) |
 
 `/healthz` returns `ok`. Configuration lives in `data/dashboard.yaml` (gitignored; written with defaults on first start):
 

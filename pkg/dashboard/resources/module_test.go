@@ -1,0 +1,194 @@
+package resources
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/rsned/spacemolt/pkg/dashboard"
+)
+
+// fixturePaths writes fixture DB files and returns their paths. The handles
+// from newFixtureDBs live in a temp dir; find it via PRAGMA database_list.
+func fixturePaths(t *testing.T) (assetsPath, kbPath string, assets, kb *sql.DB) {
+	t.Helper()
+	assets, kb = newFixtureDBs(t)
+	path := func(db *sql.DB) string {
+		var seq int
+		var name, file string
+		if err := db.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &file); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	return path(assets), path(kb), assets, kb
+}
+
+func settingsNode(t *testing.T, kv map[string]any) yaml.Node {
+	t.Helper()
+	var n yaml.Node
+	b, err := yaml.Marshal(kv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(b, &n); err != nil {
+		t.Fatal(err)
+	}
+	return *n.Content[0]
+}
+
+func mountFixture(t *testing.T) (*Module, *http.ServeMux) {
+	t.Helper()
+	ap, kp, assets, _ := fixturePaths(t)
+	seedFactions(t, assets)
+	m := New().(*Module)
+	mux := http.NewServeMux()
+	cfg := dashboard.ModuleConfig{Settings: settingsNode(t, map[string]any{"assets_db": ap, "kb": kp})}
+	if err := m.Mount(context.Background(), mux, cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	return m, mux
+}
+
+func TestModule_Identity(t *testing.T) {
+	m := New()
+	if m.ID() != "resources" || m.Title() != "Resources" || m.FullBleed() {
+		t.Fatalf("identity: %s %s %v", m.ID(), m.Title(), m.FullBleed())
+	}
+	ds, ok := m.(dashboard.DefaultSettingser)
+	if !ok {
+		t.Fatal("no DefaultSettings")
+	}
+	want := map[string]any{
+		"assets_db": "data/assets.db", "kb": "data/spacemolt-knowledge.db", "cache": 60,
+		"stale_faction": "2h", "stale_agent": "24h", "stale_cargo": "2h",
+	}
+	got := ds.DefaultSettings()
+	if len(got) != len(want) {
+		t.Fatalf("settings = %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %v, want %v", k, got[k], v)
+		}
+	}
+}
+
+func TestMount_MissingDBFails(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope.db")
+	m := New()
+	cfg := dashboard.ModuleConfig{Settings: settingsNode(t, map[string]any{"assets_db": missing})}
+	if err := m.Mount(context.Background(), http.NewServeMux(), cfg); err == nil {
+		t.Fatal("want error")
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Fatal("db file was created")
+	}
+	_ = m.Close()
+}
+
+func TestHoldings_ServesRows(t *testing.T) {
+	_, mux := mountFixture(t)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/holdings", nil))
+	if rec.Code != 200 {
+		t.Fatalf("code %d: %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		GeneratedAt string            `json:"generated_at"`
+		Stale       map[string]string `json:"stale"`
+		Rows        []Row             `json:"rows"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Stale["agent"] != "24h0m0s" || out.Stale["faction"] != "2h0m0s" || out.Stale["cargo"] != "2h0m0s" {
+		t.Errorf("stale = %v", out.Stale)
+	}
+	if out.GeneratedAt == "" || out.Rows == nil {
+		t.Errorf("generated_at=%q rows=%v", out.GeneratedAt, out.Rows)
+	}
+}
+
+func TestHoldings_ConcurrentRequestsLoadOnce(t *testing.T) {
+	m, mux := mountFixture(t)
+	var calls atomic.Int32
+	m.load = func(context.Context) ([]Row, error) {
+		calls.Add(1)
+		return []Row{{Item: "x", Qty: 1}}, nil
+	}
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/holdings", nil))
+			if rec.Code != 200 {
+				t.Errorf("code %d", rec.Code)
+			}
+		})
+	}
+	wg.Wait()
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("loader called %d times", n)
+	}
+}
+
+func TestHoldings_ErrorKeepsPrevious(t *testing.T) {
+	m, mux := mountFixture(t)
+	m.opt.Cache = 0
+	fail := false
+	m.load = func(context.Context) ([]Row, error) {
+		if fail {
+			return nil, os.ErrInvalid
+		}
+		return []Row{{Item: "x", Qty: 1}}, nil
+	}
+	get := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/holdings", nil))
+		return rec
+	}
+	if get().Code != 200 {
+		t.Fatal("first")
+	}
+	fail = true
+	if rec := get(); rec.Code != 503 || !strings.Contains(rec.Body.String(), "invalid argument") {
+		t.Fatalf("got %d %s", rec.Code, rec.Body)
+	}
+	fail = false
+	if get().Code != 200 {
+		t.Fatal("recover")
+	}
+}
+
+func TestIndex_RelativeURLsAndNav(t *testing.T) {
+	_, mux := mountFixture(t)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, `<script src="/_shell/nav.js"></script>`) {
+		t.Fatalf("code %d body %s", rec.Code, body)
+	}
+	rest := strings.ReplaceAll(body, `src="/_shell/nav.js"`, "")
+	if strings.Contains(rest, `src="/`) || strings.Contains(rest, `href="/`) {
+		t.Errorf("absolute URL in index: %s", body)
+	}
+	for _, p := range []string{"/resources.js", "/resources.css"} {
+		r := httptest.NewRecorder()
+		mux.ServeHTTP(r, httptest.NewRequest("GET", p, nil))
+		if r.Code != 200 {
+			t.Errorf("%s: %d", p, r.Code)
+		}
+	}
+}
