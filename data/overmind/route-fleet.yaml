@@ -1,0 +1,38 @@
+# Route fleet (2026-11-20, operator): trucker-100..109, new outerrim accounts in
+# starter Cobbles (75 cargo, 100 cr), started docked at Deep Range mobile_capital.
+# Phase 1: role idle + hourly unlock_gifting (per-agent schedule.json) until each
+# banks the gift unlock (1,000 earned credits). Phase 2: pin each to an explicit
+# station route -- 1-2 on CJ <-> beid, the rest moving our stored stock (carbon_ore
+# first) to Conjunction Junction -- then move them into hauling hulls.
+workers:
+  - { agent_id: trucker-08, role: resident, station: 9934e3e748b6ac9ded0aa190e1ee2fcd }   # 2026-12-12 re-pinned: Stairway To Heaven (glenhaven) drone defense;   # 2026-12-11 drone defense host (operator): moved from haul fleet (haul-overrides removed); Cobble, pirate unlocked
+  - { agent_id: trucker-100, role: idle, station: "" }
+  - { agent_id: trucker-101, role: idle, station: "" }
+  - { agent_id: trucker-102, role: idle, station: "" }
+  - { agent_id: trucker-103, role: idle, station: "" }
+  - { agent_id: trucker-104, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }   # 2026-12-11 operator: start pirate unlock (was idle at -30, never assigned)
+  - { agent_id: trucker-105, role: idle, station: "" }
+  - { agent_id: trucker-106, role: idle, station: "" }
+  - { agent_id: trucker-107, role: idle, station: "" }
+  - { agent_id: trucker-108, role: idle, station: "" }
+  - { agent_id: trucker-109, role: idle, station: "" }
+  - { agent_id: trucker-110, role: idle, station: "" }   # 2026-11-23 pirate unlock done; boarding a Congregation at CJ
+  - { agent_id: trucker-111, role: idle, station: "" }   # 2026-11-23 pirate unlock done; boarding a Congregation at CJ
+  - { agent_id: trucker-112, role: idle, station: "" }   # 2026-11-23 pirate unlock done; boarding a Congregation at CJ
+  - { agent_id: trucker-113, role: idle, station: "" }   # 2026-11-21 pirate unlock done (an_introduction); boarding a Congregation at CJ
+  - { agent_id: trucker-114, role: idle, station: "" }   # 2026-11-23 pirate unlock done; boarding a Congregation at CJ
+  - { agent_id: trucker-115, role: idle, station: "" }   # 2026-11-23 pirate unlock done; boarding a Congregation at CJ
+  - { agent_id: trucker-116, role: idle, station: "" }   # 2026-11-23 pirate unlock done; boarding a Congregation at CJ
+  - { agent_id: trucker-117, role: idle, station: "" }   # 2026-11-23 pirate unlock done; boarding a Congregation at CJ
+  - { agent_id: trucker-118, role: idle, station: "" }   # 2026-11-23 pirate unlock done; boarding a Congregation at CJ
+  - { agent_id: trucker-119, role: idle, station: "" }   # 2026-11-23 pirate unlock done; boarding a Congregation at CJ
+  - { agent_id: trucker-120, role: idle, station: "" }   # 2026-11-23 pirate unlock done; boarding a Congregation at CJ
+  - { agent_id: trucker-121, role: idle, station: "" }  # 2026-12-06 released to CJ to board a new Congregation; was resident voss_redoubt   # 2026-11-30 drone defense test: HOLDING at Voss Redoubt (POI id) -- CRFT Alhena outpost (POI 2423d5ca868f0f415c0c16eefee87a5d) wrecked by Commandant Voss 11-29 01:01 PT; re-pin there once repaired; was unlock (graduated) at treasure_cache
+  - { agent_id: trucker-122, role: idle, station: "" }  # 2026-12-06 released to CJ to board a new Congregation; was resident voss_redoubt   # 2026-11-30 drone defense test: HOLDING at Voss Redoubt (POI id) -- CRFT Alhena outpost (POI 2423d5ca868f0f415c0c16eefee87a5d) wrecked by Commandant Voss 11-29 01:01 PT; re-pin there once repaired; was unlock (graduated) at treasure_cache
+  - { agent_id: trucker-123, role: resident, station: 9934e3e748b6ac9ded0aa190e1ee2fcd }   # 2026-12-12 re-pinned: Stairway To Heaven (glenhaven) drone defense;   # 2026-11-30 drone defense test: HOLDING at Voss Redoubt (POI id) -- CRFT Alhena outpost (POI 2423d5ca868f0f415c0c16eefee87a5d) wrecked by Commandant Voss 11-29 01:01 PT; re-pin there once repaired; was unlock (graduated) at treasure_cache
+  - { agent_id: trucker-124, role: unlock, station: treasure_cache_trading_post, mission_categories: [smuggling, delivery, exploration] }   # 2026-11-21 gift unlock + CRFT done; pirate unlock chain (an_introduction) at treasure_cache
+  - { agent_id: trucker-125, role: idle, station: "" }   # 2026-11-21 pirate unlock done (an_introduction); boarding a Congregation at CJ
+  - { agent_id: trucker-126, role: idle, station: "" }   # 2026-11-21 pirate unlock done (an_introduction); boarding a Congregation at CJ
+  - { agent_id: trucker-127, role: idle, station: "" }   # 2026-11-21 pirate unlock done (an_introduction); boarding a Congregation at CJ
+  - { agent_id: trucker-128, role: resident, station: 9934e3e748b6ac9ded0aa190e1ee2fcd }   # 2026-12-12 re-pinned: Stairway To Heaven (glenhaven) drone defense;   # 2026-11-30 drone defense test: HOLDING at Voss Redoubt (POI id) -- CRFT Alhena outpost (POI 2423d5ca868f0f415c0c16eefee87a5d) wrecked by Commandant Voss 11-29 01:01 PT; re-pin there once repaired; was unlock (graduated) at treasure_cache
+  - { agent_id: trucker-129, role: resident, station: 9934e3e748b6ac9ded0aa190e1ee2fcd }   # 2026-12-12 re-pinned: Stairway To Heaven (glenhaven) drone defense;   # 2026-11-30 drone defense test: HOLDING at Voss Redoubt (POI id) -- CRFT Alhena outpost (POI 2423d5ca868f0f415c0c16eefee87a5d) wrecked by Commandant Voss 11-29 01:01 PT; re-pin there once repaired; was unlock (graduated) at treasure_cache

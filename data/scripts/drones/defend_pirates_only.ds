@@ -1,0 +1,26 @@
+// General pirate defense, no named target (operator 12-12, for craftsman-1's drones).
+// Holds the POI the drones are deployed at (no MOVE) and engages pirates only.
+// PIRATES ONLY: ATTACK "nearest" picks a non-allied PLAYER first, so it is issued
+// only when enemy_nearby() is false -- then the nearest target can only be a pirate.
+// With another player at the POI, the drones keep firing at their current target
+// (STANCE "fire") instead of picking a new one. ATTACK "nearest" joins a battle
+// already running, so re-issuing it in battle is safe.
+IF in_battle()
+  IF hull_pct() < 30
+    RETREAT
+  ELSE IF enemy_nearby()
+    STANCE "fire"
+  ELSE IF pirate_nearby()
+    ATTACK "nearest"
+  ELSE
+    STANCE "fire"
+  END
+ELSE IF pirate_nearby()
+  IF enemy_nearby()
+    WAIT
+  ELSE
+    ATTACK "nearest"
+  END
+ELSE
+  WAIT
+END
