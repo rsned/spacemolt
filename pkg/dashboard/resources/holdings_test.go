@@ -244,3 +244,22 @@ func TestLoadRows_EmptyCargoTableOK(t *testing.T) {
 		t.Fatalf("%v %+v", err, rows)
 	}
 }
+
+func TestLoadRows_AgentLabelFromProfileUsername(t *testing.T) {
+	a, kb := newFixtureDBs(t)
+	execAll(t, a,
+		`INSERT INTO agent_profile(player_id,username,faction_id) VALUES('pz','profile-name','')`,
+		`INSERT INTO agent_storage_items VALUES('pz','b','x','X',1,1,'`+fixtureTS+`')`,
+		`INSERT INTO faction_storage_items VALUES('','b','x','X',1,1,'`+fixtureTS+`')`,
+	)
+	rows, err := LoadRows(context.Background(), a, kb)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%v %+v", err, rows)
+	}
+	if r, _ := find(rows, func(r Row) bool { return r.Source == "agent" }); r.Agent != "profile-name" {
+		t.Errorf("agent=%q", r.Agent)
+	}
+	if r, _ := find(rows, func(r Row) bool { return r.Source == "faction" }); r.Faction != "Unknown" || r.Tier != "Faction Storage" {
+		t.Errorf("faction row %+v", r)
+	}
+}

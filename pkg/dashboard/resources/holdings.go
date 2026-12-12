@@ -70,6 +70,7 @@ type lookups struct {
 	factions     map[string]string // faction_id -> label
 	agentLabel   map[string]string // player_id -> agent_id
 	agentFaction map[string]string // player_id -> faction_id
+	agentUser    map[string]string // player_id -> profile username
 }
 
 func loadPairs(ctx context.Context, db *sql.DB, q string, n int, fn func(v []string)) error {
@@ -106,6 +107,7 @@ func loadLookups(ctx context.Context, assets, kb *sql.DB) (*lookups, error) {
 		factions:     map[string]string{},
 		agentLabel:   map[string]string{},
 		agentFaction: map[string]string{},
+		agentUser:    map[string]string{},
 	}
 	err := loadPairs(ctx, kb, `SELECT id, name, category FROM items`, 3, func(v []string) {
 		l.items[v[0]] = kbItem{name: v[1], category: v[2]}
@@ -113,7 +115,7 @@ func loadLookups(ctx context.Context, assets, kb *sql.DB) (*lookups, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = loadPairs(ctx, kb, `SELECT item_id, type FROM item_modules`, 2, func(v []string) {
+	err = loadPairs(ctx, kb, `SELECT item_id, type FROM item_modules ORDER BY item_id, type`, 2, func(v []string) {
 		it := l.items[v[0]]
 		if it.modType == "" {
 			it.modType = v[1]
@@ -143,8 +145,9 @@ func loadLookups(ctx context.Context, assets, kb *sql.DB) (*lookups, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = loadPairs(ctx, assets, `SELECT player_id, faction_id FROM agent_profile`, 2, func(v []string) {
+	err = loadPairs(ctx, assets, `SELECT player_id, faction_id, username FROM agent_profile`, 3, func(v []string) {
 		l.agentFaction[v[0]] = v[1]
+		l.agentUser[v[0]] = v[2]
 	})
 	if err != nil {
 		return nil, err
@@ -201,9 +204,15 @@ func LoadRows(ctx context.Context, assets, kb *sql.DB) ([]Row, error) {
 		}
 		if source == "faction" {
 			r.Faction = l.factionLabel(owner)
+			if owner == "" {
+				r.Faction = "Unknown"
+			}
 			r.Tier = tierFaction
 		} else {
 			r.Agent = l.agentLabel[owner]
+			if r.Agent == "" {
+				r.Agent = l.agentUser[owner]
+			}
 			if r.Agent == "" {
 				r.Agent = shortID(owner)
 			}
