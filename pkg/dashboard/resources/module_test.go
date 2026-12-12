@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -121,26 +122,101 @@ func TestHoldings_ServesRows(t *testing.T) {
 	}
 }
 
-func TestHoldings_ConcurrentRequestsLoadOnce(t *testing.T) {
+// runBlocked fires 20 requests at a cold cache with a loader that blocks
+// until every other request is waiting on the in-flight build, then
+// releases it with the given result. It returns the response codes and the
+// number of loader calls.
+func runBlocked(t *testing.T, loadErr error) (codes []int, calls int32) {
+	t.Helper()
 	m, mux := mountFixture(t)
-	var calls atomic.Int32
+	const n = 20
+	var count atomic.Int32
+	release := make(chan struct{})
 	m.load = func(context.Context) ([]Row, error) {
-		calls.Add(1)
-		return []Row{{Item: "x", Qty: 1}}, nil
+		count.Add(1)
+		<-release
+		return []Row{{Item: "x", Qty: 1}}, loadErr
 	}
+	codes = make([]int, n)
 	var wg sync.WaitGroup
-	for range 20 {
+	for i := range n {
 		wg.Go(func() {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/holdings", nil))
-			if rec.Code != 200 {
-				t.Errorf("code %d", rec.Code)
-			}
+			codes[i] = rec.Code
 		})
 	}
+	for m.waiters.Load() < n-1 {
+		runtime.Gosched()
+	}
+	close(release)
 	wg.Wait()
-	if n := calls.Load(); n != 1 {
-		t.Fatalf("loader called %d times", n)
+	return codes, count.Load()
+}
+
+func TestHoldings_ConcurrentRequestsLoadOnce(t *testing.T) {
+	codes, calls := runBlocked(t, nil)
+	if calls != 1 {
+		t.Fatalf("loader called %d times", calls)
+	}
+	for _, c := range codes {
+		if c != 200 {
+			t.Fatalf("codes %v", codes)
+		}
+	}
+}
+
+func TestHoldings_FailedSharedBuild(t *testing.T) {
+	codes, calls := runBlocked(t, os.ErrInvalid)
+	if calls != 1 {
+		t.Fatalf("loader called %d times", calls)
+	}
+	for _, c := range codes {
+		if c != 503 {
+			t.Fatalf("codes %v", codes)
+		}
+	}
+}
+
+func TestHoldings_LoaderPanicBecomes503(t *testing.T) {
+	m, mux := mountFixture(t)
+	m.load = func(context.Context) ([]Row, error) { panic("boom") }
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/holdings", nil))
+	if rec.Code != 503 {
+		t.Fatalf("code %d", rec.Code)
+	}
+	m.load = func(context.Context) ([]Row, error) { return nil, nil }
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/holdings", nil))
+	if rec.Code != 200 {
+		t.Fatalf("after panic: code %d", rec.Code)
+	}
+}
+
+func TestMount_MissingKBFails(t *testing.T) {
+	ap, _, _, _ := fixturePaths(t)
+	missing := filepath.Join(t.TempDir(), "nokb.db")
+	m := New()
+	cfg := dashboard.ModuleConfig{Settings: settingsNode(t, map[string]any{"assets_db": ap, "kb": missing})}
+	if err := m.Mount(context.Background(), http.NewServeMux(), cfg); err == nil {
+		t.Fatal("want error")
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Fatal("kb file was created")
+	}
+}
+
+func TestMount_NotSQLiteFails(t *testing.T) {
+	ap, _, _, _ := fixturePaths(t)
+	bad := filepath.Join(t.TempDir(), "bad.db")
+	if err := os.WriteFile(bad, []byte("this is not a sqlite database, just text padding padding padding"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New()
+	cfg := dashboard.ModuleConfig{Settings: settingsNode(t, map[string]any{"assets_db": ap, "kb": bad})}
+	if err := m.Mount(context.Background(), http.NewServeMux(), cfg); err == nil {
+		t.Fatal("want error")
 	}
 }
 

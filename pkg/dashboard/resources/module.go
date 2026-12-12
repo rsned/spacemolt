@@ -12,12 +12,15 @@ import (
 	"net/url"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite" // database/sql driver
 
 	"github.com/rsned/spacemolt/pkg/dashboard"
 )
+
+const buildTimeout = 60 * time.Second
 
 //go:embed web
 var webFS embed.FS
@@ -60,6 +63,7 @@ type Module struct {
 	built    time.Time
 	have     bool
 	inflight *flight
+	waiters  atomic.Int32 // requests currently waiting on an in-flight build
 }
 
 // New returns the resources module.
@@ -138,6 +142,10 @@ func openRO(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -166,6 +174,8 @@ func (m *Module) holdings(ctx context.Context) ([]Row, time.Time, error) {
 	}
 	if f := m.inflight; f != nil {
 		m.mu.Unlock()
+		m.waiters.Add(1)
+		defer m.waiters.Add(-1)
 		select {
 		case <-f.done:
 		case <-ctx.Done():
@@ -180,17 +190,31 @@ func (m *Module) holdings(ctx context.Context) ([]Row, time.Time, error) {
 	m.inflight = f
 	m.mu.Unlock()
 
-	f.rows, f.err = m.load(context.WithoutCancel(ctx))
-
+	m.build(ctx, f)
 	m.mu.Lock()
-	if f.err == nil {
-		m.rows, m.built, m.have = f.rows, time.Now(), true
-	}
-	m.inflight = nil
 	rows, built := m.rows, m.built
 	m.mu.Unlock()
-	close(f.done)
 	return rows, built, f.err
+}
+
+// build runs the load for f and always publishes the result: inflight is
+// cleared and done closed even if the loader panics (reported as an error).
+func (m *Module) build(ctx context.Context, f *flight) {
+	defer func() {
+		if p := recover(); p != nil {
+			f.err = fmt.Errorf("resources: load panicked: %v", p)
+		}
+		m.mu.Lock()
+		if f.err == nil {
+			m.rows, m.built, m.have = f.rows, time.Now(), true
+		}
+		m.inflight = nil
+		m.mu.Unlock()
+		close(f.done)
+	}()
+	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildTimeout)
+	defer cancel()
+	f.rows, f.err = m.load(bctx)
 }
 
 func (m *Module) handleHoldings(w http.ResponseWriter, r *http.Request) {
