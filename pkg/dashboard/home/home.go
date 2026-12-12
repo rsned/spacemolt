@@ -5,8 +5,10 @@ import (
 	_ "embed"
 	"fmt"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"time"
@@ -28,19 +30,24 @@ type handler struct {
 }
 
 // New opens the assets store and returns the Home ("/") and full-alert
-// ("/alerts") handlers.
-func New(s Sources) (home, alerts http.Handler, err error) {
+// ("/alerts") handlers plus a Closer for the store.
+func New(s Sources) (home, alerts http.Handler, closer io.Closer, err error) {
 	if s.Now == nil {
 		s.Now = time.Now
+	}
+	// assets.Open creates a missing database; Home must report the wrong
+	// path instead of silently showing an empty one.
+	if _, serr := os.Stat(s.AssetsDB); serr != nil {
+		return nil, nil, nil, fmt.Errorf("home: assets db: %w", serr)
 	}
 	cfg := assets.DefaultConfig()
 	cfg.DBPath = s.AssetsDB
 	store, err := assets.Open(cfg)
 	if err != nil {
-		return nil, nil, fmt.Errorf("home: open assets db %s: %w", s.AssetsDB, err)
+		return nil, nil, nil, fmt.Errorf("home: open assets db %s: %w", s.AssetsDB, err)
 	}
 	h := &handler{s: s, store: store}
-	return http.HandlerFunc(h.serveHome), http.HandlerFunc(h.serveAlerts), nil
+	return http.HandlerFunc(h.serveHome), http.HandlerFunc(h.serveAlerts), store, nil
 }
 
 type tile struct{ Label, Value, Sub, AsOf string }

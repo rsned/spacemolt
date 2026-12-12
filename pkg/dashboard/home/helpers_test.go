@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,7 +52,7 @@ func (e *env) exec(t *testing.T, q string, args ...any) {
 	}
 }
 
-// ownBase marks id as ours by giving it a facility row at the given age.
+// facility marks id as ours by inserting a facility row at the given age.
 func (e *env) facility(t *testing.T, id string, ago time.Duration, damaged int, burn string) {
 	t.Helper()
 	e.exec(t, `INSERT INTO facility_snapshots (base_id, captured_at, facility_id, name, damaged, upkeep_burn, maintenance_satisfied)
@@ -86,16 +87,7 @@ func run(t *testing.T, e *env, p Provider) []Alert {
 
 func hasAlert(as []Alert, sev int, substr string) bool {
 	for _, a := range as {
-		if a.Severity == sev && contains2(a.Subject+" "+a.Problem, substr) {
-			return true
-		}
-	}
-	return false
-}
-
-func contains2(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
+		if a.Severity == sev && strings.Contains(a.Subject+" "+a.Problem, substr) {
 			return true
 		}
 	}

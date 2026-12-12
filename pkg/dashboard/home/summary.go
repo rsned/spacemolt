@@ -5,6 +5,7 @@ package home
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -126,10 +127,14 @@ func ComputeSummary(ctx context.Context, s Sources, store *assets.Store) (Summar
 	procs := s.procs()
 	now := s.now()
 
+	agentIDs := map[string]bool{} // player ids of our agents
 	if ents, err := os.ReadDir(s.AgentsDir); err == nil {
 		for _, e := range ents {
 			if !e.IsDir() {
 				continue
+			}
+			if id := playerID(filepath.Join(s.AgentsDir, e.Name(), "credentials.json")); id != "" {
+				agentIDs[id] = true
 			}
 			sum.AgentsTotal++
 			if agentRunning(procs, e.Name()) {
@@ -151,14 +156,8 @@ func ComputeSummary(ctx context.Context, s Sources, store *assets.Store) (Summar
 		return sum, errors.New("home: no assets store")
 	}
 	db := store.DB()
-	var credits sql.NullFloat64
-	var at sql.NullString
-	if err := db.QueryRowContext(ctx, `SELECT SUM(credits), MAX(captured_at) FROM agent_profile`).Scan(&credits, &at); err != nil {
+	if err := sumCredits(ctx, db, agentIDs, &sum); err != nil {
 		return sum, err
-	}
-	if at.Valid {
-		sum.AgentCredits = int64(credits.Float64)
-		sum.AsOf["credits"] = parseTime(at.String)
 	}
 	var treasury, owned int64
 	var fat string
@@ -179,4 +178,53 @@ func ComputeSummary(ctx context.Context, s Sources, store *assets.Store) (Summar
 		}
 	}
 	return sum, nil
+}
+
+// playerID reads only the player_id field of an agent's credentials file.
+// Unreadable or malformed files yield "".
+func playerID(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var c struct {
+		PlayerID string `json:"player_id"`
+	}
+	if json.Unmarshal(b, &c) != nil {
+		return ""
+	}
+	return c.PlayerID
+}
+
+// sumCredits totals the latest agent_profile credits of our agents. The
+// tile's age is the oldest captured_at among the summed rows.
+func sumCredits(ctx context.Context, db *sql.DB, ours map[string]bool, sum *Summary) error {
+	rows, err := db.QueryContext(ctx, `SELECT player_id, credits, captured_at FROM agent_profile`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	var total float64
+	var oldest time.Time
+	n := 0
+	for rows.Next() {
+		var id, at string
+		var c float64
+		if err := rows.Scan(&id, &c, &at); err != nil {
+			return err
+		}
+		if !ours[id] {
+			continue
+		}
+		total += c
+		if t := parseTime(at); n == 0 || t.Before(oldest) {
+			oldest = t
+		}
+		n++
+	}
+	if n > 0 {
+		sum.AgentCredits = int64(total)
+		sum.AsOf["credits"] = oldest
+	}
+	return rows.Err()
 }

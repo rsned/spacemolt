@@ -43,10 +43,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	home, alerts, herr := homepage.New(homeSources())
+	home, alerts, homeCloser, herr := homepage.New(homeSources())
 	if herr != nil {
 		log.Printf("dashboard: home page unavailable: %v", herr)
 		home, alerts = errorHandler(herr), errorHandler(herr)
+	} else {
+		defer func() { _ = homeCloser.Close() }()
 	}
 	l := dashboard.NewLauncher(cfg, *cfgPath, modules, home, alerts)
 	srv := &http.Server{Addr: addr, Handler: l.Handler(ctx), ReadHeaderTimeout: 10 * time.Second}

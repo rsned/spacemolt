@@ -161,3 +161,38 @@ func TestRunProviders_SkipsErrors(t *testing.T) {
 		t.Errorf("alerts %+v", a)
 	}
 }
+
+func TestAlert_RescueFailedAgeBoundary(t *testing.T) {
+	e := newEnv(t)
+	q := fmt.Sprintf(`[{"agent_id":"fresh","status":"failed","updated_at":%q},
+	 {"agent_id":"old","status":"failed","updated_at":%q},
+	 {"agent_id":"unknown","status":"failed","error":"jump failed"}]`, ts(23*time.Hour), ts(25*time.Hour))
+	if err := os.WriteFile(filepath.Join(e.src.OvermindDir, "rescue-queue.json"), []byte(q), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := run(t, e, rescueQueue)
+	if !hasAlert(a, SevCritical, "fresh") || !hasAlert(a, SevNotice, "old") || !hasAlert(a, SevNotice, "unknown") || !hasAlert(a, SevNotice, "jump failed") {
+		t.Errorf("alerts %+v", a)
+	}
+}
+
+func TestAlert_StaleSeverityBoundary(t *testing.T) {
+	e := newEnv(t)
+	e.facility(t, "w", time.Minute, 0, "")
+	e.facility(t, "c", time.Minute, 0, "")
+	e.base(t, "w", 23*time.Hour, "hull", 1)
+	e.base(t, "c", 25*time.Hour, "hull", 1)
+	e.exec(t, `INSERT INTO faction_storage_items (faction_id, base_id, item_id, captured_at) VALUES (?,?,?,?)`,
+		testFaction, "w", "x", ts(time.Minute))
+	a := run(t, e, staleData)
+	if !hasAlert(a, SevWarning, "w stale") || !hasAlert(a, SevCritical, "c stale") || len(a) != 2 {
+		t.Errorf("alerts %+v", a)
+	}
+}
+
+func TestRank_ZeroDataAtFirstWithinSeverity(t *testing.T) {
+	top, _ := Rank([]Alert{{Severity: 2, Subject: "old", DataAt: testNow.Add(-time.Hour)}, {Severity: 2, Subject: "none"}}, 5)
+	if top[0].Subject != "none" {
+		t.Errorf("order %+v", top)
+	}
+}

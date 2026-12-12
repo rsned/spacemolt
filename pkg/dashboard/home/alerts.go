@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -24,6 +25,12 @@ const (
 
 // staleAfter is how old a station snapshot may be before it counts as stale.
 const staleAfter = 2 * time.Hour
+
+// staleCritical is the age at which stale data is critical, not a warning.
+const staleCritical = 24 * time.Hour
+
+// failedRescueFresh is how recent a failed rescue must be to stay critical.
+const failedRescueFresh = 24 * time.Hour
 
 // Alert is one thing that needs attention.
 type Alert struct {
@@ -50,6 +57,11 @@ func Rank(alerts []Alert, n int) (top []Alert, more int) {
 	sort.SliceStable(sorted, func(i, j int) bool {
 		if sorted[i].Severity != sorted[j].Severity {
 			return sorted[i].Severity > sorted[j].Severity
+		}
+		// Unknown age (zero DataAt) ranks as newest so missing data is not hidden.
+		zi, zj := sorted[i].DataAt.IsZero(), sorted[j].DataAt.IsZero()
+		if zi != zj {
+			return zi
 		}
 		return sorted[i].DataAt.After(sorted[j].DataAt)
 	})
@@ -107,7 +119,7 @@ func latestBase(ctx context.Context, store *assets.Store, id string) (baseRow, b
 		FROM base_snapshots WHERE base_id=? ORDER BY captured_at DESC, rowid DESC LIMIT 1`, id).
 		Scan(&b.Condition, &b.Hull, &b.MaxHull, &b.Shield, &b.MaxShield,
 			&b.LSSupply, &b.LSDemand, &b.PowerSupply, &b.PowerDraw, &at)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return b, false, nil
 	}
 	b.At = parseTime(at)
@@ -278,8 +290,15 @@ func rescueQueue(_ context.Context, s Sources, _ *assets.Store) ([]Alert, error)
 		}
 		switch r.Status {
 		case "failed":
-			a.Severity = SevCritical
+			// Old failures are probably resolved or abandoned: notice only.
+			a.Severity = SevNotice
+			if !a.DataAt.IsZero() && s.now().Sub(a.DataAt) <= failedRescueFresh {
+				a.Severity = SevCritical
+			}
 			a.Problem = "unrescuable" + where + ": " + r.Reason
+			if r.Error != "" {
+				a.Problem += " (" + r.Error + ")"
+			}
 		case "pending", "claimed":
 			a.Severity = SevNotice
 			a.Problem = "rescue " + r.Status + where + ": " + r.Reason
@@ -340,7 +359,7 @@ func staleData(ctx context.Context, s Sources, store *assets.Store) ([]Alert, er
 			return out, err
 		}
 		if !ok || now.Sub(b.At) > staleAfter {
-			out = append(out, Alert{Severity: SevWarning, Subject: id,
+			out = append(out, Alert{Severity: staleSeverity(now, b.At, ok), Subject: id,
 				Problem: "stale data: station snapshot " + staleAge(now, b.At, ok), Link: stationsLink, DataAt: b.At})
 		}
 	}
@@ -351,7 +370,7 @@ func staleData(ctx context.Context, s Sources, store *assets.Store) ([]Alert, er
 	}
 	t := parseTime(at.String)
 	if !at.Valid || now.Sub(t) > staleAfter {
-		out = append(out, Alert{Severity: SevWarning, Subject: "faction storage",
+		out = append(out, Alert{Severity: staleSeverity(now, t, at.Valid), Subject: "faction storage",
 			Problem: "stale data: storage snapshot " + staleAge(now, t, at.Valid), Link: stationsLink, DataAt: t})
 	}
 	return out, nil
@@ -362,4 +381,13 @@ func staleAge(now, t time.Time, ok bool) string {
 		return "missing"
 	}
 	return "is " + ageString(now, t) + " old"
+}
+
+// staleSeverity is a warning past staleAfter and critical past staleCritical.
+// Data that was never captured stays a warning.
+func staleSeverity(now, t time.Time, ok bool) int {
+	if ok && !t.IsZero() && now.Sub(t) > staleCritical {
+		return SevCritical
+	}
+	return SevWarning
 }

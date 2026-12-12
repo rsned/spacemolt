@@ -5,12 +5,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSummary_Counts(t *testing.T) {
 	e := newEnv(t)
-	for _, a := range []string{"a1", "a2", "a3"} {
-		_ = os.Mkdir(filepath.Join(e.src.AgentsDir, a), 0o755)
+	for i, a := range []string{"a1", "a2", "a3"} {
+		d := filepath.Join(e.src.AgentsDir, a)
+		_ = os.Mkdir(d, 0o755)
+		if i < 2 {
+			_ = os.WriteFile(filepath.Join(d, "credentials.json"), []byte(`{"player_id":"p`+string(rune('1'+i))+`"}`), 0o600)
+		}
 	}
 	_ = os.WriteFile(filepath.Join(e.src.AgentsDir, "note.txt"), nil, 0o644)
 	for _, f := range []string{"x-fleet.yaml", "y-fleet.yaml"} {
@@ -55,5 +60,30 @@ func TestSummary_EmptyDB(t *testing.T) {
 	}
 	if _, ok := s.AsOf["treasury"]; ok {
 		t.Error("treasury should have no as-of on an empty db")
+	}
+}
+
+func TestSummary_CreditsOnlyOurAgentsOldestAge(t *testing.T) {
+	e := newEnv(t)
+	for id, pid := range map[string]string{"a1": "p1", "a2": "p2", "a3": "", "a4": "bad"} {
+		d := filepath.Join(e.src.AgentsDir, id)
+		_ = os.Mkdir(d, 0o755)
+		body := `{"username":"u","password":"secret","player_id":"` + pid + `"}`
+		if id == "a4" {
+			body = "not json"
+		}
+		_ = os.WriteFile(filepath.Join(d, "credentials.json"), []byte(body), 0o600)
+	}
+	e.exec(t, `INSERT INTO agent_profile (player_id, credits, captured_at) VALUES ('p1',100,?),('p2',200,?),('npc',99999,?)`,
+		ts(time.Minute), ts(5*time.Hour), ts(0))
+	s, err := ComputeSummary(context.Background(), e.src, e.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.AgentCredits != 300 {
+		t.Errorf("credits %d", s.AgentCredits)
+	}
+	if want := testNow.Add(-5 * time.Hour); !s.AsOf["credits"].Equal(want) {
+		t.Errorf("age %v want oldest %v", s.AsOf["credits"], want)
 	}
 }
