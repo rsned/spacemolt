@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rsned/spacemolt/pkg/assets"
 	"github.com/rsned/spacemolt/pkg/dashboard"
@@ -351,5 +352,34 @@ func TestLines_RelativeLinks(t *testing.T) {
 	}
 	if strings.Contains(body, `href="/api/`) || !strings.Contains(body, `/_shell/nav.js`) {
 		t.Errorf("board has absolute api link or lacks nav.js")
+	}
+}
+
+// Close must interrupt a warm-up build that is blocked on its context.
+func TestLines_CloseInterruptsWarmup(t *testing.T) {
+	s := testServer(t.TempDir())
+	s.firstDone = make(chan struct{})
+	started := make(chan struct{})
+	s.buildFn = func(ctx context.Context) ([]linedash.LineReport, []string) {
+		close(started)
+		<-ctx.Done()
+
+		return nil, nil
+	}
+	m := &Module{s: s}
+	if err := m.Mount(t.Context(), http.NewServeMux(), dashboard.ModuleConfig{Base: "/lines/"}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	done := make(chan struct{})
+	go func() {
+		_ = m.Close()
+		_ = m.Close() // idempotent
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close blocked on the warm-up build")
 	}
 }

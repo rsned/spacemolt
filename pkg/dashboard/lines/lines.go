@@ -83,6 +83,7 @@ type Module struct {
 	s      *server
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	once   sync.Once
 }
 
 // New returns the lines module.
@@ -116,7 +117,7 @@ func (m *Module) Mount(ctx context.Context, mux *http.ServeMux, _ dashboard.Modu
 	go func() {
 		defer m.wg.Done()
 		defer close(s.firstDone)
-		n := len(s.current(wctx, true))
+		n := len(s.build1(wctx, true))
 		s.logger.Printf("serving %d lines", n)
 	}()
 
@@ -125,11 +126,13 @@ func (m *Module) Mount(ctx context.Context, mux *http.ServeMux, _ dashboard.Modu
 
 // Close stops the background build and releases the database handles.
 func (m *Module) Close() error {
-	if m.cancel != nil {
-		m.cancel()
-	}
-	m.wg.Wait()
-	m.s.closeHandles()
+	m.once.Do(func() {
+		if m.cancel != nil {
+			m.cancel()
+		}
+		m.wg.Wait()
+		m.s.closeHandles()
+	})
 
 	return nil
 }
@@ -171,6 +174,12 @@ const warmRetrySeconds = 3
 // Refresh link and a ?refresh=1 query); a forced rebuild still serialises
 // on buildMu, so two operators clicking at once build once.
 func (s *server) current(ctx context.Context, force bool) []linedash.LineReport {
+	return s.build1(context.WithoutCancel(ctx), force)
+}
+
+// build1 is current with ctx used as given: the warm-up build passes the
+// module ctx so shutdown interrupts it.
+func (s *server) build1(ctx context.Context, force bool) []linedash.LineReport {
 	maxAge := time.Duration(s.opt.refresh) * time.Second / 2
 	s.mu.RLock()
 	reports, builtAt := s.reports, s.builtAt
@@ -187,9 +196,9 @@ func (s *server) current(ctx context.Context, force bool) []linedash.LineReport 
 	if !force && !builtAt.IsZero() && time.Since(builtAt) < maxAge {
 		return reports // another request rebuilt while we waited
 	}
-	// The build outlives the request that triggered it: its result is cached
-	// for every viewer, so a client disconnect must not fail its queries.
-	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), game.SleepLong)
+	// current detaches request builds from the client: the result is cached
+	// for every viewer, so a disconnect must not fail its queries.
+	bctx, cancel := context.WithTimeout(ctx, game.SleepLong)
 	defer cancel()
 	buildFn := s.build
 	if s.buildFn != nil {

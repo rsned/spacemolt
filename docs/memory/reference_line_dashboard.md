@@ -13,7 +13,7 @@ metadata:
 
 **Board:** grouped by station → category (Station upkeep, Refined, Component, Contraband, …, Market/Sales); tags hand/facility/sales + upkeep/for sale/feeds lines; "depended on by"; agents; /day. Shared tanks: dashed + striped + "shared ×N". Fonts doubled (28px base, diagram ≥2px/unit).
 
-**Run:** `bin/dashboard` (lines module, :8090/lines/) (defaults point at the live files). Don't `pkill -f line-dashboard` from a shell whose command line contains that text — it kills the shell (exit 144); kill by the port's PID from `ss -ltnp`.
+**Run:** it runs as the `lines` module of `bin/dashboard` at :8090/lines/ (Task 6 adds the launch line); paths default to the live files, no flags.
 
 **Staleness rule (unchanged):** the oldest source a verdict read decides grey; fix capture cadence, not the rule. Faction storage is a single-captor capture (lowest player_id CRFT member, miningbot_0000).
 
@@ -21,7 +21,7 @@ metadata:
 v1 notes (plan 3, 10-25) below are historical: 
 **What:** `pkg/dashboard/lines` + `pkg/linedash` (merged 10-25, main 06cd562b). Read-only: reads fleet yamls/overrides/secondments, `*-status.json`, assets.db (storage snapshots, action-log events, cursors), market.db (orders, `source<>'worker'` for demand), `data/agents/<id>/shopkeep.json`. Never calls the game, never writes.
 
-**Run (COLD_START.md has the block):** `bin/dashboard` (launcher; lines module at :8090/lines/). Flags: `--lines data/overmind/lines.yaml --overmind-dir data/overmind --agents-dir data/agents --assets-db data/assets.db --market-db data/market.db --refresh 60`.
+**Run (COLD_START.md has the block):** the `lines` module of `bin/dashboard` at :8090/lines/; no flags of its own (the old `line-dashboard` binary and :8093 are gone).
 
 **Pages:** `/` board (one row per line: state, /day produced, /day sold, alerts, "data stale" badge); `/line/<id>` the node graph (legend, Pause, **Refresh** = `?refresh=1` forces a rebuild; otherwise the cache rebuilds at most every refresh/2 s); `/api/lines.json`, `/api/line/<id>.json` (same data; use it for metrics); `/healthz`.
 
