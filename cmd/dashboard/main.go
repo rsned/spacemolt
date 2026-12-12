@@ -7,6 +7,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -45,24 +46,33 @@ func main() {
 	l := dashboard.NewLauncher(cfg, *cfgPath, modules, home, alerts)
 	srv := &http.Server{Addr: addr, Handler: l.Handler(ctx), ReadHeaderTimeout: 10 * time.Second}
 
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := srv.Shutdown(sctx); err != nil {
-			log.Printf("dashboard: shutdown: %v", err)
+		if serr := srv.Shutdown(sctx); serr != nil {
+			log.Printf("dashboard: shutdown: %v", serr)
 		}
 	}()
 
 	log.Printf("dashboard: listening on %s", addr)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Printf("dashboard: %v", err)
-		stop()
+	err = srv.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		<-shutdownDone // let in-flight requests drain before closing modules
+		if cerr := l.Close(); cerr != nil {
+			log.Printf("dashboard: close: %v", cerr)
+		}
+		return
 	}
-	<-ctx.Done()
-	if err := l.Close(); err != nil {
-		log.Printf("dashboard: close: %v", err)
+	log.Printf("dashboard: %v", err)
+	stop()
+	<-shutdownDone
+	if cerr := l.Close(); cerr != nil {
+		log.Printf("dashboard: close: %v", cerr)
 	}
+	os.Exit(1)
 }
 
 func textHandler(s string) http.Handler {

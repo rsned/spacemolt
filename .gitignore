@@ -236,3 +236,4 @@ data/personas/.persona-status.json-*.tmp
 
 # Dashboard launcher local state
 data/dashboard.yaml
+data/.dashboard-*.yaml

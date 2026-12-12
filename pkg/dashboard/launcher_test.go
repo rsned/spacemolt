@@ -8,7 +8,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -99,6 +101,10 @@ func TestLauncher_TrailingSlashRedirect(t *testing.T) {
 	if r.Code != http.StatusMovedPermanently || r.Header().Get("Location") != "/a/" {
 		t.Fatalf("%d %q", r.Code, r.Header().Get("Location"))
 	}
+	r = get(l.Handler(context.Background()), "GET", "/a?x=1")
+	if r.Header().Get("Location") != "/a/?x=1" {
+		t.Fatalf("query lost: %q", r.Header().Get("Location"))
+	}
 }
 
 func TestLauncher_ReservedIDRejected(t *testing.T) {
@@ -161,6 +167,40 @@ func TestLauncher_ShellRoutes(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != 404 {
 		t.Fatalf("unknown %d", rec.Code)
+	}
+}
+
+func TestLauncher_ConcurrentShownPosts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.yaml")
+	cfg, _, err := LoadConfig(path, func() Config { return cfgFor("a", "b") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := NewLauncher(cfg, path, []Module{&fakeModule{id: "a"}, &fakeModule{id: "b"}}, stub("h"), stub("a"))
+	h := l.Handler(context.Background())
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id := []string{"a", "b", "zzz"}[i%3]
+			req := httptest.NewRequest("POST", "/_shell/modules/"+id+"/shown",
+				strings.NewReader(url.Values{"shown": {strconv.FormatBool(i%2 == 0)}}.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			want := 204
+			if id == "zzz" {
+				want = 404
+			}
+			if rec.Code != want {
+				t.Errorf("%s: %d", id, rec.Code)
+			}
+		}()
+	}
+	wg.Wait()
+	if _, _, err := LoadConfig(path, func() Config { return cfgFor("a", "b") }); err != nil {
+		t.Fatal(err)
 	}
 }
 

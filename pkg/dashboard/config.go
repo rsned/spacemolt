@@ -141,13 +141,16 @@ func LoadConfig(path string, defaults func() Config) (cfg Config, wroteDefaults 
 	return cfg, false, nil
 }
 
+// ErrUnknownModule is returned by SetShown for an id not in the config.
+var ErrUnknownModule = errors.New("unknown module")
+
 // SetShown updates a module's shown flag in memory and persists the file.
 func (c *Config) SetShown(path, id string, shown bool) error {
 	cfgMu.Lock()
 	defer cfgMu.Unlock()
 	ent, ok := c.Modules[id]
 	if !ok {
-		return fmt.Errorf("unknown module %q", id)
+		return fmt.Errorf("%w %q", ErrUnknownModule, id)
 	}
 	ent.Shown = shown
 	c.Modules[id] = ent

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"io/fs"
 	"log"
@@ -75,11 +76,11 @@ func (l *Launcher) handleShown(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "shown must be true or false", http.StatusBadRequest)
 		return
 	}
-	if _, ok := l.cfg.Modules[id]; !ok {
-		http.Error(w, "unknown module", http.StatusNotFound)
-		return
-	}
 	if err := l.cfg.SetShown(l.cfgPath, id, shown); err != nil {
+		if errors.Is(err, ErrUnknownModule) {
+			http.Error(w, "unknown module", http.StatusNotFound)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

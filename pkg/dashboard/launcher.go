@@ -86,7 +86,11 @@ func (l *Launcher) Handler(ctx context.Context) http.Handler {
 		l.mu.Unlock()
 		root.Handle(base, http.StripPrefix("/"+id, sub))
 		root.HandleFunc("/"+id, func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, base, http.StatusMovedPermanently)
+			target := base
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
 		})
 	}
 	return root

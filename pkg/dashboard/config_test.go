@@ -89,7 +89,7 @@ func TestSetShown_Concurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			id := []string{"a", "b"}[i%2]
-			if setErr := cfg.SetShown(path, id, false); setErr != nil {
+			if setErr := cfg.SetShown(path, id, i%4 < 2); setErr != nil {
 				t.Error(setErr)
 			}
 		}()
@@ -99,10 +99,22 @@ func TestSetShown_Concurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The file must match the final in-memory state (a lost write would diverge).
 	for _, id := range []string{"a", "b"} {
-		if got.Modules[id].Shown {
-			t.Fatalf("%s still shown", id)
+		if got.Modules[id].Shown != cfg.Modules[id].Shown {
+			t.Fatalf("%s: file=%v memory=%v", id, got.Modules[id].Shown, cfg.Modules[id].Shown)
 		}
+	}
+	// A final known write is observed on disk.
+	if e := cfg.SetShown(path, "a", true); e != nil {
+		t.Fatal(e)
+	}
+	if e := cfg.SetShown(path, "b", false); e != nil {
+		t.Fatal(e)
+	}
+	got, _, err = LoadConfig(path, testDefaults)
+	if err != nil || !got.Modules["a"].Shown || got.Modules["b"].Shown {
+		t.Fatalf("final state wrong: %+v %v", got.Modules, err)
 	}
 	entries, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".dashboard-*"))
 	if len(entries) != 0 {
