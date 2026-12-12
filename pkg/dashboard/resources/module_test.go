@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -267,4 +268,36 @@ func TestIndex_RelativeURLsAndNav(t *testing.T) {
 			t.Errorf("%s: %d", p, r.Code)
 		}
 	}
+}
+
+func TestJS_NodeTests(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH")
+	}
+	files, err := filepath.Glob(filepath.Join("jstest", "*.test.js"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no js tests: %v", err)
+	}
+	out, err := exec.Command(node, append([]string{"--test"}, files...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node --test: %v\n%s", err, out)
+	}
+}
+
+func TestOpenRO_RelativePath(t *testing.T) {
+	ap, _, _, _ := fixturePaths(t)
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(wd, ap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := openRO(rel)
+	if err != nil {
+		t.Fatalf("relative path %s: %v", rel, err)
+	}
+	_ = db.Close()
 }
