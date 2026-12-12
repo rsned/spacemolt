@@ -73,7 +73,7 @@ workers alive through a SIGHUP. What actually stops a worker is the control
 API:
 
 ```
-POST http://localhost:8091/api/overmind/fleets/<fleet>/agents/<id>/remove
+POST http://localhost:8090/overmind/api/overmind/fleets/<fleet>/agents/<id>/remove
 ```
 
 (returns `{"status":"accepted"}`, then drains up to `DefaultRemoveDrainTimeout`

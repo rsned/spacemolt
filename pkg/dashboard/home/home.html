@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spacemolt Home</title>
+<style>
+  :root { color-scheme: dark; --bg:#12151b; --panel:#1b2029; --fg:#d8dee9; --dim:#8a93a3; --crit:#e5534b; --warn:#d9a441; --note:#58a6ff; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.45 system-ui,sans-serif; margin:0; padding:48px 16px 24px; }
+  main { max-width:1000px; margin:0 auto; }
+  h1,h2 { font-weight:600; } h2 { font-size:16px; margin-top:28px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:10px; }
+  .tile { background:var(--panel); border-radius:6px; padding:10px 12px; }
+  .tile .l { color:var(--dim); text-transform:capitalize; font-size:12px; }
+  .tile .v { font-size:24px; font-weight:600; } .tile .s,.tile .a { color:var(--dim); font-size:12px; }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border-radius:6px; }
+  td { padding:7px 10px; border-bottom:1px solid var(--bg); vertical-align:top; }
+  .crit { border-left:4px solid var(--crit); } .warn { border-left:4px solid var(--warn); } .note { border-left:4px solid var(--note); }
+  .age { color:var(--dim); white-space:nowrap; } a { color:var(--note); } .err { color:var(--crit); }
+</style>
+<script src="/_shell/nav.js"></script>
+</head>
+<body>
+<main>
+{{if not .Full}}
+<h1>Fleet summary</h1>
+<div class="tiles">
+{{range .Tiles}}<div class="tile"><div class="l">{{.Label}}</div><div class="v">{{.Value}}</div><div class="s">{{.Sub}}</div><div class="a">{{.AsOf}}</div></div>
+{{end}}</div>
+{{range .Errors}}<p class="err">{{.}}</p>{{end}}
+<h2>Top alerts</h2>
+{{else}}<h1>All alerts</h1>{{end}}
+{{if .Alerts}}<table>
+{{range .Alerts}}<tr class="{{.Class}}"><td>{{.Subject}}</td><td>{{.Problem}}</td><td class="age">{{.Age}}</td><td>{{if .Link}}<a href="{{.Link}}">detail</a>{{end}}</td></tr>
+{{end}}</table>
+{{else}}<p>No alerts.</p>{{end}}
+{{if gt .More 0}}<p><a href="/alerts">{{.More}} more →</a></p>{{end}}
+{{if .Full}}<p><a href="/">← Home</a></p>{{end}}
+</main>
+</body>
+</html>

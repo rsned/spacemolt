@@ -89,3 +89,22 @@ func TestHubSendsKeyframeOnConnectAndRelaysBroadcasts(t *testing.T) {
 		t.Fatalf("payloads missing: %q", body)
 	}
 }
+
+// A subscriber arriving after CloseAll (shutdown race) must be turned away at
+// once rather than parking on a channel nobody will close.
+func TestHubServeAfterCloseAllReturnsImmediately(t *testing.T) {
+	h := NewHub()
+	h.SetKeyframe("snapshot", map[string]int{"n": 1})
+	h.CloseAll()
+
+	done := make(chan struct{})
+	go func() {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/overmind/stream", nil))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ServeHTTP after CloseAll did not return")
+	}
+}

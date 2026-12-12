@@ -54,7 +54,7 @@ func TestBuildScriptTargetsBuildinfo(t *testing.T) {
 		"git status --porcelain -- ':!data/'",
 		"-o bin/overmind ",
 		"-o bin/worker ",
-		"-o bin/overmind-dashboard ",
+		"-o bin/dashboard ",
 	} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("scripts/build.sh missing %q", want)

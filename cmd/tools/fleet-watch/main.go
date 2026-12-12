@@ -363,7 +363,7 @@ func processCensus() map[string]int {
 	}
 	interesting := map[string]bool{
 		"overmind": true, "worker": true, "arbitrage-scanner": true,
-		"market-prune": true, "overmind-status": true, "overmind-dashboard": true,
+		"market-prune": true, "overmind-status": true, "overmind-dashboard": true, "dashboard": true,
 		"fleet-secondment": true,
 	}
 	for _, e := range entries {

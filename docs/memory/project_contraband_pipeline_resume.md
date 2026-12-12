@@ -1,6 +1,6 @@
 ---
 name: project_contraband_pipeline_resume
-description: "RESUME POINT 2026-10-25 10:15 PDT for the contraband production pipeline: plans 1 (code), 2 (rollout) and 3 (line dashboard) are DONE and merged (main 06cd562b); the moonshine line is live and the dashboard on :8093 reads it. Live state, known gaps, exact next steps."
+description: "RESUME POINT 2026-10-25 10:15 PDT for the contraband production pipeline: plans 1 (code), 2 (rollout) and 3 (line dashboard) are DONE and merged (main 06cd562b); the moonshine line is live and the dashboard at :8090/lines/ reads it. Live state, known gaps, exact next steps."
 metadata:
   node_type: memory
   type: project
@@ -13,9 +13,9 @@ metadata:
 - Plan 1 (worker/fleet code) merged d761593d: verbs/flags in [[reference_pipeline_worker_verbs_and_flags]].
 - Plan 2 (rollout runbook) executed and merged: docs/superpowers/plans/2026-10-24-contraband-pipeline-rollout.md.
 - Plan 3 (dashboard, D7) DONE and merged: docs/superpowers/plans/2026-10-24-contraband-pipeline-dashboard.md;
-  how to run/read/extend it in [[reference_line_dashboard]]. Server running on :8093 (pid 4092508). SDD ledgers with
+  how to run/read/extend it in [[reference_line_dashboard]]. Served by the launcher at :8090/lines/. SDD ledgers with
   every ruling: `.superpowers/sdd/2026-10-24-contraband-pipeline-{rollout,dashboard}/progress.md` (git-ignored).
-- Day-one metrics now come from the dashboard: `curl -s localhost:8093/api/line/moonshine.json` →
+- Day-one metrics now come from the dashboard: `curl -s localhost:8090/lines/api/line/moonshine.json` →
   ProducedPerDay / SoldPerDay (24-h window of action-log events). First partial read 10-25 10:07: 540 / 15.
   Record the first full-day numbers on the status board ~2026-10-25 19:00 PDT.
 - Tasks 8–9 of plan 3 are done (hourly captures on the six line agents; memory). Open from the dashboard's first

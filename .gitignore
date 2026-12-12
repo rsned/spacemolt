@@ -233,3 +233,7 @@ data/personas/log-salt
 data/agents/*/.presence-*.tmp
 data/personas/.cursors.json-*.tmp
 data/personas/.persona-status.json-*.tmp
+
+# Dashboard launcher local state
+data/dashboard.yaml
+data/.dashboard-*.yaml

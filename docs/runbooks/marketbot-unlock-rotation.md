@@ -11,7 +11,7 @@ that resident is seconded to the unlock fleet, then moves to the next one.
   the removed-sets in `data/overmind/<fleet>-overrides.json`. Never comment a
   yaml line out — the release becomes a no-op and the agent runs in no fleet.
 - The dashboard is the writer of the overrides sidecars:
-  `POST :8091/api/overmind/fleets/<fleet>/agents/<id>/remove|readd`.
+  `POST :8090/overmind/api/overmind/fleets/<fleet>/agents/<id>/remove|readd`.
 - A resident takes its `station:` at spawn. Changing it in the yaml and
   sending `SIGHUP` to the mb overmind is a membership *update*: that one
   worker respawns (1 login); nothing else restarts.

@@ -5,8 +5,8 @@
      Hard rules: max 15; a line goes here only if acting without it causes damage. Swap one out to add one. -->
 
 ## Resume here
-- ⭐🔴 [CONTRABAND PIPELINE RESUME POINT 10-25](project_contraband_pipeline_resume.md) — plans 1+2+3 done & merged (main 06cd562b); moonshine line LIVE; dashboard on :8093; day-one metrics from /api/line/moonshine.json ~10-25 19:00
-- ⭐🟢✅ [Line dashboard :8093 v2 (11-01): lines DERIVED](reference_line_dashboard.md) — from schedules/fleets/KB/asks; line-overrides.yaml only; why from task-outcomes.json; grouped by station
+- ⭐🔴 [CONTRABAND PIPELINE RESUME POINT 10-25](project_contraband_pipeline_resume.md) — plans 1+2+3 done & merged (main 06cd562b); moonshine line LIVE; dashboard at :8090/lines/; day-one metrics from /api/line/moonshine.json ~10-25 19:00
+- ⭐🟢✅ [Line dashboard :8090/lines/ v2 (11-01): lines DERIVED](reference_line_dashboard.md) — from schedules/fleets/KB/asks; line-overrides.yaml only; why from task-outcomes.json; grouped by station
 - ⭐🟢 [Cloverfield home station "Conjunction Junction" (founded 10-25)](project_cloverfield_home_station.md) — CRFT station, record set data/stations/cloverfield, --record-dir/station_snapshot/ledger, 1M floor/1M buy cap, approve every build; ships with 500k faction storage but 0 power/life support
 - ⭐🟢 [Station #2 in beid (founded 11-16)](project_station_two_beid.md) — lead craftsman-2; LH2: miningbot_0000 gifts trucker-100 daily, trucker-100 hauls hourly; feeds combustor (bunker hit 0 on 11-20); marketbot_home2 drones live; spare bay+5 drones held at beid for a 2nd drone host
 - 🟡 [Route fleet trucker-100..109 (11-20)](project_route_fleet_truckers.md) — workers started before 11-21 00:21 lack switch_hull; restart first; route.sock overmind, in COLD_START.md §3g since 11-21; gift unlock done; 10 spare congregations in CJ garage held for unlock truckers; first finisher collects junk_convoy at lhs_1140 (11-22)

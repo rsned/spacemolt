@@ -1,4 +1,5 @@
 import { memo, useCallback, useRef, useState } from 'react';
+import { apiURL } from '../../lib/apiBase';
 import type { AgentState } from '../../lib/useFleetStream';
 
 function Bar({ value, max, color }: { value: number; max: number; color: string }) {
@@ -103,7 +104,7 @@ function Activity({ text }: { text: string }) {
     setOpen(next);
     if (next && oppID && !detail && !loading.current) {
       loading.current = true;
-      fetch(`/api/overmind/opportunity/${oppID}`)
+      fetch(apiURL(`/api/overmind/opportunity/${oppID}`))
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 404 ? 'expired or pruned' : `HTTP ${r.status}`))))
         .then((d: OppDetail) => setDetail(d))
         .catch((err: Error) => setError(err.message))

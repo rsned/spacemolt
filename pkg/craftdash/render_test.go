@@ -231,7 +231,8 @@ func TestPage_ContainsProgressRowAndHeader(t *testing.T) {
 		"widget",
 		`<pre class="mermaid">`,
 		"mermaid.initialize",
-		`/assets/mermaid.min.js`,
+		`src="assets/mermaid.min.js"`,
+		`<script src="/_shell/nav.js"></script>`,
 		`content="30"`,
 	} {
 		if !strings.Contains(page, want) {

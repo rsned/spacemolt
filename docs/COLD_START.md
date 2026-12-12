@@ -92,25 +92,27 @@ They are read-only observers of the status files, so they are safe to start befo
 exists to observe, and having them up means you can watch the rest of the sequence land.
 
 ```bash
-go build -o bin/overmind-dashboard ./cmd/overmind-dashboard
 go build -o bin/overmind-status    ./cmd/tools/overmind-status
+go build -o bin/dashboard          ./cmd/dashboard
+(cd frontend && npm ci && npm run build)   # Overmind module serves frontend/dist; it MUST be built for base /overmind/
 
-setsid nohup ./bin/overmind-dashboard \
-  >> data/overmind/ovdash.log 2>&1 < /dev/null &                      # :8091
+ss -ltnp | grep ':8090 '        # pre-flight: must print nothing (a local battle-replay server,
+                                # kb/data/battles/replay/replay_server.py, has held 127.0.0.1:8090;
+                                # it also answers /healthz, with JSON "status":"ok")
 
 setsid nohup ./bin/overmind-status --addr ":8087" --refresh 300 \
   >> data/overmind/overmind-status.log 2>&1 < /dev/null &             # :8087
 
-go build -o bin/line-dashboard ./cmd/tools/line-dashboard
-setsid nohup ./bin/line-dashboard --addr ":8093" \
-  >> data/overmind/line-dashboard.log 2>&1 < /dev/null &              # :8093 production lines
+setsid nohup ./bin/dashboard \
+  >> data/overmind/dashboard.log 2>&1 < /dev/null &                   # :8090
+[ "$(curl -s localhost:8090/healthz)" = ok ] && echo dashboard up     # exact match: JSON "status":"ok" is NOT ours
 
-go build -o bin/station-console ./cmd/tools/station-console
-setsid nohup ./bin/station-console --addr ":8094" \
-  >> data/overmind/station-console.log 2>&1 < /dev/null &            # :8094 CJ station console
 ```
 
-- `overmind-dashboard` needs a built `frontend/dist`; it logs `505 systems loaded, serving on :8091`.
+- If :8090 is taken, `bin/dashboard` logs `cannot listen on ... (is the address already in use? ...)` and exits 1 without mounting anything. Use another port with `-addr 127.0.0.1:PORT` or `addr:` in `data/dashboard.yaml`.
+- **Cutover: go side by side.** Start and verify `bin/dashboard` first (the old dashboards stay on :8091/:8093/:8094), check `/overmind/` renders (needs the `frontend/dist` build above; the Overmind module refuses to mount a dist built for a different base, so a failed ⚙ entry means rebuild), then stop the old :8091/:8093/:8094 processes.
+- `bin/dashboard` is the ONE launcher for every fleet dashboard (config `data/dashboard.yaml`, written with defaults on first run; `--addr` overrides the port). Module paths: Home `/`, Alerts `/alerts`, Modules `/modules`, Lines `/lines/`, Stations `/stations/`, Overmind `/overmind/`, Market `/market/` and Craft `/craft/` (the last two are disabled until enabled in `data/dashboard.yaml`). It replaces the old line-dashboard (:8093), station-console (:8094), overmind-dashboard, market-dashboard and craft-dashboard binaries; there are no redirects from their old ports.
+- The Overmind module serves a built `frontend/dist` and logs `overmind: 505 systems loaded`.
 - `overmind-status` logs the sources it found:
   `[Haul, Marketbots, Assist, Craft, Missions, Hunt, Unlock]`. The list is `defaultSources()`
   in `cmd/tools/overmind-status/main.go` — a new fleet is invisible on :8087 until it is added
@@ -118,7 +120,7 @@ setsid nohup ./bin/station-console --addr ":8094" \
 - **Do not use `scripts/start-overmind-status.sh` right after a build.** Its singleton guard is
   `pgrep -f bin/overmind-status`, which also matches a concurrent `go build -o bin/overmind-status`,
   so it refuses to start and blames a process that is really the compiler.
-- `line-dashboard` logs `[line-dashboard] serving N lines on :8093`. It DERIVES every line on each
+- The lines dashboard is now the `lines` module of the launcher (`:8090/lines/`). It DERIVES every line on each
   rebuild from the agents' `schedule.json`, the fleet yamls, `data/spacemolt-knowledge.db` (stations,
   recipes, our facilities) and our asks in `market.db`; the only hand-kept file is
   `data/overmind/line-overrides.yaml` (thresholds + rename/recategorise/hide). The "why" comes from each
@@ -126,18 +128,18 @@ setsid nohup ./bin/station-console --addr ":8094" \
   Every DB is opened read-only; a source it cannot read shows as a `data stale` badge, and capture
   cadence or override problems as warnings at the top of the board.
 
-- `station-console` serves the CJ hologram console from `data/assets.db` (hourly `capture_base`,
+- The `stations` module of the launcher (`:8090/stations/`) serves the CJ hologram console from `data/assets.db` (hourly `capture_base`,
   `capture_facilities`, `capture_station_passengers` on miningbot_0000) and the station meshes in
-  `~/spacemolt/kb/data/mesh_bakeoff/out-stations` (`--models`). It shows a STALE banner when the
+  `~/spacemolt/kb/data/mesh_bakeoff/out-stations` (the `models` setting in `data/dashboard.yaml`). It shows a STALE banner when the
   newest reading is over 2 h old.
 
 **Checkpoint:** all four return HTTP 200.
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8091/
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8090/overmind/
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8087/
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8093/healthz
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8094/api/state
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8090/lines/healthz
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8090/stations/api/state
 ```
 
 ---
@@ -231,8 +233,8 @@ it spawns, which is what turns on the scheduled `capture_profile` / `capture_sto
 and still log `⏰ [scheduled hourly] capture_profile`, but a nil store makes each one a no-op,
 so the ledger stays empty while the logs look healthy. The file is created on first write — a
 missing `data/assets.db` is not something to pre-create. Confirm it took with
-`ASSET LEDGER FRESHNESS` on :8091, or `agents` counts in
-`/api/overmind/agents` → `asset_coverage`.
+`ASSET LEDGER FRESHNESS` on :8090/overmind/, or `agents` counts in
+`/overmind/api/overmind/agents` → `asset_coverage`.
 
 Launch in this order — marketbots first, because everything downstream needs the market data
 they produce: **mb → assist → hunt → craft → unlock → mission-learn**, then haul (step 4).

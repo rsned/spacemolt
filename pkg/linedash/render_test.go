@@ -112,7 +112,7 @@ func TestRenderBoardRowLinksToLine(t *testing.T) {
 		t.Fatalf("RenderBoard: %v", err)
 	}
 	page := string(b)
-	mustContain(t, page, `<a href="/line/moonshine">Pirate Moonshine</a>`)
+	mustContain(t, page, `<a href="line/moonshine">Pirate Moonshine</a>`)
 	mustContain(t, page, "1234 /day produced")
 	mustContain(t, page, "no bots on node · hauler starved")
 	mustContain(t, page, `class="dot starved"`)
@@ -202,7 +202,7 @@ func TestBoardGroupsByStationThenCategory(t *testing.T) {
 
 func TestBoardRowShowsKindTagsDepsAgentsWhy(t *testing.T) {
 	page := renderBoard(t, nil)
-	mustContain(t, page, `<a href="/line/c:steel">Steel Plate</a>`)
+	mustContain(t, page, `<a href="line/c:steel">Steel Plate</a>`)
 	mustContain(t, page, "feeds lines")
 	mustContain(t, page, "2 production · 1 upkeep")
 	mustContain(t, page, `<td class="num">10</td>`)

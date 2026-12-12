@@ -94,6 +94,7 @@ table.board tr.cat td { font-size: 13px; text-transform: uppercase; letter-spaci
 .why { color: var(--choked); }
 h2.spikes { font-size: 21px; font-weight: 600; margin: 16px 0 8px; }
 </style>
+<script src="/_shell/nav.js"></script>
 </head>
 <body data-refresh="{{.Refresh}}" data-paused="false">
 <header class="bar">
@@ -135,7 +136,7 @@ h2.spikes { font-size: 21px; font-weight: 600; margin: 16px 0 8px; }
 
 {{define "board"}}{{template "head" .}}
 <main>
-  <nav class="tabs"><a class="tab on" href="/">Lines</a><span class="tab off" title="the Fleet view is a later project">Fleet</span></nav>
+  <nav class="tabs"><a class="tab on" href="./">Lines</a><span class="tab off" title="the Fleet view is a later project">Fleet</span></nav>
   {{if .Warnings}}<ul class="warnings">{{range .Warnings}}<li>{{.}}</li>{{end}}</ul>{{end}}
   {{if .Spikes}}
   <h2 class="spikes">Spikes (Station Manager)</h2>
@@ -167,7 +168,7 @@ h2.spikes { font-size: 21px; font-weight: 600; margin: 16px 0 8px; }
       <tr class="cat"><td colspan="6">{{.Category}}</td></tr>
       {{range .Rows}}
       <tr>
-        <td><span class="dot {{.State}}" title="{{.StateWord}}"></span> <a href="/line/{{.ID}}">{{.Name}}</a>{{if .Stale}} <span class="badge" title="{{range $i, $s := .Stale}}{{if $i}}, {{end}}{{$s}}{{end}}">data stale</span>{{end}}
+        <td><span class="dot {{.State}}" title="{{.StateWord}}"></span> <a href="line/{{.ID}}">{{.Name}}</a>{{if .Stale}} <span class="badge" title="{{range $i, $s := .Stale}}{{if $i}}, {{end}}{{$s}}{{end}}">data stale</span>{{end}}
           {{if .Stale}}<div class="stalelist">{{range $i, $s := .Stale}}{{if $i}}, {{end}}{{$s}}{{end}}</div>{{end}}</td>
         <td>{{if .KindTag}}<span class="tag tag-{{.KindClass}}">{{.KindTag}}</span>{{end}}{{if .PurposeTag}}<span class="tag tag-{{.PurposeClass}}">{{.PurposeTag}}</span>{{end}}</td>
         <td>{{.Deps}}</td>
@@ -182,7 +183,7 @@ h2.spikes { font-size: 21px; font-weight: 600; margin: 16px 0 8px; }
     <tbody><tr><td colspan="6">no lines derived</td></tr></tbody>
     {{end}}
   </table>
-  <p class="foot">JSON: <a href="/api/lines.json">/api/lines.json</a></p>
+  <p class="foot">JSON: <a href="api/lines.json">api/lines.json</a></p>
 </main>
 {{template "foot" .}}{{end}}
 
@@ -229,6 +230,6 @@ h2.spikes { font-size: 21px; font-weight: 600; margin: 16px 0 8px; }
     {{- end}}
   </section>
   {{end}}
-  <p class="foot"><a href="/">all lines</a> · JSON: <a href="/api/line/{{.ID}}.json">/api/line/{{.ID}}.json</a></p>
+  <p class="foot"><a href="../">all lines</a> · JSON: <a href="../api/line/{{.ID}}.json">api/line/{{.ID}}.json</a></p>
 </main>
 {{template "foot" .}}{{end}}

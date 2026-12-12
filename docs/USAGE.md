@@ -186,6 +186,34 @@ During frontend development:
 |-----|-------------|
 | `http://localhost:5173/` | Vite dev server with hot-reload (proxies API calls to `:8090`) |
 
+### Fleet dashboards (`bin/dashboard`)
+
+The fleet dashboards run in one launcher, `bin/dashboard` (`go build -o bin/dashboard ./cmd/dashboard`), listening on `:8090` by default
+(a different process from the game server above; do not run both on one port). A shared nav bar links every shown module.
+
+| Path | Module |
+|------|--------|
+| `/` | Home |
+| `/alerts` | Alerts |
+| `/modules` | Module settings (⚙) |
+| `/lines/` | Lines |
+| `/stations/` | Stations |
+| `/overmind/` | Overmind |
+| `/market/` | Market (disabled by default) |
+| `/craft/` | Craft plans (disabled by default) |
+
+`/healthz` returns `ok`. Configuration lives in `data/dashboard.yaml` (gitignored; written with defaults on first start):
+
+```yaml
+addr: ":8090"
+modules:
+  market: {enabled: true, shown: true}   # enable Market; restart to apply
+  craft:  {enabled: true, shown: false}  # enabled but hidden from the nav
+```
+
+`enabled: false` means the module is never constructed or mounted; `shown: false` keeps it mounted but out of the nav. Per-module
+settings (data paths) sit alongside these keys. `/modules` edits the same file.
+
 ### WebSocket
 
 | URL | Description |
