@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { apiURL } from './apiBase';
 
 export interface SystemPOI {
   id: string;
@@ -25,7 +26,7 @@ export function useSystemPois(systemId: string): {
     let cancelled = false;
     setPois(null);
     setError(null);
-    fetch(`/api/overmind/system/${encodeURIComponent(systemId)}/pois`)
+    fetch(apiURL(`/api/overmind/system/${encodeURIComponent(systemId)}/pois`))
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json() as Promise<SystemPOI[]>;

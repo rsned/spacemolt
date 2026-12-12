@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
+import { apiURL } from './apiBase';
 
 export interface CatalogItemDef {
   id: string;
@@ -56,7 +57,7 @@ export function useCatalogItems(): CatalogCache {
     globalCatalogLoading = true;
     setState(s => ({ ...s, loading: true }));
 
-    globalCatalogPromise = fetch('/api/catalog/items')
+    globalCatalogPromise = fetch(apiURL('/api/catalog/items'))
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json() as Promise<CatalogItemDef[]>;

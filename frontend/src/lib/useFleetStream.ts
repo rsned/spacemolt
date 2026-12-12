@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { apiURL } from './apiBase';
 
 export interface AgentState {
   fleet: string;
@@ -172,7 +173,7 @@ function route(onMap: Map<string, AgentState>, offMap: Map<string, AgentState>, 
   (isOffMap(a) ? offMap : onMap).set(a.agent_id, a);
 }
 
-export function useFleetStream(streamURL = '/api/overmind/stream'): FleetStream {
+export function useFleetStream(streamURL = apiURL('/api/overmind/stream')): FleetStream {
   const [state, setState] = useState<FleetStream>({
     agents: new Map(), offMap: [], accounting: null,
     staleFleets: [], removed: {}, overminds: {},

@@ -1,16 +1,20 @@
-package main
+package overmind
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/rsned/spacemolt/pkg/dashboard"
 	"github.com/rsned/spacemolt/pkg/ovdash"
 
 	_ "modernc.org/sqlite"
@@ -266,5 +270,83 @@ func TestOpportunityEndpoint(t *testing.T) {
 	defer resp2.Body.Close() //nolint:errcheck
 	if resp2.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad id: want 400, got %d", resp2.StatusCode)
+	}
+}
+
+// mountLauncher mounts the module in a Launcher with the fixture databases.
+func mountLauncher(t *testing.T, ctx context.Context, dist string) (http.Handler, *dashboard.Launcher) {
+	t.Helper()
+	kb, market, statusDir := writeFixtures(t)
+	m := New()
+	cfg := dashboard.DefaultConfig(":0", []dashboard.Module{m})
+	ent := cfg.Modules["overmind"]
+	if err := ent.Settings.Encode(map[string]any{
+		"kb": kb, "market_db": market, "status_dir": statusDir, "dist": dist,
+		"assets_db": filepath.Join(t.TempDir(), "missing.db"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Modules["overmind"] = ent
+	l := dashboard.NewLauncher(cfg, "", []dashboard.Module{m}, http.NotFoundHandler(), http.NotFoundHandler())
+	t.Cleanup(func() { _ = l.Close() })
+	return l.Handler(ctx), l
+}
+
+func TestOvermind_ServesUnderPrefix(t *testing.T) {
+	dist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<html>overmind-index</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h, _ := mountLauncher(t, ctx, dist)
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	var snap map[string]any
+	getJSON(t, ts.URL+"/overmind/api/overmind/agents", &snap)
+	resp, err := http.Get(ts.URL + "/overmind/") //nolint:gosec,noctx
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), "overmind-index") {
+		t.Fatalf("/overmind/: %d %q", resp.StatusCode, b)
+	}
+}
+
+// An open SSE stream must not hold up http.Server.Shutdown once the launcher
+// context is cancelled.
+func TestOvermind_ShutdownWithOpenStream(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h, _ := mountLauncher(t, ctx, t.TempDir())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+
+	req, _ := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/overmind/api/overmind/stream", nil) //nolint:noctx
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream status %d", resp.StatusCode)
+	}
+
+	start := time.Now()
+	cancel()
+	sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer scancel()
+	if err := srv.Shutdown(sctx); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	if d := time.Since(start); d > 6*time.Second {
+		t.Fatalf("shutdown took %v", d)
 	}
 }

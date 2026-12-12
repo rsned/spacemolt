@@ -1,23 +1,22 @@
-// Command overmind-dashboard serves the unified fleet ops dashboard: live
-// galaxy map, per-agent cards, and fleet accounting, backed by the overmind
-// status files, the knowledge DB, and market.db — strictly read-only.
-package main
+// Package overmind is the dashboard module serving the unified fleet ops
+// dashboard: live galaxy map, per-agent cards, and fleet accounting, backed by
+// the overmind status files, the knowledge DB, and market.db. The data access
+// is read-only; the fleet-admin POSTs only write override sidecars.
+package overmind
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
+	"fmt"
 	"log"
 	"net/http"
-	"os"
-	"os/signal"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/assets"
+	"github.com/rsned/spacemolt/pkg/dashboard"
 	"github.com/rsned/spacemolt/pkg/ovdash"
 )
 
@@ -58,6 +57,13 @@ func newServer(ctx context.Context, cfg serverConfig) (*server, error) {
 		return nil, err
 	}
 	return &server{cfg: cfg, galaxy: g, hub: ovdash.NewHub()}, nil
+}
+
+// loop runs the initial refresh in the background (so Mount never blocks on
+// it), then the ticker loop until ctx is cancelled.
+func (s *server) loop(ctx context.Context) {
+	s.refresh(ctx, time.Now())
+	s.run(ctx)
 }
 
 // refresh performs one loop turn: read snapshot, diff, broadcast, and (when
@@ -273,31 +279,91 @@ func (s *server) run(ctx context.Context) {
 	}
 }
 
-func main() {
-	addr := flag.String("addr", ":8091", "HTTP listen address")
-	kb := flag.String("kb", "data/spacemolt-knowledge.db", "knowledge DB path (read-only)")
-	marketDB := flag.String("market-db", "data/market.db", "market DB path (read-only)")
-	statusDir := flag.String("status-dir", "data/overmind", "overmind status-file directory")
-	dist := flag.String("dist", "frontend/dist", "built frontend directory")
-	assetsDB := flag.String("assets-db", "data/assets.db", "agent asset-ledger DB path (read-only; missing file is fine)")
-	flag.Parse()
+// options are the module's settings; the defaults are the old
+// overmind-dashboard flag defaults.
+type options struct {
+	KB        string `yaml:"kb"`         // knowledge DB (read-only)
+	MarketDB  string `yaml:"market_db"`  // market DB (read-only)
+	StatusDir string `yaml:"status_dir"` // overmind status-file directory
+	Dist      string `yaml:"dist"`       // built frontend directory
+	AssetsDB  string `yaml:"assets_db"`  // asset ledger (read-only; missing file is fine)
+}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+func defaultOptions() options {
+	return options{
+		KB:        "data/spacemolt-knowledge.db",
+		MarketDB:  "data/market.db",
+		StatusDir: "data/overmind",
+		Dist:      "frontend/dist",
+		AssetsDB:  "data/assets.db",
+	}
+}
 
+// Module is the overmind dashboard as a launcher module.
+type Module struct {
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	once   sync.Once
+}
+
+// New returns the overmind module.
+func New() dashboard.Module { return &Module{} }
+
+// ID implements dashboard.Module.
+func (*Module) ID() string { return "overmind" }
+
+// Title implements dashboard.Module.
+func (*Module) Title() string { return "Overmind" }
+
+// FullBleed implements dashboard.Module.
+func (*Module) FullBleed() bool { return false }
+
+// DefaultSettings implements dashboard.DefaultSettingser.
+func (*Module) DefaultSettings() map[string]any {
+	d := defaultOptions()
+	return map[string]any{
+		"kb": d.KB, "market_db": d.MarketDB, "status_dir": d.StatusDir,
+		"dist": d.Dist, "assets_db": d.AssetsDB,
+	}
+}
+
+// Mount loads the galaxy, registers the routes and starts the refresh loop in
+// the background; the loop (and every SSE client) stops when ctx is cancelled
+// or the module is closed.
+func (m *Module) Mount(ctx context.Context, mux *http.ServeMux, cfg dashboard.ModuleConfig) error {
+	opt := defaultOptions()
+	if cfg.Settings.Kind != 0 {
+		if err := cfg.Settings.Decode(&opt); err != nil {
+			return fmt.Errorf("overmind: settings: %w", err)
+		}
+	}
 	srv, err := newServer(ctx, serverConfig{
-		KBPath: *kb, MarketPath: *marketDB, StatusDir: *statusDir, DistDir: *dist, AssetsPath: *assetsDB,
+		KBPath: opt.KB, MarketPath: opt.MarketDB, StatusDir: opt.StatusDir,
+		DistDir: opt.Dist, AssetsPath: opt.AssetsDB,
 	})
 	if err != nil {
-		log.Fatalf("overmind-dashboard: %v", err)
+		return fmt.Errorf("overmind: %w", err)
 	}
-	srv.refresh(ctx, time.Now())
-	go srv.run(ctx)
+	mux.Handle("/", srv.mux())
 
-	log.Printf("overmind-dashboard: %d systems loaded, serving on %s", len(srv.galaxy.Systems), *addr)
-	httpSrv := &http.Server{Addr: *addr, Handler: srv.mux(), ReadHeaderTimeout: 10 * time.Second}
-	go func() { <-ctx.Done(); _ = httpSrv.Close() }()
-	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	wctx, cancel := context.WithCancel(ctx)
+	m.cancel = cancel
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		srv.loop(wctx)
+	}()
+	log.Printf("overmind: %d systems loaded", len(srv.galaxy.Systems))
+	return nil
+}
+
+// Close stops the refresh loop and waits for it; it is idempotent.
+func (m *Module) Close() error {
+	m.once.Do(func() {
+		if m.cancel != nil {
+			m.cancel()
+		}
+		m.wg.Wait()
+	})
+	return nil
 }

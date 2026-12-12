@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 
 // https://vite.dev/config/
 export default defineConfig({
+  base: '/overmind/',
   plugins: [react()],
   server: {
     proxy: {
@@ -10,9 +11,8 @@ export default defineConfig({
         target: 'ws://localhost:8090',
         ws: true,
       },
-      '/api/overmind': {
-        target: 'http://localhost:8091',
-        changeOrigin: true,
+      '/overmind/api': {
+        target: 'http://localhost:8090',
       },
       '/api': {
         target: 'http://localhost:8090',

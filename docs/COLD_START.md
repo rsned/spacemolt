@@ -92,18 +92,14 @@ They are read-only observers of the status files, so they are safe to start befo
 exists to observe, and having them up means you can watch the rest of the sequence land.
 
 ```bash
-go build -o bin/overmind-dashboard ./cmd/overmind-dashboard
 go build -o bin/overmind-status    ./cmd/tools/overmind-status
-
-setsid nohup ./bin/overmind-dashboard \
-  >> data/overmind/ovdash.log 2>&1 < /dev/null &                      # :8091
 
 setsid nohup ./bin/overmind-status --addr ":8087" --refresh 300 \
   >> data/overmind/overmind-status.log 2>&1 < /dev/null &             # :8087
 
 ```
 
-- `overmind-dashboard` needs a built `frontend/dist`; it logs `505 systems loaded, serving on :8091`.
+- The Overmind view is a module of the unified dashboard (`bin/dashboard`, :8090, served at `/overmind/`); it needs a built `frontend/dist` and logs `overmind: 505 systems loaded`.
 - `overmind-status` logs the sources it found:
   `[Haul, Marketbots, Assist, Craft, Missions, Hunt, Unlock]`. The list is `defaultSources()`
   in `cmd/tools/overmind-status/main.go` — a new fleet is invisible on :8087 until it is added
@@ -127,7 +123,7 @@ setsid nohup ./bin/overmind-status --addr ":8087" --refresh 300 \
 **Checkpoint:** all four return HTTP 200.
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8091/
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8090/overmind/
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8087/
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8090/lines/healthz
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8090/stations/api/state
@@ -224,8 +220,8 @@ it spawns, which is what turns on the scheduled `capture_profile` / `capture_sto
 and still log `⏰ [scheduled hourly] capture_profile`, but a nil store makes each one a no-op,
 so the ledger stays empty while the logs look healthy. The file is created on first write — a
 missing `data/assets.db` is not something to pre-create. Confirm it took with
-`ASSET LEDGER FRESHNESS` on :8091, or `agents` counts in
-`/api/overmind/agents` → `asset_coverage`.
+`ASSET LEDGER FRESHNESS` on :8090/overmind/, or `agents` counts in
+`/overmind/api/overmind/agents` → `asset_coverage`.
 
 Launch in this order — marketbots first, because everything downstream needs the market data
 they produce: **mb → assist → hunt → craft → unlock → mission-learn**, then haul (step 4).

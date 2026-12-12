@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { apiURL } from './apiBase';
 
 /** Mirrors pkg/assets RosterShip. */
 export interface RosterShip {
@@ -77,9 +78,9 @@ function useFetch<T>(url: string): Fetched<T> {
 }
 
 export function useRoster(): Fetched<RosterRow[]> {
-  return useFetch<RosterRow[]>('/api/overmind/roster');
+  return useFetch<RosterRow[]>(apiURL('/api/overmind/roster'));
 }
 
 export function useAgentSheet(agentId: string): Fetched<AgentSheetData> {
-  return useFetch<AgentSheetData>(`/api/overmind/agents/${encodeURIComponent(agentId)}/sheet`);
+  return useFetch<AgentSheetData>(apiURL(`/api/overmind/agents/${encodeURIComponent(agentId)}/sheet`));
 }

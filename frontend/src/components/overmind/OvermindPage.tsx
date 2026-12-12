@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiURL } from '../../lib/apiBase';
 import { GalaxyMap } from '../galaxy/GalaxyMap';
 import { useGalaxyMap } from '../../lib/useGalaxyMap';
 import { FLEETS, useFleetStream, type AgentState } from '../../lib/useFleetStream';
@@ -19,7 +20,7 @@ type OvView =
 
 export function OvermindPage() {
   const stream = useFleetStream();
-  const galaxy = useGalaxyMap('/api/overmind');
+  const galaxy = useGalaxyMap(apiURL('/api/overmind'));
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [view, setView] = useState<OvView>({ kind: 'galaxy' });
   const [highlightedIds, setHighlightedIds] = useState<ReadonlySet<string>>(new Set());

@@ -11,7 +11,7 @@ metadata:
 **When a freight contract DEFAULTS** (deadline passes, or a mid-chain restart orphans it so it never delivers), the server applies a flat 500cr debt per package AND leaves the sealed package in the carrier's cargo as **keepable + unpackable**. Recover the contents instead of losing them:
 
 **Salvage playbook (proven live 2026-07-24, engineer-3 at Dheneb):**
-1. Stop the worker so play_as can log in without a double-connection: `POST http://localhost:8091/api/overmind/fleets/<label>/agents/<id>/remove` (mission-learn label = `mission`). Wait for the worker to go quiet in the overmind log.
+1. Stop the worker so play_as can log in without a double-connection: `POST http://localhost:8090/overmind/api/overmind/fleets/<label>/agents/<id>/remove` (mission-learn label = `mission`). Wait for the worker to go quiet in the overmind log.
 2. `go run ./cmd/tools/play_as <id>` then `get_cargo` — read the `package:<hash>` ids and contents (the package name spells out contents + consignor/consignee).
 3. Unpack via the **craft** command's package recipe. play_as: `craft --file=<blob.json>` where the blob is a JSON ARRAY of job objects (loadCraftJobs→CraftBulk):
    `[{"recipe_id":"unpack_package","package_id":"<hash>","source":"cargo","target":"storage"}]`

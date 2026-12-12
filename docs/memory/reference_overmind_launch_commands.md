@@ -108,7 +108,7 @@ NOTE: the separate basic delivery-only smoke on `mission.sock` (engineer-1) was 
 
 **⭐ COLD-START ORDER (proven end-to-end 2026-07-30 after a ~6h full outage; 109 workers, 0 restarts).** The command lines below are a reference, not a procedure — this is the order:
 1. `rm -f data/overmind/{haul,mb,shuttle,assist,craft,mission-learn}.sock`; check `rescue-queue.json` (a non-`done` record silently holds its worker out at boot); confirm `bin/overmind`/`bin/worker` mtime matches HEAD.
-2. Dashboards: `bin/overmind-dashboard` (:8091, needs `frontend/dist`) and `bin/overmind-status` (:8087). Launch overmind-status directly rather than via `scripts/start-overmind-status.sh` — its `pgrep -f bin/overmind-status` guard false-positives on a concurrent `go build`.
+2. Dashboards: `bin/dashboard` (:8090, Overmind view at `/overmind/`, needs `frontend/dist`) and `bin/overmind-status` (:8087). Launch overmind-status directly rather than via `scripts/start-overmind-status.sh` — its `pgrep -f bin/overmind-status` guard false-positives on a concurrent `go build`.
 3. `arbitrage-scanner` (no logins, safe any time).
 4. Fleets, **sequenced, never parallel** — the ceiling is ~10 logins/min: mb (35 @ `--stagger 10s`, ~6 min) → assist (5) + shuttle (1) → craft (9) → mission-learn (38 @ 10s). Leave ~60s between fleets so their stagger windows don't overlap.
 5. **haul LAST**, only after marketbots have completed a 10-minute `update_market` cycle AND the scanner has scanned against it — otherwise haulers route on a stale pool.
