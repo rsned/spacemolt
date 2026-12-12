@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modules</title>
+<style>
+body{margin:0;background:#0d1117;color:#c9d1d9;font:14px/1.5 system-ui,sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 16px}
+h1{font-size:20px}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #30363d}
+th{color:#8b949e;font-weight:600}
+a{color:#58a6ff}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#21262d}
+.pill.on{background:#1f6f3a;color:#fff}
+.err{color:#f85149}
+.ok{color:#3fb950}
+.note{color:#8b949e;font-size:12px;margin-top:12px}
+button{background:#21262d;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;padding:2px 10px;cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<h1>Modules</h1>
+<table>
+<thead><tr><th>Module</th><th>Path</th><th>Enabled</th><th>Shown</th><th>Status</th></tr></thead>
+<tbody>
+{{range .}}
+<tr>
+<td>{{.Title}} <small>({{.ID}})</small></td>
+<td>{{if .Mounted}}<a href="{{.Base}}">{{.Base}}</a>{{else}}{{.Base}}{{end}}</td>
+<td><span class="pill {{if .Enabled}}on{{end}}">{{if .Enabled}}enabled{{else}}disabled{{end}}</span></td>
+<td>
+<form method="post" action="/_shell/modules/{{.ID}}/shown" class="toggle">
+<input type="hidden" name="shown" value="{{if .Shown}}false{{else}}true{{end}}">
+<button type="submit">{{if .Shown}}shown (hide){{else}}hidden (show){{end}}</button>
+</form>
+</td>
+<td>{{if .Mounted}}<span class="ok">mounted ({{.MS}} ms)</span>{{else if .Err}}<span class="err">failed: {{.Err}}</span>{{else}}not mounted{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+<p class="note">Enabled is read-only here: edit data/dashboard.yaml and restart bin/dashboard.</p>
+</main>
+<script>
+document.querySelectorAll('form.toggle').forEach(function(f){
+  f.addEventListener('submit',function(e){
+    e.preventDefault();
+    fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))}).then(function(){location.reload();});
+  });
+});
+</script>
+<script src="/_shell/nav.js"></script>
+</body>
+</html>
