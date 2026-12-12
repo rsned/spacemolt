@@ -15,10 +15,11 @@ import (
 
 	"github.com/rsned/spacemolt/pkg/dashboard"
 	homepage "github.com/rsned/spacemolt/pkg/dashboard/home"
+	"github.com/rsned/spacemolt/pkg/dashboard/lines"
 )
 
 // registry lists every known module, in nav order. Later tasks append here.
-func registry() []dashboard.Module { return nil }
+func registry() []dashboard.Module { return []dashboard.Module{lines.New()} }
 
 func main() {
 	cfgPath := flag.String("config", "data/dashboard.yaml", "launcher config file")

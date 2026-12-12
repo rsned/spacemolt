@@ -101,10 +101,6 @@ setsid nohup ./bin/overmind-dashboard \
 setsid nohup ./bin/overmind-status --addr ":8087" --refresh 300 \
   >> data/overmind/overmind-status.log 2>&1 < /dev/null &             # :8087
 
-go build -o bin/line-dashboard ./cmd/tools/line-dashboard
-setsid nohup ./bin/line-dashboard --addr ":8093" \
-  >> data/overmind/line-dashboard.log 2>&1 < /dev/null &              # :8093 production lines
-
 go build -o bin/station-console ./cmd/tools/station-console
 setsid nohup ./bin/station-console --addr ":8094" \
   >> data/overmind/station-console.log 2>&1 < /dev/null &            # :8094 CJ station console
@@ -118,7 +114,7 @@ setsid nohup ./bin/station-console --addr ":8094" \
 - **Do not use `scripts/start-overmind-status.sh` right after a build.** Its singleton guard is
   `pgrep -f bin/overmind-status`, which also matches a concurrent `go build -o bin/overmind-status`,
   so it refuses to start and blames a process that is really the compiler.
-- `line-dashboard` logs `[line-dashboard] serving N lines on :8093`. It DERIVES every line on each
+- The lines dashboard is now the `lines` module of the launcher (`:8090/lines/`; Task 6 adds the single `bin/dashboard` launch line). It DERIVES every line on each
   rebuild from the agents' `schedule.json`, the fleet yamls, `data/spacemolt-knowledge.db` (stations,
   recipes, our facilities) and our asks in `market.db`; the only hand-kept file is
   `data/overmind/line-overrides.yaml` (thresholds + rename/recategorise/hide). The "why" comes from each
@@ -136,7 +132,7 @@ setsid nohup ./bin/station-console --addr ":8094" \
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8091/
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8087/
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8093/healthz
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8090/lines/healthz
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8094/api/state
 ```
 

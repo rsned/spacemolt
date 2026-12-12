@@ -1,31 +1,30 @@
-// Command line-dashboard serves a read-only SCADA-style dashboard of every
-// CRFT production, upkeep and sales line, derived on each rebuild from the
-// agents' schedules, the fleet yamls, the knowledge DB and our asks: a board
-// grouped by station and category, a per-line node/edge diagram, and a JSON
-// API. data/overmind/line-overrides.yaml holds thresholds and per-line
+// Package lines is the dashboard module serving a read-only SCADA-style view
+// of every CRFT production, upkeep and sales line, derived on each rebuild
+// from the agents' schedules, the fleet yamls, the knowledge DB and our asks:
+// a board grouped by station and category, a per-line node/edge diagram, and
+// a JSON API. data/overmind/line-overrides.yaml holds thresholds and per-line
 // renames; it never adds structure.
 //
 // It opens the knowledge DB, assets.db and market.db read-only, reads the
 // fleet yamls, status files and per-agent outcome/queue files, and never
-// writes anything. Each request reuses a cached
-// evaluation no older than half the refresh interval.
-//
-//	line-dashboard --addr :8093 --refresh 60
-package main
+// writes anything. Each request reuses a cached evaluation no older than half
+// the refresh interval.
+package lines
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"log"
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/rsned/spacemolt/pkg/dashboard"
 	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/linedash"
 	"github.com/rsned/spacemolt/pkg/outcomes"
@@ -53,29 +52,55 @@ type server struct {
 	warnings []string // board-level: overrides, capture cadence, derivation problems
 	spikes   []linedash.SpikeView
 	builtAt  time.Time
+
+	buildFn   func(context.Context) ([]linedash.LineReport, []string) // test seam; defaults to build
+	firstDone chan struct{}                                           // closed when the module's first build returns
 }
 
-func main() {
-	var opt options
-	addr := flag.String("addr", ":8093", "listen address for the dashboard")
-	flag.StringVar(&opt.overrides, "overrides", "data/overmind/line-overrides.yaml", "thresholds and per-line name/category/hidden overrides")
-	flag.StringVar(&opt.kbDB, "kb-db", "data/spacemolt-knowledge.db", "knowledge DB (stations, recipes, items, our facilities), opened read-only")
-	flag.StringVar(&opt.facilityCatalog, "facility-catalog", "data/game-api/latest/catalog_facilities.json", "facility catalog (upkeep inputs)")
-	flag.StringVar(&opt.faction, "faction", "CRFT", "our faction tag")
-	flag.StringVar(&opt.deferFleets, "defer-fleets", "mb,haul", "comma-separated fleets kept off the board: mb (drone marketbots), haul (leftover-cargo asks)")
-	flag.StringVar(&opt.overmindDir, "overmind-dir", "data/overmind", "directory of fleet yamls and *-status.json files")
-	flag.StringVar(&opt.agentsDir, "agents-dir", "data/agents", "per-agent data directory (shopkeep.json)")
-	flag.StringVar(&opt.assetsDB, "assets-db", "data/assets.db", "assets database (storage snapshots, action log), opened read-only")
-	flag.StringVar(&opt.marketDB, "market-db", "data/market.db", "market database, opened read-only")
-	flag.IntVar(&opt.refresh, "refresh", 60, "auto-refresh interval in seconds (0 disables)")
-	flag.Parse()
+// defaultOptions are the live data paths, relative to the directory the
+// dashboard runs from.
+func defaultOptions() options {
+	return options{
+		overrides:       "data/overmind/line-overrides.yaml",
+		kbDB:            "data/spacemolt-knowledge.db",
+		facilityCatalog: "data/game-api/latest/catalog_facilities.json",
+		faction:         "CRFT",
+		deferFleets:     "mb,haul",
+		overmindDir:     "data/overmind",
+		agentsDir:       "data/agents",
+		assetsDB:        "data/assets.db",
+		marketDB:        "data/market.db",
+		refresh:         60,
+	}
+}
 
-	s := &server{opt: opt, logger: log.New(log.Writer(), "[line-dashboard] ", log.LstdFlags)}
-	defer s.closeHandles()
+func newServer(opt options) *server {
+	return &server{opt: opt, logger: log.New(log.Writer(), "[lines] ", log.LstdFlags), firstDone: make(chan struct{})}
+}
 
-	reports := s.current(context.Background(), false)
+// Module is the lines dashboard as a launcher module.
+type Module struct {
+	s      *server
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
 
-	mux := http.NewServeMux()
+// New returns the lines module.
+func New() dashboard.Module { return &Module{s: newServer(defaultOptions())} }
+
+// ID implements dashboard.Module.
+func (*Module) ID() string { return "lines" }
+
+// Title implements dashboard.Module.
+func (*Module) Title() string { return "Lines" }
+
+// FullBleed implements dashboard.Module.
+func (*Module) FullBleed() bool { return false }
+
+// Mount registers the routes and starts the first build in the background;
+// handlers answer "warming up" until it lands.
+func (m *Module) Mount(ctx context.Context, mux *http.ServeMux, _ dashboard.ModuleConfig) error {
+	s := m.s
 	mux.HandleFunc("GET /{$}", s.handleBoard)
 	mux.HandleFunc("GET /line/{id}", s.handleLine)
 	mux.HandleFunc("GET /api/lines.json", s.handleLinesJSON)
@@ -85,17 +110,61 @@ func main() {
 		_, _ = w.Write([]byte("ok"))
 	})
 
-	s.logger.Printf("serving %d lines on %s", len(reports), *addr)
+	wctx, cancel := context.WithCancel(ctx)
+	m.cancel = cancel
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		defer close(s.firstDone)
+		n := len(s.current(wctx, true))
+		s.logger.Printf("serving %d lines", n)
+	}()
 
-	srv := &http.Server{
-		Addr:              *addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	if err := srv.ListenAndServe(); err != nil {
-		s.logger.Fatalf("server: %v", err)
-	}
+	return nil
 }
+
+// Close stops the background build and releases the database handles.
+func (m *Module) Close() error {
+	if m.cancel != nil {
+		m.cancel()
+	}
+	m.wg.Wait()
+	m.s.closeHandles()
+
+	return nil
+}
+
+// warmed reports whether the first build has landed.
+func (s *server) warmed() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return !s.builtAt.IsZero()
+}
+
+// warming answers a request made before the first build lands. It reports
+// whether it did.
+func (s *server) warming(w http.ResponseWriter, api bool) bool {
+	if s.warmed() {
+		return false
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(warmRetrySeconds))
+	w.Header().Set("Cache-Control", "no-store")
+	if api {
+		http.Error(w, "warming up", http.StatusServiceUnavailable)
+
+		return true
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="` + strconv.Itoa(warmRetrySeconds) +
+		`"><title>Lines</title><script src="/_shell/nav.js"></script>` +
+		`<body style="font:14px system-ui;background:#12151b;color:#d8dee9;padding:48px 16px"><p>Lines are warming up; this page reloads itself.</p>`))
+
+	return true
+}
+
+// warmRetrySeconds is the Retry-After and meta-refresh delay while warming.
+const warmRetrySeconds = 3
 
 // current returns the cached reports, rebuilding them when they are older
 // than refresh/2 seconds. force rebuilds regardless of age (the page's
@@ -122,7 +191,11 @@ func (s *server) current(ctx context.Context, force bool) []linedash.LineReport 
 	// for every viewer, so a client disconnect must not fail its queries.
 	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), game.SleepLong)
 	defer cancel()
-	reports, warnings := s.build(bctx)
+	buildFn := s.build
+	if s.buildFn != nil {
+		buildFn = s.buildFn
+	}
+	reports, warnings := buildFn(bctx)
 	spikes, spikeWarn := s.readSpikes(bctx)
 	if spikeWarn != "" {
 		warnings = append(warnings, spikeWarn)
@@ -493,6 +566,9 @@ func (s *server) find(ctx context.Context, id string, force bool) (linedash.Line
 }
 
 func (s *server) handleBoard(w http.ResponseWriter, r *http.Request) {
+	if s.warming(w, false) {
+		return
+	}
 	reports := s.current(r.Context(), forced(r))
 	s.mu.RLock()
 	warnings, spikes := s.warnings, s.spikes
@@ -502,6 +578,9 @@ func (s *server) handleBoard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleLine(w http.ResponseWriter, r *http.Request) {
+	if s.warming(w, false) {
+		return
+	}
 	rep, ok := s.find(r.Context(), r.PathValue("id"), forced(r))
 	if !ok {
 		http.NotFound(w, r)
@@ -513,10 +592,16 @@ func (s *server) handleLine(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleLinesJSON(w http.ResponseWriter, r *http.Request) {
+	if s.warming(w, true) {
+		return
+	}
 	s.writeJSON(w, s.current(r.Context(), forced(r)))
 }
 
 func (s *server) handleLineJSON(w http.ResponseWriter, r *http.Request) {
+	if s.warming(w, true) {
+		return
+	}
 	id, ok := strings.CutSuffix(r.PathValue("file"), ".json")
 	if !ok {
 		http.NotFound(w, r)

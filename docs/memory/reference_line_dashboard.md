@@ -1,6 +1,6 @@
 ---
 name: reference_line_dashboard
-description: "Line dashboard (plan 3, shipped 2026-10-25): SCADA-style web view of the contraband production lines on :8093 — how to run it, read its colours, force a refresh, add a line, and the staleness rule that makes it honest."
+description: "Line dashboard (plan 3, shipped 2026-10-25): SCADA-style web view of the contraband production lines on :8090/lines/ — how to run it, read its colours, force a refresh, add a line, and the staleness rule that makes it honest."
 metadata:
   node_type: memory
   type: reference
@@ -13,15 +13,15 @@ metadata:
 
 **Board:** grouped by station → category (Station upkeep, Refined, Component, Contraband, …, Market/Sales); tags hand/facility/sales + upkeep/for sale/feeds lines; "depended on by"; agents; /day. Shared tanks: dashed + striped + "shared ×N". Fonts doubled (28px base, diagram ≥2px/unit).
 
-**Run:** `setsid nohup ./bin/line-dashboard --addr ":8093" >> data/overmind/line-dashboard.log 2>&1 < /dev/null &` (defaults point at the live files). Don't `pkill -f line-dashboard` from a shell whose command line contains that text — it kills the shell (exit 144); kill by the port's PID from `ss -ltnp`.
+**Run:** `bin/dashboard` (lines module, :8090/lines/) (defaults point at the live files). Don't `pkill -f line-dashboard` from a shell whose command line contains that text — it kills the shell (exit 144); kill by the port's PID from `ss -ltnp`.
 
 **Staleness rule (unchanged):** the oldest source a verdict read decides grey; fix capture cadence, not the rule. Faction storage is a single-captor capture (lowest player_id CRFT member, miningbot_0000).
 
 ---
 v1 notes (plan 3, 10-25) below are historical: 
-**What:** `cmd/tools/line-dashboard` + `pkg/linedash` (merged 10-25, main 06cd562b). Read-only: reads fleet yamls/overrides/secondments, `*-status.json`, assets.db (storage snapshots, action-log events, cursors), market.db (orders, `source<>'worker'` for demand), `data/agents/<id>/shopkeep.json`. Never calls the game, never writes.
+**What:** `pkg/dashboard/lines` + `pkg/linedash` (merged 10-25, main 06cd562b). Read-only: reads fleet yamls/overrides/secondments, `*-status.json`, assets.db (storage snapshots, action-log events, cursors), market.db (orders, `source<>'worker'` for demand), `data/agents/<id>/shopkeep.json`. Never calls the game, never writes.
 
-**Run (COLD_START.md has the block):** `go build -o bin/line-dashboard ./cmd/tools/line-dashboard && setsid nohup ./bin/line-dashboard --addr ":8093" >> data/overmind/line-dashboard.log 2>&1 < /dev/null &`. Flags: `--lines data/overmind/lines.yaml --overmind-dir data/overmind --agents-dir data/agents --assets-db data/assets.db --market-db data/market.db --refresh 60`.
+**Run (COLD_START.md has the block):** `bin/dashboard` (launcher; lines module at :8090/lines/). Flags: `--lines data/overmind/lines.yaml --overmind-dir data/overmind --agents-dir data/agents --assets-db data/assets.db --market-db data/market.db --refresh 60`.
 
 **Pages:** `/` board (one row per line: state, /day produced, /day sold, alerts, "data stale" badge); `/line/<id>` the node graph (legend, Pause, **Refresh** = `?refresh=1` forces a rebuild; otherwise the cache rebuilds at most every refresh/2 s); `/api/lines.json`, `/api/line/<id>.json` (same data; use it for metrics); `/healthz`.
 

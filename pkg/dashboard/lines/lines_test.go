@@ -1,4 +1,4 @@
-package main
+package lines
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/rsned/spacemolt/pkg/assets"
+	"github.com/rsned/spacemolt/pkg/dashboard"
 	"github.com/rsned/spacemolt/pkg/knowledge"
 	"github.com/rsned/spacemolt/pkg/linedash"
 	"github.com/rsned/spacemolt/pkg/market"
@@ -279,5 +280,76 @@ func TestAttributeListingsCreditsPoster(t *testing.T) {
 	}, roster, ref, []string{"mb", "haul"}, poster)
 	if len(got) != 1 || got[0].StationID != "tc" || got[0].Agent != "trader-9" {
 		t.Errorf("attributeListingsBy = %+v, want only tc credited to trader-9", got)
+	}
+}
+
+func mountTest(t *testing.T, s *server) (*Module, *http.ServeMux) {
+	t.Helper()
+	m := &Module{s: s}
+	mux := http.NewServeMux()
+	if err := m.Mount(t.Context(), mux, dashboard.ModuleConfig{Base: "/lines/"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+
+	return m, mux
+}
+
+func get(mux http.Handler, path string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+
+	return rec
+}
+
+func TestLines_WarmingThenReady(t *testing.T) {
+	s := testServer(t.TempDir())
+	s.firstDone = make(chan struct{})
+	release := make(chan struct{})
+	s.buildFn = func(context.Context) ([]linedash.LineReport, []string) {
+		<-release
+
+		return []linedash.LineReport{{ID: "demo", Name: "Demo Line", State: linedash.StateOptimal}}, nil
+	}
+	_, mux := mountTest(t, s)
+
+	if rec := get(mux, "/"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "warming up") {
+		t.Fatalf("board while warming: %d %q", rec.Code, rec.Body.String())
+	}
+	rec := get(mux, "/api/lines.json")
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("api while warming: %d retry-after=%q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+
+	close(release)
+	<-s.firstDone
+
+	rec = get(mux, "/")
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "warming up") || !strings.Contains(rec.Body.String(), "Demo Line") {
+		t.Fatalf("board after build: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec = get(mux, "/api/lines.json"); rec.Code != http.StatusOK {
+		t.Fatalf("api after build: %d", rec.Code)
+	}
+	if rec = get(mux, "/line/demo"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `href="../api/line/demo.json"`) {
+		t.Fatalf("line page: %d", rec.Code)
+	}
+}
+
+func TestLines_RelativeLinks(t *testing.T) {
+	s := testServer(t.TempDir())
+	s.firstDone = make(chan struct{})
+	s.buildFn = func(context.Context) ([]linedash.LineReport, []string) {
+		return []linedash.LineReport{{ID: "demo", Name: "Demo Line", State: linedash.StateOptimal}}, nil
+	}
+	_, mux := mountTest(t, s)
+	<-s.firstDone
+
+	body := get(mux, "/").Body.String()
+	if !strings.Contains(body, `href="line/`) || strings.Contains(body, `href="/line/`) {
+		t.Errorf("board links not relative:\n%s", body)
+	}
+	if strings.Contains(body, `href="/api/`) || !strings.Contains(body, `/_shell/nav.js`) {
+		t.Errorf("board has absolute api link or lacks nav.js")
 	}
 }
