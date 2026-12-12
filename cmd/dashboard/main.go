@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"html"
 	"log"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/dashboard"
+	homepage "github.com/rsned/spacemolt/pkg/dashboard/home"
 )
 
 // registry lists every known module, in nav order. Later tasks append here.
@@ -41,8 +43,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	home := textHandler("home")
-	alerts := textHandler("alerts")
+	home, alerts, herr := homepage.New(homeSources())
+	if herr != nil {
+		log.Printf("dashboard: home page unavailable: %v", herr)
+		home, alerts = errorHandler(herr), errorHandler(herr)
+	}
 	l := dashboard.NewLauncher(cfg, *cfgPath, modules, home, alerts)
 	srv := &http.Server{Addr: addr, Handler: l.Handler(ctx), ReadHeaderTimeout: 10 * time.Second}
 
@@ -75,8 +80,25 @@ func main() {
 	os.Exit(1)
 }
 
-func textHandler(s string) http.Handler {
+// homeSources holds the default data paths Home reads, relative to the
+// directory the dashboard runs from.
+func homeSources() homepage.Sources {
+	return homepage.Sources{
+		AssetsDB:    "data/assets.db",
+		AgentsDir:   "data/agents",
+		OvermindDir: "data/overmind",
+		Catalog:     "data/game-api/latest/catalog_facilities.json",
+		FactionID:   "e727c0e918d994c72db2978fe5b18edc", // CRFT
+	}
+}
+
+// errorHandler is the Home fallback when its data cannot be opened. The
+// launcher and its modules keep running.
+func errorHandler(err error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(s))
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Home unavailable</title>` +
+			`<script src="/_shell/nav.js"></script><body style="font:14px system-ui;background:#12151b;color:#d8dee9;padding:48px 16px">` +
+			`<h1>Home unavailable</h1><p>` + html.EscapeString(err.Error()) + `</p>`))
 	})
 }
