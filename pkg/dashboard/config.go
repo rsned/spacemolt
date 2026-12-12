@@ -3,6 +3,8 @@ package dashboard
 import (
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -19,6 +21,10 @@ type ModuleEntry struct {
 	Shown   bool
 	// Settings holds the remaining keys, decoded by the module itself.
 	Settings yaml.Node
+
+	// setEnabled/setShown record that the yaml section named the key, so
+	// LoadConfig can give an unnamed key the module's default.
+	setEnabled, setShown bool
 }
 
 // Config is the launcher configuration (data/dashboard.yaml).
@@ -42,10 +48,12 @@ func (e *ModuleEntry) UnmarshalYAML(n *yaml.Node) error {
 			if err := v.Decode(&e.Enabled); err != nil {
 				return err
 			}
+			e.setEnabled = true
 		case "shown":
 			if err := v.Decode(&e.Shown); err != nil {
 				return err
 			}
+			e.setShown = true
 		default:
 			rest.Content = append(rest.Content, k, v)
 		}
@@ -134,8 +142,24 @@ func LoadConfig(path string, defaults func() Config) (cfg Config, wroteDefaults 
 		cfg.Modules = map[string]ModuleEntry{}
 	}
 	for id, ent := range def.Modules {
-		if _, ok := cfg.Modules[id]; !ok {
+		have, ok := cfg.Modules[id]
+		if !ok {
 			cfg.Modules[id] = ent
+			continue
+		}
+		// A section that does not say enabled/shown takes the module default
+		// (market and craft default to disabled).
+		if !have.setEnabled {
+			have.Enabled = ent.Enabled
+		}
+		if !have.setShown {
+			have.Shown = ent.Shown
+		}
+		cfg.Modules[id] = have
+	}
+	for id := range cfg.Modules {
+		if _, ok := def.Modules[id]; !ok {
+			log.Printf("dashboard: config module %q is not a known module; ignored", id)
 		}
 	}
 	return cfg, false, nil
@@ -153,11 +177,18 @@ func (c *Config) SetShown(path, id string, shown bool) error {
 		return fmt.Errorf("%w %q", ErrUnknownModule, id)
 	}
 	ent.Shown = shown
-	c.Modules[id] = ent
-	if path == "" {
-		return nil
+	if path != "" {
+		// Persist first, from a copy, so a failed write leaves memory (and
+		// the ⚙ page) matching the file.
+		next := Config{Addr: c.Addr, Modules: make(map[string]ModuleEntry, len(c.Modules))}
+		maps.Copy(next.Modules, c.Modules)
+		next.Modules[id] = ent
+		if err := writeConfigLocked(path, next); err != nil {
+			return err
+		}
 	}
-	return writeConfigLocked(path, *c)
+	c.Modules[id] = ent
+	return nil
 }
 
 // entry returns a module's entry under the lock; missing means enabled+shown.

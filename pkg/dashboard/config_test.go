@@ -1,8 +1,11 @@
 package dashboard
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -148,5 +151,62 @@ func TestDefaultConfig_HonorsEnabled(t *testing.T) {
 	}
 	if cfg.Addr != ":9" {
 		t.Fatal(cfg.Addr)
+	}
+}
+
+func TestLoadConfig_MissingEnabledTakesModuleDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.yaml")
+	if err := os.WriteFile(path, []byte("modules:\n  m: {db: x.db}\n  n: {db: y.db}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defaults := func() Config {
+		return DefaultConfig(":9", []Module{&defMod{fakeModule{id: "m"}}, &fakeModule{id: "n"}})
+	}
+	cfg, _, err := LoadConfig(path, defaults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Modules["m"].Enabled {
+		t.Error("module defaulting to disabled became enabled by a section without `enabled`")
+	}
+	if !cfg.Modules["n"].Enabled || !cfg.Modules["n"].Shown {
+		t.Error("module defaulting to enabled lost its default")
+	}
+	var set map[string]any
+	ms := cfg.Modules["m"].Settings
+	if err := ms.Decode(&set); err != nil || set["db"] != "x.db" {
+		t.Errorf("settings lost: %v %v", set, err)
+	}
+}
+
+func TestLoadConfig_UnknownModuleLoggedOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.yaml")
+	if err := os.WriteFile(path, []byte("modules:\n  ghost: {enabled: true}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	if _, _, err := LoadConfig(path, testDefaults); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(buf.String(), `"ghost"`); n != 1 {
+		t.Fatalf("want one log line naming ghost, got %d: %q", n, buf.String())
+	}
+}
+
+func TestSetShown_WriteFailureRollsBack(t *testing.T) {
+	cfg := testDefaults()
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The config's parent "directory" is a regular file, so the write fails.
+	err := cfg.SetShown(filepath.Join(blocker, "d.yaml"), "a", false)
+	if err == nil {
+		t.Fatal("want write error")
+	}
+	if !cfg.Modules["a"].Shown {
+		t.Fatal("in-memory shown flag changed although the write failed")
 	}
 }

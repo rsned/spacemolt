@@ -18,6 +18,7 @@ import (
 	"github.com/rsned/spacemolt/pkg/knowledge"
 	"github.com/rsned/spacemolt/pkg/linedash"
 	"github.com/rsned/spacemolt/pkg/market"
+	"gopkg.in/yaml.v3"
 )
 
 func testServer(dir string) *server {
@@ -381,5 +382,32 @@ func TestLines_CloseInterruptsWarmup(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close blocked on the warm-up build")
+	}
+}
+
+func TestLines_SettingsOverrideOptions(t *testing.T) {
+	m := New().(*Module)
+	if got := m.DefaultSettings()["refresh"]; got != 60 {
+		t.Fatalf("default refresh %v", got)
+	}
+	cfg := dashboard.DefaultConfig(":0", []dashboard.Module{m})
+	ent := cfg.Modules["lines"]
+	var set yaml.Node
+	if err := set.Encode(map[string]any{"refresh": 5, "faction": "ZZZ", "defer_fleets": "mb", "kb_db": "/nonexistent/kb.db"}); err != nil {
+		t.Fatal(err)
+	}
+	ent.Settings = set
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := m.Mount(ctx, http.NewServeMux(), dashboard.ModuleConfig{Base: "/lines/", Settings: ent.Settings}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	o := m.s.opt
+	if o.refresh != 5 || o.faction != "ZZZ" || o.deferFleets != "mb" || o.kbDB != "/nonexistent/kb.db" {
+		t.Fatalf("settings not applied: %+v", o)
+	}
+	if o.marketDB != "data/market.db" || o.overmindDir != "data/overmind" {
+		t.Fatalf("unset keys lost their defaults: %+v", o)
 	}
 }

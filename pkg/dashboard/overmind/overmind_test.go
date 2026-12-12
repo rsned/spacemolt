@@ -294,7 +294,7 @@ func mountLauncher(t *testing.T, ctx context.Context, dist string) (http.Handler
 
 func TestOvermind_ServesUnderPrefix(t *testing.T) {
 	dist := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<html>overmind-index</html>"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte(`<html>overmind-index<script src="/overmind/assets/app.js"></script></html>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -348,5 +348,36 @@ func TestOvermind_ShutdownWithOpenStream(t *testing.T) {
 	}
 	if d := time.Since(start); d > 6*time.Second {
 		t.Fatalf("shutdown took %v", d)
+	}
+}
+
+func mountErr(t *testing.T, dist string) string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, l := mountLauncher(t, ctx, dist)
+	for _, st := range l.Statuses() {
+		if st.ID == "overmind" {
+			return st.Err
+		}
+	}
+	t.Fatal("overmind status missing")
+	return ""
+}
+
+func TestOvermind_DistBuiltForWrongBaseFailsMount(t *testing.T) {
+	dist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte(`<script src="/assets/app.js"></script>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := mountErr(t, dist)
+	if !strings.Contains(e, "different base") || !strings.Contains(e, "npm run build") {
+		t.Fatalf("want wrong-base mount error, got %q", e)
+	}
+}
+
+func TestOvermind_MissingIndexStillMounts(t *testing.T) {
+	if e := mountErr(t, t.TempDir()); e != "" {
+		t.Fatalf("missing index.html must not fail the mount: %q", e)
 	}
 }

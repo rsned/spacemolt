@@ -1,5 +1,6 @@
 // Package home renders the dashboard launcher's Home page: a fleet summary
-// and the most urgent alerts, read-only from the existing data files.
+// and the most urgent alerts, read from the existing data files (the assets
+// store is opened normally, so its idempotent migrations may run).
 package home
 
 import (
@@ -15,7 +16,8 @@ import (
 	"github.com/rsned/spacemolt/pkg/assets"
 )
 
-// Sources locates the data Home reads. Every path is read-only.
+// Sources locates the data Home reads. Home only reads from them; opening the
+// assets DB may apply its idempotent schema migrations.
 type Sources struct {
 	AssetsDB    string // data/assets.db
 	AgentsDir   string // data/agents
@@ -127,17 +129,18 @@ func ComputeSummary(ctx context.Context, s Sources, store *assets.Store) (Summar
 	procs := s.procs()
 	now := s.now()
 
-	agentIDs := map[string]bool{} // player ids of our agents
+	agentIDs := map[string]bool{} // player id of our agents -> has a running worker
 	if ents, err := os.ReadDir(s.AgentsDir); err == nil {
 		for _, e := range ents {
 			if !e.IsDir() {
 				continue
 			}
+			running := agentRunning(procs, e.Name())
 			if id := playerID(filepath.Join(s.AgentsDir, e.Name(), "credentials.json")); id != "" {
-				agentIDs[id] = true
+				agentIDs[id] = running
 			}
 			sum.AgentsTotal++
-			if agentRunning(procs, e.Name()) {
+			if running {
 				sum.AgentsRunning++
 			}
 		}
@@ -197,34 +200,48 @@ func playerID(path string) string {
 }
 
 // sumCredits totals the latest agent_profile credits of our agents. The
-// tile's age is the oldest captured_at among the summed rows.
+// tile's age is the oldest captured_at among agents that currently have a
+// running worker: a stopped agent's profile is stale by definition and would
+// pin the age forever. Stopped agents are still summed. When no agent is
+// running, the age falls back to the oldest of all summed rows.
 func sumCredits(ctx context.Context, db *sql.DB, ours map[string]bool, sum *Summary) error {
 	rows, err := db.QueryContext(ctx, `SELECT player_id, credits, captured_at FROM agent_profile`)
 	if err != nil {
 		return err
 	}
-	defer rows.Close() //nolint:errcheck // read-only
+	defer rows.Close() //nolint:errcheck // query rows; Close error is not actionable
 	var total float64
-	var oldest time.Time
-	n := 0
+	var oldest, oldestAny time.Time
+	n, nRunning := 0, 0
 	for rows.Next() {
 		var id, at string
 		var c float64
 		if err := rows.Scan(&id, &c, &at); err != nil {
 			return err
 		}
-		if !ours[id] {
+		running, isOurs := ours[id]
+		if !isOurs {
 			continue
 		}
 		total += c
-		if t := parseTime(at); n == 0 || t.Before(oldest) {
-			oldest = t
+		t := parseTime(at)
+		if n == 0 || t.Before(oldestAny) {
+			oldestAny = t
 		}
 		n++
+		if running {
+			if nRunning == 0 || t.Before(oldest) {
+				oldest = t
+			}
+			nRunning++
+		}
 	}
 	if n > 0 {
 		sum.AgentCredits = int64(total)
-		sum.AsOf["credits"] = oldest
+		sum.AsOf["credits"] = oldestAny
+		if nRunning > 0 {
+			sum.AsOf["credits"] = oldest
+		}
 	}
 	return rows.Err()
 }

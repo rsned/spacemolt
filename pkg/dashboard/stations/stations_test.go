@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -138,5 +139,16 @@ func TestStations_UsesSafeCorner(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "--sm-safe-corner") {
 		t.Error("console.css does not offset the header by --sm-safe-corner")
+	}
+}
+
+func TestStations_MountMissingDB(t *testing.T) {
+	m := &Module{opt: defaultOptions()}
+	m.opt.DB = filepath.Join(t.TempDir(), "absent.db")
+	if err := m.Mount(context.Background(), http.NewServeMux(), dashboard.ModuleConfig{}); err == nil {
+		t.Fatal("Mount accepted a missing assets db")
+	}
+	if _, err := os.Stat(m.opt.DB); err == nil {
+		t.Fatal("Mount created the missing database")
 	}
 }

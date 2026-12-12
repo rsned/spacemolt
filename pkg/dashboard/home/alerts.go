@@ -91,7 +91,7 @@ func ownedBases(ctx context.Context, store *assets.Store) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close() //nolint:errcheck // read-only
+	defer rows.Close() //nolint:errcheck // query rows; Close error is not actionable
 	var out []string
 	for rows.Next() {
 		var id string
@@ -246,7 +246,7 @@ func damagedFacility(ctx context.Context, _ Sources, store *assets.Store) ([]Ale
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close() //nolint:errcheck // read-only
+	defer rows.Close() //nolint:errcheck // query rows; Close error is not actionable
 	var out []Alert
 	for rows.Next() {
 		var id, at string
@@ -319,7 +319,7 @@ func shipDestroyed(ctx context.Context, s Sources, store *assets.Store) ([]Alert
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close() //nolint:errcheck // read-only
+	defer rows.Close() //nolint:errcheck // query rows; Close error is not actionable
 	var out []Alert
 	for rows.Next() {
 		var id, name, at, data string

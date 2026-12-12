@@ -74,6 +74,10 @@ func (m *Module) Mount(_ context.Context, mux *http.ServeMux, cfg dashboard.Modu
 	if _, ok := findStation(opt.Base); !ok {
 		return fmt.Errorf("stations: base %s is not a console station", opt.Base)
 	}
+	// assets.Open creates a missing database; report a wrong path instead.
+	if _, serr := os.Stat(opt.DB); serr != nil {
+		return fmt.Errorf("stations: assets db: %w", serr)
+	}
 	acfg := assets.DefaultConfig()
 	acfg.DBPath = opt.DB
 	store, err := assets.Open(acfg)

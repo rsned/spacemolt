@@ -74,6 +74,9 @@ func TestSummary_CreditsOnlyOurAgentsOldestAge(t *testing.T) {
 		}
 		_ = os.WriteFile(filepath.Join(d, "credentials.json"), []byte(body), 0o600)
 	}
+	e.src.Procs = func() ([]string, error) {
+		return []string{"bin/worker --agent a1 --fleet x", "bin/worker --agent a2 --fleet x"}, nil
+	}
 	e.exec(t, `INSERT INTO agent_profile (player_id, credits, captured_at) VALUES ('p1',100,?),('p2',200,?),('npc',99999,?)`,
 		ts(time.Minute), ts(5*time.Hour), ts(0))
 	s, err := ComputeSummary(context.Background(), e.src, e.store)
@@ -85,5 +88,31 @@ func TestSummary_CreditsOnlyOurAgentsOldestAge(t *testing.T) {
 	}
 	if want := testNow.Add(-5 * time.Hour); !s.AsOf["credits"].Equal(want) {
 		t.Errorf("age %v want oldest %v", s.AsOf["credits"], want)
+	}
+}
+
+// The credits age ignores agents without a running worker, but their
+// credits are still summed.
+func TestSummary_CreditsAgeOnlyRunningAgents(t *testing.T) {
+	e := newEnv(t)
+	for id, pid := range map[string]string{"a1": "p1", "a2": "p2", "a3": "p3"} {
+		d := filepath.Join(e.src.AgentsDir, id)
+		_ = os.Mkdir(d, 0o755)
+		_ = os.WriteFile(filepath.Join(d, "credentials.json"), []byte(`{"player_id":"`+pid+`"}`), 0o600)
+	}
+	e.src.Procs = func() ([]string, error) {
+		return []string{"bin/worker --agent a1 --fleet x", "bin/worker --agent a2 --fleet x"}, nil
+	}
+	e.exec(t, `INSERT INTO agent_profile (player_id, credits, captured_at) VALUES ('p1',100,?),('p2',200,?),('p3',400,?)`,
+		ts(time.Minute), ts(10*time.Minute), ts(48*time.Hour))
+	s, err := ComputeSummary(context.Background(), e.src, e.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.AgentCredits != 700 {
+		t.Errorf("credits %d, want 700 (stopped agent still summed)", s.AgentCredits)
+	}
+	if want := testNow.Add(-10 * time.Minute); !s.AsOf["credits"].Equal(want) {
+		t.Errorf("age %v want oldest running %v", s.AsOf["credits"], want)
 	}
 }

@@ -11,7 +11,10 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -327,6 +330,24 @@ func (*Module) DefaultSettings() map[string]any {
 	}
 }
 
+// checkDistBase refuses a built frontend whose asset URLs were not built for
+// base (vite --base). A missing index.html is tolerated: the module then just
+// serves what it finds.
+func checkDistBase(dist, base string) error {
+	b, err := os.ReadFile(filepath.Join(dist, "index.html"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			log.Printf("overmind: %s/index.html missing; the page will 404 until the frontend is built", dist)
+			return nil
+		}
+		return fmt.Errorf("overmind: read %s/index.html: %w", dist, err)
+	}
+	if !strings.Contains(string(b), base+"assets/") {
+		return fmt.Errorf("overmind: frontend/dist built for a different base (index.html lacks %sassets/); run cd frontend && npm run build", base)
+	}
+	return nil
+}
+
 // Mount loads the galaxy, registers the routes and starts the refresh loop in
 // the background; the loop (and every SSE client) stops when ctx is cancelled
 // or the module is closed.
@@ -336,6 +357,9 @@ func (m *Module) Mount(ctx context.Context, mux *http.ServeMux, cfg dashboard.Mo
 		if err := cfg.Settings.Decode(&opt); err != nil {
 			return fmt.Errorf("overmind: settings: %w", err)
 		}
+	}
+	if err := checkDistBase(opt.Dist, cfg.Base); err != nil {
+		return err
 	}
 	srv, err := newServer(ctx, serverConfig{
 		KBPath: opt.KB, MarketPath: opt.MarketDB, StatusDir: opt.StatusDir,

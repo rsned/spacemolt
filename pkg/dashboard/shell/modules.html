@@ -48,7 +48,10 @@ button{background:#21262d;color:#c9d1d9;border:1px solid #30363d;border-radius:6
 document.querySelectorAll('form.toggle').forEach(function(f){
   f.addEventListener('submit',function(e){
     e.preventDefault();
-    fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))}).then(function(){location.reload();});
+    fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))}).then(function(r){
+      if(!r.ok){return r.text().then(function(t){alert('Could not save: '+(t||r.status));});}
+      location.reload();
+    }).catch(function(err){alert('Could not save: '+err);});
   });
 });
 </script>

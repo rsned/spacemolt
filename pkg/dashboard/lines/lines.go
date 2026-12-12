@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -74,6 +75,49 @@ func defaultOptions() options {
 	}
 }
 
+// settings is the yaml form of options; keys mirror the old line-dashboard
+// flags (hyphens become underscores).
+type settings struct {
+	Overrides       string `yaml:"overrides"`
+	KBDB            string `yaml:"kb_db"`
+	FacilityCatalog string `yaml:"facility_catalog"`
+	Faction         string `yaml:"faction"`
+	DeferFleets     string `yaml:"defer_fleets"`
+	OvermindDir     string `yaml:"overmind_dir"`
+	AgentsDir       string `yaml:"agents_dir"`
+	AssetsDB        string `yaml:"assets_db"`
+	MarketDB        string `yaml:"market_db"`
+	Refresh         int    `yaml:"refresh"`
+}
+
+func (o options) settings() settings {
+	return settings{
+		Overrides: o.overrides, KBDB: o.kbDB, FacilityCatalog: o.facilityCatalog,
+		Faction: o.faction, DeferFleets: o.deferFleets, OvermindDir: o.overmindDir,
+		AgentsDir: o.agentsDir, AssetsDB: o.assetsDB, MarketDB: o.marketDB, Refresh: o.refresh,
+	}
+}
+
+func (st settings) options() options {
+	return options{
+		overrides: st.Overrides, kbDB: st.KBDB, facilityCatalog: st.FacilityCatalog,
+		faction: st.Faction, deferFleets: st.DeferFleets, overmindDir: st.OvermindDir,
+		agentsDir: st.AgentsDir, assetsDB: st.AssetsDB, marketDB: st.MarketDB, refresh: st.Refresh,
+	}
+}
+
+// DefaultSettings implements dashboard.DefaultSettingser with the old
+// line-dashboard flag defaults.
+func (*Module) DefaultSettings() map[string]any {
+	d := defaultOptions().settings()
+	return map[string]any{
+		"overrides": d.Overrides, "kb_db": d.KBDB, "facility_catalog": d.FacilityCatalog,
+		"faction": d.Faction, "defer_fleets": d.DeferFleets, "overmind_dir": d.OvermindDir,
+		"agents_dir": d.AgentsDir, "assets_db": d.AssetsDB, "market_db": d.MarketDB,
+		"refresh": d.Refresh,
+	}
+}
+
 func newServer(opt options) *server {
 	return &server{opt: opt, logger: log.New(log.Writer(), "[lines] ", log.LstdFlags), firstDone: make(chan struct{})}
 }
@@ -100,8 +144,15 @@ func (*Module) FullBleed() bool { return false }
 
 // Mount registers the routes and starts the first build in the background;
 // handlers answer "warming up" until it lands.
-func (m *Module) Mount(ctx context.Context, mux *http.ServeMux, _ dashboard.ModuleConfig) error {
+func (m *Module) Mount(ctx context.Context, mux *http.ServeMux, cfg dashboard.ModuleConfig) error {
 	s := m.s
+	if cfg.Settings.Kind != 0 {
+		st := s.opt.settings()
+		if err := cfg.Settings.Decode(&st); err != nil {
+			return fmt.Errorf("lines: settings: %w", err)
+		}
+		s.opt = st.options()
+	}
 	mux.HandleFunc("GET /{$}", s.handleBoard)
 	mux.HandleFunc("GET /line/{id}", s.handleLine)
 	mux.HandleFunc("GET /api/lines.json", s.handleLinesJSON)

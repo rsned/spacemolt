@@ -94,16 +94,23 @@ exists to observe, and having them up means you can watch the rest of the sequen
 ```bash
 go build -o bin/overmind-status    ./cmd/tools/overmind-status
 go build -o bin/dashboard          ./cmd/dashboard
+(cd frontend && npm ci && npm run build)   # Overmind module serves frontend/dist; it MUST be built for base /overmind/
+
+ss -ltnp | grep ':8090 '        # pre-flight: must print nothing (a local battle-replay server,
+                                # kb/data/battles/replay/replay_server.py, has held 127.0.0.1:8090;
+                                # it also answers /healthz, with JSON "status":"ok")
 
 setsid nohup ./bin/overmind-status --addr ":8087" --refresh 300 \
   >> data/overmind/overmind-status.log 2>&1 < /dev/null &             # :8087
 
 setsid nohup ./bin/dashboard \
   >> data/overmind/dashboard.log 2>&1 < /dev/null &                   # :8090
-curl -s localhost:8090/healthz                                        # -> ok
+[ "$(curl -s localhost:8090/healthz)" = ok ] && echo dashboard up     # exact match: JSON "status":"ok" is NOT ours
 
 ```
 
+- If :8090 is taken, `bin/dashboard` logs `cannot listen on ... (is the address already in use? ...)` and exits 1 without mounting anything. Use another port with `-addr 127.0.0.1:PORT` or `addr:` in `data/dashboard.yaml`.
+- **Cutover: go side by side.** Start and verify `bin/dashboard` first (the old dashboards stay on :8091/:8093/:8094), check `/overmind/` renders (needs the `frontend/dist` build above; the Overmind module refuses to mount a dist built for a different base, so a failed ⚙ entry means rebuild), then stop the old :8091/:8093/:8094 processes.
 - `bin/dashboard` is the ONE launcher for every fleet dashboard (config `data/dashboard.yaml`, written with defaults on first run; `--addr` overrides the port). Module paths: Home `/`, Alerts `/alerts`, Modules `/modules`, Lines `/lines/`, Stations `/stations/`, Overmind `/overmind/`, Market `/market/` and Craft `/craft/` (the last two are disabled until enabled in `data/dashboard.yaml`). It replaces the old line-dashboard (:8093), station-console (:8094), overmind-dashboard, market-dashboard and craft-dashboard binaries; there are no redirects from their old ports.
 - The Overmind module serves a built `frontend/dist` and logs `overmind: 505 systems loaded`.
 - `overmind-status` logs the sources it found:

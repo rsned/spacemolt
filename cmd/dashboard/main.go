@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"html"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -22,13 +24,10 @@ import (
 	"github.com/rsned/spacemolt/pkg/dashboard/stations"
 )
 
-// registry lists every known module, in nav order. Later tasks append here.
+// registry lists every known module, in nav order.
 func registry() []dashboard.Module {
 	return []dashboard.Module{lines.New(), stations.New(), overmind.New(), market.New(), craft.New()}
 }
-
-// dashboardDefaults is the config written when none exists.
-func dashboardDefaults() dashboard.Config { return dashboard.DefaultConfig(":8090", registry()) }
 
 func main() {
 	cfgPath := flag.String("config", "data/dashboard.yaml", "launcher config file")
@@ -53,44 +52,78 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	home, alerts, homeCloser, herr := homepage.New(homeSources())
-	if herr != nil {
-		log.Printf("dashboard: home page unavailable: %v", herr)
-		home, alerts = errorHandler(herr), errorHandler(herr)
-	} else {
-		defer func() { _ = homeCloser.Close() }()
+	build := func(ctx context.Context) (http.Handler, func() error) {
+		home, alerts, homeCloser, herr := homepage.New(homeSources())
+		if herr != nil {
+			log.Printf("dashboard: home page unavailable: %v", herr)
+			home, alerts = errorHandler(herr), errorHandler(herr)
+		}
+		l := dashboard.NewLauncher(cfg, *cfgPath, modules, home, alerts)
+		h := l.Handler(ctx)
+		return h, func() error {
+			err := l.Close()
+			if homeCloser != nil {
+				err = errors.Join(err, homeCloser.Close())
+			}
+			return err
+		}
 	}
-	l := dashboard.NewLauncher(cfg, *cfgPath, modules, home, alerts)
-	srv := &http.Server{Addr: addr, Handler: l.Handler(ctx), ReadHeaderTimeout: 10 * time.Second}
+	if err := serve(ctx, addr, build); err != nil {
+		log.Printf("dashboard: %v", err)
+		stop()
+		os.Exit(1)
+	}
+}
+
+// listenError explains a failed Listen so the operator knows the fix.
+func listenError(addr string, err error) error {
+	return fmt.Errorf("cannot listen on %s: %w (is the address already in use? pick another with -addr or addr: in data/dashboard.yaml)", addr, err)
+}
+
+// serve binds addr FIRST, so a taken port fails before any module mounts or
+// opens a database, then builds the handler and serves until ctx is done.
+func serve(ctx context.Context, addr string, build func(context.Context) (http.Handler, func() error)) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return listenError(addr, err)
+	}
+	return serveOn(ctx, ln, build)
+}
+
+func serveOn(ctx context.Context, ln net.Listener, build func(context.Context) (http.Handler, func() error)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	handler, closeAll := build(ctx)
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
 		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer scancel()
 		if serr := srv.Shutdown(sctx); serr != nil {
 			log.Printf("dashboard: shutdown: %v", serr)
 		}
 	}()
 
-	log.Printf("dashboard: listening on %s", addr)
-	err = srv.ListenAndServe()
+	log.Printf("dashboard: listening on %s", ln.Addr())
+	err := srv.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) {
+		err = nil
 		<-shutdownDone // let in-flight requests drain before closing modules
-		if cerr := l.Close(); cerr != nil {
-			log.Printf("dashboard: close: %v", cerr)
-		}
-		return
+	} else {
+		cancel()
+		<-shutdownDone
 	}
-	log.Printf("dashboard: %v", err)
-	stop()
-	<-shutdownDone
-	if cerr := l.Close(); cerr != nil {
+	if cerr := closeAll(); cerr != nil {
 		log.Printf("dashboard: close: %v", cerr)
 	}
-	os.Exit(1)
+	return err
 }
+
+// dashboardDefaults is the config written when none exists.
+func dashboardDefaults() dashboard.Config { return dashboard.DefaultConfig(":8090", registry()) }
 
 // homeSources holds the default data paths Home reads, relative to the
 // directory the dashboard runs from.
