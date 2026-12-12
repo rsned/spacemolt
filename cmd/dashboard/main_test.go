@@ -75,3 +75,10 @@ func TestDefaults_MarketCraftDisabled(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaults_ResourcesEnabled(t *testing.T) {
+	ent, ok := dashboardDefaults().Modules["resources"]
+	if !ok || !ent.Enabled {
+		t.Fatalf("resources default = %+v, present %v", ent, ok)
+	}
+}

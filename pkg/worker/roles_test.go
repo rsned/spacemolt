@@ -151,3 +151,27 @@ func mustStatements(t *testing.T, body string) []string {
 	}
 	return out
 }
+
+func TestEveryRoleCapturesCargo(t *testing.T) {
+	roles, err := LoadRoles(filepath.Join("..", "..", "data", "overmind", "roles.yaml"))
+	if err != nil {
+		t.Fatalf("LoadRoles: %v", err)
+	}
+	if len(roles) == 0 {
+		t.Fatal("no roles loaded")
+	}
+	for name, r := range roles {
+		found := false
+		for _, s := range r.Schedule {
+			if s.Command == "capture_cargo" {
+				found = true
+				if NormalizeFrequency(s.Every) != "hourly" {
+					t.Errorf("role %s: capture_cargo frequency %q, want hourly", name, s.Every)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("role %s has no capture_cargo schedule entry", name)
+		}
+	}
+}

@@ -201,6 +201,7 @@ The fleet dashboards run in one launcher, `bin/dashboard` (`go build -o bin/dash
 | `/overmind/` | Overmind |
 | `/market/` | Market (disabled by default) |
 | `/craft/` | Craft plans (disabled by default) |
+| `/resources/` | Resources (enabled by default) |
 
 `/healthz` returns `ok`. Configuration lives in `data/dashboard.yaml` (gitignored; written with defaults on first start):
 
@@ -298,6 +299,18 @@ cd frontend
 npm run dev
 # Visit http://localhost:5173/ (auto-proxies API to :8090)
 ```
+
+### fleet-do: one-off and recurring worker commands (`cmd/tools/fleet-do`)
+
+`fleet-do [--root data] [--timeout 30m] <agent> <command> [args...]` appends a one-off task to a running worker's schedule and waits for its result, so the agent never leaves its fleet.
+
+`--every FREQ` instead appends a recurring task and returns at once (no waiting, nothing removed):
+
+```bash
+go run ./cmd/tools/fleet-do --every hourly craftsman-2 capture_cargo
+```
+
+It prints `added`, or `already covered` when the agent's schedule already has a task with the same command at that frequency, so re-running it is safe (idempotent). The resources page relies on hourly `capture_cargo` for fresh ship holdings.
 
 ### Running Checks
 

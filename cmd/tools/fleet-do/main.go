@@ -9,6 +9,11 @@
 // Usage:
 //
 //	fleet-do [--root data] [--timeout 30m] <agent> <command> [args...]
+//	fleet-do [--root data] --every FREQ <agent> <command> [args...]
+//
+// With --every, fleet-do instead appends a RECURRING task (unless one with the
+// same command already covers FREQ), prints "added" or "already covered" and
+// exits without waiting or removing it.
 //
 // Examples:
 //
@@ -48,8 +53,9 @@ type outcome struct {
 func main() {
 	root := flag.String("root", "data", "Data root holding agents/<id>/")
 	timeout := flag.Duration("timeout", 30*time.Minute, "How long to wait for the worker to run the task before removing it")
+	every := flag.String("every", "", "Append a recurring task at this frequency (e.g. hourly, 1h) instead of a one-off; no waiting")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: fleet-do [--root data] [--timeout 30m] <agent> <command> [args...]\n") //nolint:errcheck
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: fleet-do [--root data] [--timeout 30m] [--every FREQ] <agent> <command> [args...]\n") //nolint:errcheck
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -59,6 +65,9 @@ func main() {
 	}
 	agent := flag.Arg(0)
 	command := strings.Join(flag.Args()[1:], " ")
+	if *every != "" {
+		os.Exit(runEvery(*root, agent, command, *every))
+	}
 	os.Exit(run(*root, agent, command, *timeout))
 }
 
@@ -116,8 +125,56 @@ func run(root, agent, command string, timeout time.Duration) int {
 	return 0
 }
 
-// workerRunning reports whether a bin/worker process for agent is alive.
-func workerRunning(agent string) bool {
+// runEvery appends a recurring task running command at freq, unless the agent
+// already has a task for the same command at freq or more often. It does not
+// wait for the task and leaves it in place.
+func runEvery(root, agent, command, freq string) int {
+	verb := strings.Fields(command)[0]
+	if !(&worker.WorkerDispatch{}).Supports(verb) {
+		fmt.Fprintf(os.Stderr, "fleet-do: %q is not a worker command (see the supported set in pkg/worker/dispatch.go)\n", verb)
+		return 2
+	}
+	freq = worker.NormalizeFrequency(freq)
+	if !worker.ValidFrequencies[freq] {
+		fmt.Fprintf(os.Stderr, "fleet-do: unknown frequency %q\n", freq)
+		return 2
+	}
+	schedPath := filepath.Join(root, "agents", agent, "schedule.json")
+	if !workerRunning(agent) {
+		fmt.Fprintf(os.Stderr, "fleet-do: no running worker for %s; use play_as instead\n", agent)
+		return 2
+	}
+	tasks, err := readTasks(schedPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fleet-do: %v\n", err)
+		return 1
+	}
+	for _, t := range tasks {
+		if t.Command == command && worker.Covers(t.Frequency, freq) {
+			fmt.Printf("fleet-do: %s already covered by task #%d (%s): %s\n", agent, t.ID, t.Frequency, command)
+			return 0
+		}
+	}
+	outs, err := readOutcomes(filepath.Join(root, "agents", agent, "task-outcomes.json"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fleet-do: %v\n", err)
+		return 1
+	}
+	now := time.Now().UTC()
+	// LastRun is stamped like Scheduler.Add does, so the task first fires at
+	// the next frequency boundary rather than as a catch-up.
+	task := worker.ScheduledTask{ID: nextID(tasks, outs), Frequency: freq, Command: command, CreatedAt: now, LastRun: now}
+	if err := writeTasks(schedPath, append(tasks, task)); err != nil {
+		fmt.Fprintf(os.Stderr, "fleet-do: %v\n", err)
+		return 1
+	}
+	fmt.Printf("fleet-do: %s task #%d added (%s): %s\n", agent, task.ID, freq, command)
+	return 0
+}
+
+// workerRunning reports whether a bin/worker process for agent is alive. A
+// variable so tests can fake it.
+var workerRunning = func(agent string) bool {
 	procs, err := filepath.Glob("/proc/[0-9]*/cmdline")
 	if err != nil {
 		return false
