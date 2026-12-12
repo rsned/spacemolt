@@ -101,9 +101,6 @@ setsid nohup ./bin/overmind-dashboard \
 setsid nohup ./bin/overmind-status --addr ":8087" --refresh 300 \
   >> data/overmind/overmind-status.log 2>&1 < /dev/null &             # :8087
 
-go build -o bin/station-console ./cmd/tools/station-console
-setsid nohup ./bin/station-console --addr ":8094" \
-  >> data/overmind/station-console.log 2>&1 < /dev/null &            # :8094 CJ station console
 ```
 
 - `overmind-dashboard` needs a built `frontend/dist`; it logs `505 systems loaded, serving on :8091`.
@@ -122,9 +119,9 @@ setsid nohup ./bin/station-console --addr ":8094" \
   Every DB is opened read-only; a source it cannot read shows as a `data stale` badge, and capture
   cadence or override problems as warnings at the top of the board.
 
-- `station-console` serves the CJ hologram console from `data/assets.db` (hourly `capture_base`,
+- The `stations` module of the launcher (`:8090/stations/`) serves the CJ hologram console from `data/assets.db` (hourly `capture_base`,
   `capture_facilities`, `capture_station_passengers` on miningbot_0000) and the station meshes in
-  `~/spacemolt/kb/data/mesh_bakeoff/out-stations` (`--models`). It shows a STALE banner when the
+  `~/spacemolt/kb/data/mesh_bakeoff/out-stations` (the `models` setting in `data/dashboard.yaml`). It shows a STALE banner when the
   newest reading is over 2 h old.
 
 **Checkpoint:** all four return HTTP 200.
@@ -133,7 +130,7 @@ setsid nohup ./bin/station-console --addr ":8094" \
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8091/
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8087/
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8090/lines/healthz
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8094/api/state
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8090/stations/api/state
 ```
 
 ---

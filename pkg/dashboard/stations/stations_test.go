@@ -1,13 +1,17 @@
-package main
+package stations
 
 import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/assets"
+	"github.com/rsned/spacemolt/pkg/dashboard"
 )
 
 const testBeid = "b7ecd9b1ce7c2689d73d4f15f30dd134"
@@ -102,5 +106,37 @@ func TestAPIHistory_StationParam(t *testing.T) {
 	}
 	if len(beid) != 1 || len(cj) != 0 {
 		t.Errorf("history points beid=%d cj=%d, want 1 and 0", len(beid), len(cj))
+	}
+}
+
+func TestStations_RelativeAssetURLs(t *testing.T) {
+	bad := regexp.MustCompile("[\"'`]/(api/|static/|models/|zones/)")
+	for _, f := range []string{"web/index.html", "web/console.js"} {
+		raw, err := webFS.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := bad.Find(raw); m != nil {
+			t.Errorf("%s has an absolute URL literal %q", f, m)
+		}
+	}
+}
+
+func TestStations_MountBadBase(t *testing.T) {
+	m := &Module{opt: defaultOptions()}
+	m.opt.DB = filepath.Join(t.TempDir(), "assets.db")
+	m.opt.Base = "nope"
+	if err := m.Mount(context.Background(), http.NewServeMux(), dashboard.ModuleConfig{}); err == nil {
+		t.Fatal("Mount accepted a base that is not a console station")
+	}
+}
+
+func TestStations_UsesSafeCorner(t *testing.T) {
+	raw, err := webFS.ReadFile("web/console.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "--sm-safe-corner") {
+		t.Error("console.css does not offset the header by --sm-safe-corner")
 	}
 }

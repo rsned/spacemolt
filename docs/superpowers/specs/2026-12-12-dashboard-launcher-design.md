@@ -86,6 +86,7 @@ type Module interface {
   - It reads `SPACEMOLT | Home | <shown modules…> | ⚙`.
   - Home is always first and cannot be hidden.
   - Full-bleed modules get a floating menu button instead (see decision 8).
+  - Safe corner: on a full-bleed page `nav.js` adds class `sm-fullbleed` to `<html>` and sets `--sm-safe-corner` (44px) on `:root`. The module must keep that top-left square free of content, offsetting any top-left block with `calc(... + var(--sm-safe-corner, 0px))` so it still renders if `nav.js` fails to load.
 - `/` serves the **Home** page (below), not a redirect.
 - The nav bar is served by the launcher as a small script (`/_shell/nav.js`) plus CSS. Each module page includes it with one line in its HTML head.
   - It is not an iframe. Each module stays a full page, so the SSE stream and the 3D canvas keep working as they do now.

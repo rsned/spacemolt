@@ -37,6 +37,8 @@ body {
 
 /* Header: overall state, station, reading age. */
 #hdr { position: absolute; left: 20px; top: 14px; z-index: 3; }
+/* Keep the launcher's floating menu button (top-left safe corner) clear of the title. */
+html.sm-fullbleed #hdr { left: calc(20px + var(--sm-safe-corner, 0px)); }
 #word {
   font-size: 30px; letter-spacing: 8px; color: var(--nodata);
   text-shadow: 0 0 12px currentColor;

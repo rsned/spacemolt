@@ -1,4 +1,4 @@
-package main
+package stations
 
 import (
 	"embed"
@@ -43,7 +43,7 @@ type stateResponse struct {
 	Base           assets.BaseSnapshot       `json:"base"`
 }
 
-func (s *server) routes() http.Handler {
+func (s *server) routes() *http.ServeMux {
 	web, err := fs.Sub(webFS, "web")
 	if err != nil {
 		log.Fatalf("embed web: %v", err)

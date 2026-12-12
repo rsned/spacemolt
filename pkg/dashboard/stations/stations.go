@@ -1,4 +1,4 @@
-package main
+package stations
 
 // consoleStation is one of our stations (or outposts) the console can show.
 type consoleStation struct {

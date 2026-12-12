@@ -1,3 +1,9 @@
+// Full-bleed contract: on a full-bleed module this script adds class
+// "sm-fullbleed" to <html> and defines --sm-safe-corner on :root (the size of
+// the top-left square holding the floating menu button, 44px). The module must
+// keep that square free of content, e.g.
+//   html.sm-fullbleed #hdr { left: calc(20px + var(--sm-safe-corner, 0px)); }
+// and must still look right when the variable is undefined (use a 0px fallback).
 (function () {
   'use strict';
   var link = document.createElement('link');
@@ -32,6 +38,8 @@
     links.push(['/modules', '⚙', cur === 'gear']);
 
     if (curItem && curItem.full_bleed) {
+      document.documentElement.classList.add('sm-fullbleed');
+      document.documentElement.style.setProperty('--sm-safe-corner', '44px'); // fab 32px + 6px margin each side
       var fab = document.createElement('button');
       fab.id = 'sm-fab';
       fab.textContent = '☰';

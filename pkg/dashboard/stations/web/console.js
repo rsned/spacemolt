@@ -146,7 +146,7 @@ function upAxisIndex(size, upAxis) {
 
 async function fetchZoneMap(id) {
   try {
-    const res = await fetch(`/zones/${encodeURIComponent(id)}.json`);
+    const res = await fetch(`zones/${encodeURIComponent(id)}.json`);
     if (res.ok) return await res.json();
   } catch (err) {
     console.warn('zone map', id, err);
@@ -175,7 +175,7 @@ async function loadModel(id) {
   $('leads').replaceChildren();
   let gltf, map;
   try {
-    [gltf, map] = await Promise.all([loadGLB(`/models/${encodeURIComponent(id)}/mesh.glb`), fetchZoneMap(id)]);
+    [gltf, map] = await Promise.all([loadGLB(`models/${encodeURIComponent(id)}/mesh.glb`), fetchZoneMap(id)]);
   } catch (err) {
     if (seq !== loadSeq) return;
     disposeModel();
@@ -675,7 +675,7 @@ $('maint').onclick = () => {
 async function pollUpkeep() {
   await Promise.all(stations.map(async st => {
     try {
-      upkeepState[st.id] = await getJSON(`/api/upkeep?${q(st.id)}`);
+      upkeepState[st.id] = await getJSON(`api/upkeep?${q(st.id)}`);
     } catch (err) {
       console.warn('upkeep', st.id, err);
     }
@@ -763,7 +763,7 @@ function remember(key, value) {
 const hasModel = id => models.some(m => m.id === id);
 /** modelFor is a station's hologram model: remembered choice, else its default. */
 const modelFor = st => [stored(modelKey(st.id)), st.model, models.find(m => m.default)?.id, models[0]?.id].find(id => id && hasModel(id));
-const artURL = id => `/models/${encodeURIComponent(id)}/keyed.png`;
+const artURL = id => `models/${encodeURIComponent(id)}/keyed.png`;
 
 function renderRail() {
   const box = $('cards');
@@ -810,7 +810,7 @@ function renderRail() {
 async function pollRail() {
   await Promise.all(stations.map(async st => {
     try {
-      cardState[st.id] = await getJSON(`/api/state?${q(st.id)}`);
+      cardState[st.id] = await getJSON(`api/state?${q(st.id)}`);
     } catch (err) {
       console.warn('rail state', st.id, err);
     }
@@ -866,7 +866,7 @@ async function pollState() {
   const want = current.id;
   let got;
   try {
-    got = await getJSON(`/api/state?${q(want)}`);
+    got = await getJSON(`api/state?${q(want)}`);
     $('link').hidden = true;
   } catch (err) {
     $('link').hidden = false;
@@ -888,7 +888,7 @@ async function pollHistory() {
   const want = current.id;
   let got;
   try {
-    got = await getJSON(`/api/history?hours=${TREND_HOURS}&${q(want)}`);
+    got = await getJSON(`api/history?hours=${TREND_HOURS}&${q(want)}`);
   } catch (err) {
     console.warn('history', err);
     return;
@@ -900,7 +900,7 @@ async function pollHistory() {
 
 async function init(params) {
   try {
-    [stations, models] = await Promise.all([getJSON('/api/stations'), getJSON('/api/models')]);
+    [stations, models] = await Promise.all([getJSON('api/stations'), getJSON('api/models')]);
   } catch (err) {
     showMsg('STATION LIST UNAVAILABLE');
     console.error('init', err);

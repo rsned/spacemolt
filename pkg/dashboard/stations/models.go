@@ -1,4 +1,4 @@
-package main
+package stations
 
 // stationModel is one hologram model offered by the console.
 type stationModel struct {
