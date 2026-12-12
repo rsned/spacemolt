@@ -39,6 +39,7 @@ func newFixtureDBs(t *testing.T) (assets, kb *sql.DB) {
 		`CREATE TABLE faction_storage_items(faction_id TEXT, base_id TEXT, item_id TEXT, name TEXT, quantity REAL, size REAL, captured_at TEXT)`,
 		`CREATE TABLE agent_storage_items(player_id TEXT, base_id TEXT, item_id TEXT, name TEXT, quantity REAL, size REAL, captured_at TEXT)`,
 		`CREATE TABLE agent_cargo(player_id TEXT, ship_id TEXT, item_id TEXT, name TEXT, quantity REAL, unit_size REAL, captured_at TEXT)`,
+		`CREATE TABLE agent_hulls(player_id TEXT, ship_id TEXT, class_id TEXT, class_name TEXT, is_active INTEGER, location_base_id TEXT, captured_at TEXT)`,
 		`CREATE TABLE faction_profile(faction_id TEXT, name TEXT, tag TEXT)`,
 		`CREATE TABLE agents(player_id TEXT, agent_id TEXT, username TEXT, first_seen TEXT, last_seen TEXT)`,
 		`CREATE TABLE agent_profile(player_id TEXT, username TEXT, empire TEXT, credits REAL, home_base TEXT, docked_at_base TEXT, current_system TEXT, current_poi TEXT, active_ship_id TEXT, faction_id TEXT, faction_rank TEXT, experience REAL, captured_at TEXT)`,
@@ -261,5 +262,67 @@ func TestLoadRows_AgentLabelFromProfileUsername(t *testing.T) {
 	}
 	if r, _ := find(rows, func(r Row) bool { return r.Source == "faction" }); r.Faction != "Unknown" || r.Tier != "Faction Storage" {
 		t.Errorf("faction row %+v", r)
+	}
+}
+
+func TestLoadRows_CargoOnlyOwnedHulls(t *testing.T) {
+	a, kb := newFixtureDBs(t)
+	seedFactions(t, a)
+	execAll(t, kb, `INSERT INTO bases VALUES('b1','Conjunction Junction')`)
+	execAll(t, a,
+		`INSERT INTO agent_hulls VALUES('p1','shipA','cobble','Cobble',1,'','`+fixtureTS+`')`,
+		`INSERT INTO agent_hulls VALUES('p1','shipB','theoria','Theoria',0,'b1','`+fixtureTS+`')`,
+		`INSERT INTO agent_hulls VALUES('p1','shipC','x','',0,'raw_base','`+fixtureTS+`')`,
+		`INSERT INTO agent_cargo VALUES('p1','shipA','act','Active',1,1,'`+fixtureTS+`')`,
+		`INSERT INTO agent_cargo VALUES('p1','shipB','stored','Stored',2,1,'`+fixtureTS+`')`,
+		`INSERT INTO agent_cargo VALUES('p1','shipC','rawc','Raw',3,1,'`+fixtureTS+`')`,
+		`INSERT INTO agent_cargo VALUES('p1','gone','lost','Lost',4,1,'`+fixtureTS+`')`,
+	)
+	rows, err := LoadRows(context.Background(), a, kb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows=%+v", rows)
+	}
+	if r, _ := find(rows, func(r Row) bool { return r.Item == "act" }); r.Station != "" || r.Ship != "" || r.Source != "cargo" {
+		t.Errorf("active %+v", r)
+	}
+	if r, _ := find(rows, func(r Row) bool { return r.Item == "stored" }); r.Station != "Conjunction Junction" || r.Ship != "Theoria" || r.Source != "cargo" {
+		t.Errorf("stored %+v", r)
+	}
+	if r, _ := find(rows, func(r Row) bool { return r.Item == "rawc" }); r.Station != "raw_base" || r.Ship != "shipC" {
+		t.Errorf("raw %+v", r)
+	}
+	if _, ok := find(rows, func(r Row) bool { return r.Item == "lost" }); ok {
+		t.Error("cargo of unowned hull counted")
+	}
+}
+
+func TestLoadRows_CargoActiveShipFallback(t *testing.T) {
+	a, kb := newFixtureDBs(t)
+	seedFactions(t, a)
+	execAll(t, a,
+		`UPDATE agent_profile SET active_ship_id='cur' WHERE player_id='p1'`,
+		`INSERT INTO agent_cargo VALUES('p1','cur','now','Now',1,1,'`+fixtureTS+`')`,
+		`INSERT INTO agent_cargo VALUES('p1','old','then','Then',1,1,'`+fixtureTS+`')`,
+		// p2: active ship has no cargo rows -> keep all
+		`UPDATE agent_profile SET active_ship_id='empty' WHERE player_id='p2'`,
+		`INSERT INTO agent_cargo VALUES('p2','o1','k1','K1',1,1,'`+fixtureTS+`')`,
+		`INSERT INTO agent_cargo VALUES('p2','o2','k2','K2',1,1,'`+fixtureTS+`')`,
+	)
+	rows, err := LoadRows(context.Background(), a, kb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, r := range rows {
+		got[r.Item] = true
+		if r.Ship != "" || r.Station != "" {
+			t.Errorf("fallback row %+v", r)
+		}
+	}
+	if len(got) != 3 || !got["now"] || !got["k1"] || !got["k2"] {
+		t.Errorf("got %v", got)
 	}
 }

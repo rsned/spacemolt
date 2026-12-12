@@ -58,13 +58,14 @@ function finish(node) {
 }
 
 function agentLeaf(r, withStation) {
+  if (r.source === 'cargo' && r.ship) return r.agent + ' · ' + r.ship + ' hold' + (r.station ? ' @ ' + r.station : '');
   if (r.source === 'cargo') return r.agent + ' · cargo';
   if (r.source === 'agent') return withStation ? r.agent + ' @ ' + r.station : r.agent;
   return withStation ? r.station : 'faction storage';
 }
 
 function pathFor(r, mode) {
-  var station = r.source === 'cargo' || !r.station ? TRANSIT : r.station;
+  var station = (r.source === 'cargo' && !r.ship) || !r.station ? TRANSIT : r.station;
   if (mode === 'station') return [station, r.faction, r.tier, agentLeaf(r, false)];
   if (mode === 'faction-station') return [r.faction, station, r.tier, agentLeaf(r, false)];
   return [r.faction, r.tier, agentLeaf(r, true)];
@@ -76,7 +77,9 @@ function buildTree(rows, mode) {
     if (!(r.qty > 0)) return;
     var s = secs[r.section] || (secs[r.section] = {});
     var it = s[r.item];
-    if (!it) it = s[r.item] = {item: r.item, name: r.name, total: 0, oldest: '', children: [], byLabel: {}};
+    if (!it) it = s[r.item] = {item: r.item, name: '', total: 0, oldest: '', children: [], byLabel: {}};
+    // Cargo rows carry no display name, so take the first real one from any row.
+    if (!it.name && r.name && r.name !== r.item) it.name = r.name;
     addPath(it, pathFor(r, mode), r.qty, r.captured_at, r.source);
   });
   return Object.keys(secs).sort().map(function (name) {
@@ -109,6 +112,7 @@ if (typeof module !== 'undefined') {
 if (typeof document !== 'undefined') (function () {
   var app = document.getElementById('app');
   var data = null, mode = 'faction', query = '', tree = [];
+  var openItems = {}, closedSecs = {}; // survive re-renders (search typing)
   var MODES = [['faction', 'Faction'], ['station', 'Station'], ['faction-station', 'Faction → Station']];
   var fmt = new Intl.NumberFormat('en-US');
 
@@ -157,18 +161,21 @@ if (typeof document !== 'undefined') (function () {
   function renderItem(it, now) {
     var d = el('details', 'item');
     var sum = el('summary', 'itemrow');
+    var kids = null;
+    function fill() {
+      if (kids) return;
+      kids = el('div', 'kids');
+      it.children.forEach(function (c) { kids.appendChild(renderNode(c, now, 0)); });
+      d.appendChild(kids);
+    }
     sum.appendChild(el('span', 'lbl', it.name && it.name !== it.item ? it.name : it.item));
     if (it.name && it.name !== it.item) sum.appendChild(el('span', 'id', it.item));
     sum.appendChild(el('span', 'qty', fmt.format(it.total)));
     sum.appendChild(ageSpan(it, now));
     d.appendChild(sum);
-    var filled = false;
+    if (openItems[it.item]) { d.open = true; fill(); }
     d.addEventListener('toggle', function () {
-      if (!d.open || filled) return;
-      filled = true;
-      var kids = el('div', 'kids');
-      it.children.forEach(function (c) { kids.appendChild(renderNode(c, now, 0)); });
-      d.appendChild(kids);
+      if (d.open) { openItems[it.item] = true; fill(); } else delete openItems[it.item];
     });
     return d;
   }
@@ -182,7 +189,10 @@ if (typeof document !== 'undefined') (function () {
     else if (!shown.length) body.appendChild(el('p', 'note', "Nothing matches '" + query + "'"));
     shown.forEach(function (sec) {
       var d = el('details', 'section');
-      d.open = true;
+      d.open = !closedSecs[sec.section];
+      d.addEventListener('toggle', function () {
+        if (d.open) delete closedSecs[sec.section]; else closedSecs[sec.section] = true;
+      });
       d.appendChild(el('summary', 'sechead', sec.section + ' (' + sec.items.length + ')'));
       sec.items.forEach(function (it) { d.appendChild(renderItem(it, now)); });
       body.appendChild(d);
@@ -224,6 +234,7 @@ if (typeof document !== 'undefined') (function () {
     var newest = data.rows.reduce(function (a, r) { return !a || Date.parse(r.captured_at) > Date.parse(a) ? r.captured_at : a; }, '');
     head.appendChild(el('span', 'asof', newest ? 'as of ' + newest.replace('T', ' ').replace(/:\d\dZ$/, 'Z') : ''));
     app.appendChild(head);
+    if (data.warning) app.appendChild(el('p', 'note warn', 'Showing previous data; refresh failed: ' + data.warning));
     var body = el('div');
     body.id = 'body';
     app.appendChild(body);

@@ -225,17 +225,35 @@ func (m *Module) build(ctx context.Context, f *flight) {
 
 func (m *Module) handleHoldings(w http.ResponseWriter, r *http.Request) {
 	rows, built, err := m.holdings(r.Context())
+	warning := ""
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		// Serve the last good rows with a warning; 503 only when there are none.
+		m.mu.Lock()
+		prev, prevBuilt, have := m.rows, m.built, m.have
+		m.mu.Unlock()
+		if !have {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		warning = err.Error()
+		m.writeHoldings(w, prev, prevBuilt, warning)
 		return
 	}
+	m.writeHoldings(w, rows, built, warning)
+}
+
+func (m *Module) writeHoldings(w http.ResponseWriter, rows []Row, built time.Time, warning string) {
 	if rows == nil {
 		rows = []Row{}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	out := map[string]any{
 		"generated_at": built.UTC().Format(time.RFC3339),
 		"stale":        m.stale,
 		"rows":         rows,
-	})
+	}
+	if warning != "" {
+		out["warning"] = warning
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }

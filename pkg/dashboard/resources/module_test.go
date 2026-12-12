@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -147,7 +148,13 @@ func runBlocked(t *testing.T, loadErr error) (codes []int, calls int32) {
 			codes[i] = rec.Code
 		})
 	}
+	deadline := time.Now().Add(10 * time.Second)
 	for m.waiters.Load() < n-1 {
+		if time.Now().After(deadline) {
+			close(release)
+			wg.Wait()
+			t.Fatalf("only %d of %d requests waiting after 10s", m.waiters.Load(), n-1)
+		}
 		runtime.Gosched()
 	}
 	close(release)
@@ -240,12 +247,19 @@ func TestHoldings_ErrorKeepsPrevious(t *testing.T) {
 		t.Fatal("first")
 	}
 	fail = true
-	if rec := get(); rec.Code != 503 || !strings.Contains(rec.Body.String(), "invalid argument") {
+	rec := get()
+	var out struct {
+		Warning string `json:"warning"`
+		Rows    []Row  `json:"rows"`
+	}
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil ||
+		len(out.Rows) != 1 || out.Rows[0].Item != "x" || !strings.Contains(out.Warning, "invalid argument") {
 		t.Fatalf("got %d %s", rec.Code, rec.Body)
 	}
 	fail = false
-	if get().Code != 200 {
-		t.Fatal("recover")
+	rec = get()
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "warning") {
+		t.Fatalf("recover: %d %s", rec.Code, rec.Body)
 	}
 }
 

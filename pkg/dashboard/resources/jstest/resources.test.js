@@ -100,3 +100,26 @@ test('emptyAndNoMatch', () => {
   assert.strictEqual(f.length, 1);
   assert.strictEqual(f[0].items.length, 1);
 });
+
+test('storedHullLeaf', () => {
+  const rows = [row({tier: 'Faction Agents Storage', agent: 'trucker-117', source: 'cargo', station: 'Voss', ship: 'Theoria'})];
+  const f = R.buildTree(rows, 'faction')[0].items[0];
+  assert.strictEqual(f.children[0].children[0].children[0].label, 'trucker-117 · Theoria hold @ Voss');
+  const s = R.buildTree(rows, 'station')[0].items[0];
+  assert.strictEqual(s.children[0].label, 'Voss');
+  assert.strictEqual(s.children[0].children[0].children[0].children[0].label, 'trucker-117 · Theoria hold @ Voss');
+  const noBase = [row({agent: 'a', source: 'cargo', station: '', ship: 'Theoria'})];
+  assert.strictEqual(R.buildTree(noBase, 'faction')[0].items[0].children[0].children[0].children[0].label, 'a · Theoria hold');
+  assert.strictEqual(R.buildTree(noBase, 'station')[0].items[0].children[0].label, 'In transit (cargo)');
+});
+
+test('displayNamePrefersRealName', () => {
+  const rows = [
+    row({item: 'ore', name: 'ore', source: 'cargo', agent: 'a', station: ''}),
+    row({item: 'ore', name: '', qty: 1}),
+    row({item: 'ore', name: 'Iron Ore', qty: 1}),
+    row({item: 'ore', name: 'Other', qty: 1}),
+  ];
+  assert.strictEqual(R.buildTree(rows, 'faction')[0].items[0].name, 'Iron Ore');
+  assert.strictEqual(R.buildTree([row({item: 'z', name: 'z'})], 'faction')[0].items[0].name, '');
+});

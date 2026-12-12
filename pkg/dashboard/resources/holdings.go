@@ -28,6 +28,7 @@ type Row struct {
 	Agent      string    `json:"agent"`   // "" for faction storage
 	Station    string    `json:"station"` // station display name; "" for cargo
 	Source     string    `json:"source"`  // "faction" | "agent" | "cargo"
+	Ship       string    `json:"ship"`    // stored (non-active) hull name for cargo; "" otherwise
 	Qty        float64   `json:"qty"`
 	CapturedAt time.Time `json:"captured_at"`
 }
@@ -71,6 +72,15 @@ type lookups struct {
 	agentLabel   map[string]string // player_id -> agent_id
 	agentFaction map[string]string // player_id -> faction_id
 	agentUser    map[string]string // player_id -> profile username
+	activeShip   map[string]string // player_id -> profile active_ship_id
+	hulls        map[string]map[string]hull
+}
+
+// hull is one owned ship from agent_hulls.
+type hull struct {
+	class  string
+	active bool
+	base   string
 }
 
 func loadPairs(ctx context.Context, db *sql.DB, q string, n int, fn func(v []string)) error {
@@ -108,6 +118,8 @@ func loadLookups(ctx context.Context, assets, kb *sql.DB) (*lookups, error) {
 		agentLabel:   map[string]string{},
 		agentFaction: map[string]string{},
 		agentUser:    map[string]string{},
+		activeShip:   map[string]string{},
+		hulls:        map[string]map[string]hull{},
 	}
 	err := loadPairs(ctx, kb, `SELECT id, name, category FROM items`, 3, func(v []string) {
 		l.items[v[0]] = kbItem{name: v[1], category: v[2]}
@@ -145,9 +157,21 @@ func loadLookups(ctx context.Context, assets, kb *sql.DB) (*lookups, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = loadPairs(ctx, assets, `SELECT player_id, faction_id, username FROM agent_profile`, 3, func(v []string) {
+	err = loadPairs(ctx, assets, `SELECT player_id, faction_id, username, active_ship_id FROM agent_profile`, 4, func(v []string) {
 		l.agentFaction[v[0]] = v[1]
 		l.agentUser[v[0]] = v[2]
+		l.activeShip[v[0]] = v[3]
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = loadPairs(ctx, assets, `SELECT player_id, ship_id, class_name, is_active, location_base_id FROM agent_hulls`, 5, func(v []string) {
+		m := l.hulls[v[0]]
+		if m == nil {
+			m = map[string]hull{}
+			l.hulls[v[0]] = m
+		}
+		m[v[1]] = hull{class: v[2], active: v[3] == "1", base: v[4]}
 	})
 	if err != nil {
 		return nil, err
@@ -181,11 +205,11 @@ func LoadRows(ctx context.Context, assets, kb *sql.DB) ([]Row, error) {
 	}
 	var out []Row
 
-	add := func(source, owner, baseID, item, stored string, qty float64, ts string) {
+	add := func(source, owner, baseID, ship, item, stored string, qty float64, ts string) {
 		if qty <= 0 {
 			return
 		}
-		r := Row{Item: item, Source: source, Qty: qty, CapturedAt: parseTS(ts)}
+		r := Row{Item: item, Source: source, Ship: ship, Qty: qty, CapturedAt: parseTS(ts)}
 		kbi := l.items[item]
 		switch {
 		case kbi.name != "":
@@ -241,7 +265,7 @@ func LoadRows(ctx context.Context, assets, kb *sql.DB) ([]Row, error) {
 			if hasBase {
 				b = base.String
 			}
-			add(source, owner.String, b, item.String, name.String, qty.Float64, ts.String)
+			add(source, owner.String, b, "", item.String, name.String, qty.Float64, ts.String)
 		}
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("read %s holdings: %w", source, err)
@@ -254,8 +278,62 @@ func LoadRows(ctx context.Context, assets, kb *sql.DB) ([]Row, error) {
 	if err := scan("agent", `SELECT player_id, base_id, item_id, name, quantity, captured_at FROM agent_storage_items`, true); err != nil {
 		return nil, err
 	}
-	if err := scan("cargo", `SELECT player_id, ship_id, item_id, name, quantity, captured_at FROM agent_cargo`, false); err != nil {
+	if err := scanCargo(ctx, assets, l, add); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+type cargoRow struct {
+	owner, ship, item, name, ts string
+	qty                         float64
+}
+
+// scanCargo adds cargo rows only for hulls the player still owns, since the
+// capture rewrites rows for the active ship only and leaves rows of sold or
+// lost ships behind. With hull rows: keep cargo of those ships (stored hulls
+// are labelled with their class and station). Without: keep only the profile's
+// active ship, or everything when that ship has no cargo rows.
+func scanCargo(ctx context.Context, assets *sql.DB, l *lookups,
+	add func(source, owner, baseID, ship, item, stored string, qty float64, ts string)) error {
+	rows, err := assets.QueryContext(ctx, `SELECT player_id, ship_id, item_id, name, quantity, captured_at FROM agent_cargo`)
+	if err != nil {
+		return fmt.Errorf("query cargo holdings: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var all []cargoRow
+	onActive := map[string]bool{} // players with cargo rows on their active ship
+	for rows.Next() {
+		var owner, ship, item, name, ts sql.NullString
+		var qty sql.NullFloat64
+		if err := rows.Scan(&owner, &ship, &item, &name, &qty, &ts); err != nil {
+			return fmt.Errorf("scan cargo holdings: %w", err)
+		}
+		all = append(all, cargoRow{owner.String, ship.String, item.String, name.String, ts.String, qty.Float64})
+		if a := l.activeShip[owner.String]; a != "" && a == ship.String {
+			onActive[owner.String] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read cargo holdings: %w", err)
+	}
+	for _, c := range all {
+		base, label := "", ""
+		if hs := l.hulls[c.owner]; len(hs) > 0 {
+			h, ok := hs[c.ship]
+			if !ok {
+				continue
+			}
+			if !h.active {
+				base, label = h.base, h.class
+				if label == "" {
+					label = shortID(c.ship)
+				}
+			}
+		} else if onActive[c.owner] && l.activeShip[c.owner] != c.ship {
+			continue
+		}
+		add("cargo", c.owner, base, label, c.item, c.name, c.qty, c.ts)
+	}
+	return nil
 }

@@ -22,3 +22,4 @@ summary { cursor: pointer; list-style-position: outside; }
 .node.leaf { padding-left: 10px !important; }
 .note { color: var(--dim); padding: 16px 10px; }
 .note.err { color: #ff6b6b; }
+.note.warn { color: var(--warn); border: 1px solid var(--warn); border-radius: 4px; margin: 0 0 10px; padding: 8px 10px; }
