@@ -65,6 +65,7 @@ func Diff(prev, cur *Snapshot) Delta {
 type Hub struct {
 	mu       sync.Mutex
 	clients  map[chan []byte]struct{}
+	closed   bool   // set by CloseAll; later subscribers are turned away
 	keyframe []byte // pre-rendered "event: ...\ndata: ...\n\n" sent on connect
 }
 
@@ -107,6 +108,7 @@ func (h *Hub) Broadcast(event string, payload any) {
 func (h *Hub) CloseAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.closed = true
 	for ch := range h.clients {
 		close(ch)
 		delete(h.clients, ch)
@@ -125,6 +127,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ch := make(chan []byte, 64)
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
 	h.clients[ch] = struct{}{}
 	kf := h.keyframe
 	h.mu.Unlock()

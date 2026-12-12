@@ -11,6 +11,9 @@ export default defineConfig({
         target: 'ws://localhost:8090',
         ws: true,
       },
+      '/_shell': {
+        target: 'http://localhost:8090',
+      },
       '/overmind/api': {
         target: 'http://localhost:8090',
       },
