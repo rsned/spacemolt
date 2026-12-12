@@ -93,13 +93,19 @@ exists to observe, and having them up means you can watch the rest of the sequen
 
 ```bash
 go build -o bin/overmind-status    ./cmd/tools/overmind-status
+go build -o bin/dashboard          ./cmd/dashboard
 
 setsid nohup ./bin/overmind-status --addr ":8087" --refresh 300 \
   >> data/overmind/overmind-status.log 2>&1 < /dev/null &             # :8087
 
+setsid nohup ./bin/dashboard \
+  >> data/overmind/dashboard.log 2>&1 < /dev/null &                   # :8090
+curl -s localhost:8090/healthz                                        # -> ok
+
 ```
 
-- The Overmind view is a module of the unified dashboard (`bin/dashboard`, :8090, served at `/overmind/`); it needs a built `frontend/dist` and logs `overmind: 505 systems loaded`.
+- `bin/dashboard` is the ONE launcher for every fleet dashboard (config `data/dashboard.yaml`, written with defaults on first run; `--addr` overrides the port). Module paths: Home `/`, Alerts `/alerts`, Modules `/modules`, Lines `/lines/`, Stations `/stations/`, Overmind `/overmind/`, Market `/market/` and Craft `/craft/` (the last two are disabled until enabled in `data/dashboard.yaml`). It replaces the old line-dashboard (:8093), station-console (:8094), overmind-dashboard, market-dashboard and craft-dashboard binaries; there are no redirects from their old ports.
+- The Overmind module serves a built `frontend/dist` and logs `overmind: 505 systems loaded`.
 - `overmind-status` logs the sources it found:
   `[Haul, Marketbots, Assist, Craft, Missions, Hunt, Unlock]`. The list is `defaultSources()`
   in `cmd/tools/overmind-status/main.go` — a new fleet is invisible on :8087 until it is added
@@ -107,7 +113,7 @@ setsid nohup ./bin/overmind-status --addr ":8087" --refresh 300 \
 - **Do not use `scripts/start-overmind-status.sh` right after a build.** Its singleton guard is
   `pgrep -f bin/overmind-status`, which also matches a concurrent `go build -o bin/overmind-status`,
   so it refuses to start and blames a process that is really the compiler.
-- The lines dashboard is now the `lines` module of the launcher (`:8090/lines/`; Task 6 adds the single `bin/dashboard` launch line). It DERIVES every line on each
+- The lines dashboard is now the `lines` module of the launcher (`:8090/lines/`). It DERIVES every line on each
   rebuild from the agents' `schedule.json`, the fleet yamls, `data/spacemolt-knowledge.db` (stations,
   recipes, our facilities) and our asks in `market.db`; the only hand-kept file is
   `data/overmind/line-overrides.yaml` (thresholds + rename/recategorise/hide). The "why" comes from each

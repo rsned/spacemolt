@@ -13,7 +13,7 @@ metadata:
 
 **Board:** grouped by station → category (Station upkeep, Refined, Component, Contraband, …, Market/Sales); tags hand/facility/sales + upkeep/for sale/feeds lines; "depended on by"; agents; /day. Shared tanks: dashed + striped + "shared ×N". Fonts doubled (28px base, diagram ≥2px/unit).
 
-**Run:** it runs as the `lines` module of `bin/dashboard` at :8090/lines/ (Task 6 adds the launch line); paths default to the live files, no flags.
+**Run:** it runs as the `lines` module of `bin/dashboard` at :8090/lines/ (launch line: docs/COLD_START.md section 1); paths default to the live files, no flags.
 
 **Staleness rule (unchanged):** the oldest source a verdict read decides grey; fix capture cadence, not the rule. Faction storage is a single-captor capture (lowest player_id CRFT member, miningbot_0000).
 

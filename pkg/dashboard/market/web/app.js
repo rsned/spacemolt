@@ -22,7 +22,7 @@ function showError(e) { app.innerHTML = '<div id="error">Error: ' + (e.message |
 
 async function loadStats() {
   try {
-    const s = await getJSON('/api/stats');
+    const s = await getJSON('api/stats');
     statsEl.textContent =
       `stations ${s.station_count} · items ${s.item_count} · orders ${s.order_count} · ohlcv ${s.ohlcv_count} · latest ${s.latest_capture || '—'}`;
   } catch (e) { /* stats are best-effort */ }
@@ -33,7 +33,7 @@ async function loadCategories() {
   // Derive from the first matrix page's items (categories self-populate as captures land).
   // Lightweight: just fetch a wide matrix and collect distinct categories.
   try {
-    const m = await getJSON('/api/matrix?page=1&limit=500');
+    const m = await getJSON('api/matrix?page=1&limit=500');
     const cats = [...new Set(m.items.map(i => i.category).filter(Boolean))].sort();
     cats.forEach(c => { const o = document.createElement('option'); o.value = c; o.textContent = c; sel.appendChild(o); });
   } catch (e) { /* ignore */ }
@@ -44,7 +44,7 @@ async function renderMatrix() {
   const q = document.getElementById('search').value;
   const params = new URLSearchParams({ category: cat, q, page: String(page), limit: '50' });
   try {
-    const m = await getJSON('/api/matrix?' + params);
+    const m = await getJSON('api/matrix?' + params);
     if (!m.items.length) { app.innerHTML = '<p>No items match.</p>'; renderPager(0, 0, 50); return; }
     const cols = ['<th>item</th>'].concat(m.stations.map(s => `<th>${s.station_name}</th>`)).join('');
     const rows = m.items.map(it =>
@@ -87,7 +87,7 @@ async function openCell(item, station) {
   body.textContent = 'Loading…';
   document.getElementById('cell-dialog').showModal();
   try {
-    const orders = await getJSON(`/api/station/${encodeURIComponent(station)}/orders?item=${encodeURIComponent(item)}`);
+    const orders = await getJSON(`api/station/${encodeURIComponent(station)}/orders?item=${encodeURIComponent(item)}`);
     if (!orders.length) { body.innerHTML = '<p>No orders.</p>'; return; }
     const rows = orders.map(o =>
       `<tr><td>${o.side}</td><td>${fmt(o.price_each)}</td><td>${fmt(o.quantity)}</td><td>${o.source || ''}</td></tr>`).join('');
@@ -99,7 +99,7 @@ async function renderPrice() {
   const item = document.getElementById('price-item').value.trim();
   if (!item) { app.innerHTML = '<p>Enter an item id above (e.g. iron_ore).</p>'; return; }
   try {
-    const pts = await getJSON(`/api/item/${encodeURIComponent(item)}/history?limit=100`);
+    const pts = await getJSON(`api/item/${encodeURIComponent(item)}/history?limit=100`);
     if (!pts.length) { app.innerHTML = `<p>No history for ${item}.</p>`; return; }
     const rows = pts.map(p =>
       `<tr><td>${p.bucket_utc}</td><td>${p.station_name}</td><td>${p.side}</td><td class="sell">${fmt(p.vwap)}</td><td>${fmt(p.high)}</td><td>${fmt(p.low)}</td><td>${fmt(p.volume)}</td><td>${p.trade_count}</td></tr>`).join('');
@@ -111,7 +111,7 @@ async function renderPrice() {
 
 async function renderHealth() {
   try {
-    const health = await getJSON('/api/captures');
+    const health = await getJSON('api/captures');
     if (!health.length) { app.innerHTML = '<p>No captures yet.</p>'; return; }
     const blocks = health.map(h =>
       `<h3>${h.station_name} <small>(${h.count} captures, ${h.earliest} → ${h.latest})</small></h3>
@@ -122,7 +122,7 @@ async function renderHealth() {
 
 async function renderOpps() {
   try {
-    const opps = await getJSON('/api/opportunities?limit=100');
+    const opps = await getJSON('api/opportunities?limit=100');
     if (!opps.length) { app.innerHTML = '<p>No opportunities. Run <code>arbitrage-scanner scan</code>.</p>'; return; }
     const rows = opps.map(o =>
       `<tr><td class="item">${o.item_id}<br><small>${o.item_name || ''}</small></td>
@@ -159,7 +159,7 @@ function sortShips(ships) {
 
 async function renderShips() {
   try {
-    const ships = await getJSON('/api/ships');
+    const ships = await getJSON('api/ships');
     if (!ships.length) { app.innerHTML = '<p>No ship listings captured yet.</p>'; return; }
     const rows = sortShips(ships).map(s =>
       `<tr class="cell" data-class="${s.class_id}">
@@ -192,7 +192,7 @@ async function openShipClass(classID) {
   body.textContent = 'Loading…';
   document.getElementById('cell-dialog').showModal();
   try {
-    const listings = await getJSON(`/api/ships/${encodeURIComponent(classID)}`);
+    const listings = await getJSON(`api/ships/${encodeURIComponent(classID)}`);
     if (!listings.length) { body.innerHTML = '<p>No listings.</p>'; return; }
     const total = listings.reduce((n, l) => n + (l.qty || 1), 0);
     const rows = listings.map(l =>

@@ -14,14 +14,21 @@ import (
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/dashboard"
+	"github.com/rsned/spacemolt/pkg/dashboard/craft"
 	homepage "github.com/rsned/spacemolt/pkg/dashboard/home"
 	"github.com/rsned/spacemolt/pkg/dashboard/lines"
+	"github.com/rsned/spacemolt/pkg/dashboard/market"
 	"github.com/rsned/spacemolt/pkg/dashboard/overmind"
 	"github.com/rsned/spacemolt/pkg/dashboard/stations"
 )
 
 // registry lists every known module, in nav order. Later tasks append here.
-func registry() []dashboard.Module { return []dashboard.Module{lines.New(), stations.New(), overmind.New()} }
+func registry() []dashboard.Module {
+	return []dashboard.Module{lines.New(), stations.New(), overmind.New(), market.New(), craft.New()}
+}
+
+// dashboardDefaults is the config written when none exists.
+func dashboardDefaults() dashboard.Config { return dashboard.DefaultConfig(":8090", registry()) }
 
 func main() {
 	cfgPath := flag.String("config", "data/dashboard.yaml", "launcher config file")

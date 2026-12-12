@@ -188,7 +188,8 @@ func PageWithErrors(runs []*plans.PlanRun, loadErrs []error, refreshSec int) []b
 		fmt.Fprintf(&b, "<meta http-equiv=\"refresh\" content=\"%d\">\n", refreshSec)
 	}
 	b.WriteString("<title>Craft Plan Dashboard</title>\n")
-	b.WriteString(`<script src="/assets/mermaid.min.js"></script>` + "\n")
+	b.WriteString(`<script src="/_shell/nav.js"></script>` + "\n")
+	b.WriteString(`<script src="assets/mermaid.min.js"></script>` + "\n")
 	b.WriteString(styleBlock)
 	b.WriteString("</head>\n<body>\n")
 
