@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
+	"github.com/rsned/spacemolt/pkg/knowledge"
 )
 
 // mineState is an undocked ship at ascella_star with a station POI and a belt.
@@ -25,7 +27,7 @@ func mineState() *game.State {
 
 func sighting(poi string, hostile int, at time.Time) game.MineSighting {
 	return game.MineSighting{POIID: poi, Hostile: hostile, SeenAt: at,
-		Groups: []serverapi.VisibleMineGroup{{MineType: "standard_mines", Tier: 1, Count: hostile}}}
+		Groups: []serverapi.VisibleMineGroup{{MineType: "standard_mines", Count: hostile}}}
 }
 
 // fakeMineClient returns read on GetPOI, recording the call.
@@ -46,7 +48,7 @@ func TestMineGate_ChecksNewPOIOnceAndLeaves(t *testing.T) {
 	fc := &fakeMineClient{read: read}
 	r := &recRunner{}
 
-	err := mineGate(context.Background(), io.Discard, fc, st, now, []string{"mine"}, r.run)
+	err := mineGate(context.Background(), io.Discard, fc, nil, st, now, []string{"mine"}, r.run)
 	if !errors.Is(err, ErrHazardEscape) {
 		t.Fatalf("err = %v, want ErrHazardEscape", err)
 	}
@@ -64,7 +66,7 @@ func TestMineGate_SkipsCheckWhenAlreadyRead(t *testing.T) {
 	st.MinesCheckedPOI = "ascella_star"
 	fc := &fakeMineClient{read: st}
 	r := &recRunner{}
-	if err := mineGate(context.Background(), io.Discard, fc, st, now, []string{"mine"}, r.run); err != nil {
+	if err := mineGate(context.Background(), io.Discard, fc, nil, st, now, []string{"mine"}, r.run); err != nil {
 		t.Fatal(err)
 	}
 	if fc.calls != 0 || len(r.calls) != 0 {
@@ -77,9 +79,9 @@ func TestMineGate_NoCheckDockedOrMoving(t *testing.T) {
 	fc := &fakeMineClient{read: mineState()}
 	st := mineState()
 	st.Doc = true
-	_ = mineGate(context.Background(), io.Discard, fc, st, now, []string{"sell", "ore"}, (&recRunner{}).run)
+	_ = mineGate(context.Background(), io.Discard, fc, nil, st, now, []string{"sell", "ore"}, (&recRunner{}).run)
 	st = mineState()
-	_ = mineGate(context.Background(), io.Discard, fc, st, now, []string{"travel", "ironbelt"}, (&recRunner{}).run)
+	_ = mineGate(context.Background(), io.Discard, fc, nil, st, now, []string{"travel", "ironbelt"}, (&recRunner{}).run)
 	if fc.calls != 0 {
 		t.Fatalf("get_poi calls = %d, want 0 when docked or moving", fc.calls)
 	}
@@ -91,12 +93,12 @@ func TestMineGate_RefusesKnownMinedPOI(t *testing.T) {
 	st.MinesCheckedPOI = "ascella_star"
 	st.MinesSeen = map[string]game.MineSighting{"ascella_belt": sighting("ascella_belt", 2, now.Add(-time.Hour))}
 	r := &recRunner{}
-	if err := mineGate(context.Background(), io.Discard, nil, st, now, []string{"travel", "Ascella Belt"}, r.run); !errors.Is(err, ErrHazardRefused) {
+	if err := mineGate(context.Background(), io.Discard, nil, nil, st, now, []string{"travel", "Ascella Belt"}, r.run); !errors.Is(err, ErrHazardRefused) {
 		t.Fatalf("travel to mined belt: err = %v, want ErrHazardRefused", err)
 	}
 	// An old sighting no longer blocks.
 	st.MinesSeen["ascella_belt"] = sighting("ascella_belt", 2, now.Add(-mineMemory-time.Minute))
-	if err := mineGate(context.Background(), io.Discard, nil, st, now, []string{"travel", "ascella_belt"}, r.run); err != nil {
+	if err := mineGate(context.Background(), io.Discard, nil, nil, st, now, []string{"travel", "ascella_belt"}, r.run); err != nil {
 		t.Fatalf("stale sighting: err = %v, want nil", err)
 	}
 }
@@ -106,7 +108,70 @@ func TestMineRefuge_SkipsMinedPOIs(t *testing.T) {
 	st := mineState()
 	st.System.POIs = st.System.POIs[:2] // no station
 	st.MinesSeen = map[string]game.MineSighting{"ascella_belt": sighting("ascella_belt", 1, now)}
-	if got := mineRefuge(st, now); got != nil {
+	if got := mineRefuge(context.Background(), nil, st, now); got != nil {
 		t.Fatalf("refuge = %v, want nil (only other POI is mined)", got)
+	}
+}
+
+// fakeMineIntel returns one reading at poi.
+type fakeMineIntel struct {
+	poi     string
+	reading knowledge.IntelMineReading
+}
+
+func (f fakeMineIntel) IntelMinesAt(_ context.Context, poiID string) (knowledge.IntelMineReading, bool, error) {
+	if poiID != f.poi {
+		return knowledge.IntelMineReading{}, false, nil
+	}
+	return f.reading, f.reading.Hostile > 0, nil
+}
+
+func intelAt(poi string, hostile int, tick int64) fakeMineIntel {
+	return fakeMineIntel{poi: poi, reading: knowledge.IntelMineReading{POIID: poi, SystemID: "ascella", Hostile: hostile,
+		Groups: []serverapi.IntelMineGroup{{MineType: "proximity_mines", Count: hostile}}, ReadAtTick: tick}}
+}
+
+func TestMineGate_IntelRefusesUnvisitedPOI(t *testing.T) {
+	now := time.Now()
+	st := mineState()
+	st.CurrentTick = 10_000
+	st.MinesCheckedPOI = "ascella_star"
+	var out strings.Builder
+	err := mineGate(context.Background(), &out, nil, intelAt("ascella_belt", 4, 9_900), st, now,
+		[]string{"travel", "ascella_belt"}, (&recRunner{}).run)
+	if !errors.Is(err, ErrHazardRefused) {
+		t.Fatalf("err = %v, want ErrHazardRefused from intel", err)
+	}
+	if !strings.Contains(out.String(), "faction intel") {
+		t.Fatalf("log %q does not name faction intel", out.String())
+	}
+}
+
+func TestMineGate_IntelIgnoresStaleAndUnverified(t *testing.T) {
+	now := time.Now()
+	st := mineState()
+	st.CurrentTick = 10_000
+	st.MinesCheckedPOI = "ascella_star"
+	staleTick := st.CurrentTick - int64(mineMemory/game.SleepTick) - 1
+	for name, intel := range map[string]fakeMineIntel{
+		"stale":          intelAt("ascella_belt", 4, staleTick),
+		"hand-submitted": intelAt("ascella_belt", 4, 0),
+	} {
+		if err := mineGate(context.Background(), io.Discard, nil, intel, st, now,
+			[]string{"travel", "ascella_belt"}, (&recRunner{}).run); err != nil {
+			t.Fatalf("%s reading: err = %v, want nil", name, err)
+		}
+	}
+}
+
+func TestMineGate_OwnClearReadBeatsIntel(t *testing.T) {
+	now := time.Now()
+	st := mineState()
+	st.CurrentTick = 10_000
+	st.MinesCheckedPOI = "ascella_star" // our ship read it: no mines
+	r := &recRunner{}
+	if err := mineGate(context.Background(), io.Discard, nil, intelAt("ascella_star", 4, 9_990), st, now,
+		[]string{"mine"}, r.run); err != nil || len(r.calls) != 0 {
+		t.Fatalf("err=%v runs=%v, want our clear reading to win", err, r.calls)
 	}
 }

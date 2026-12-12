@@ -3860,6 +3860,19 @@ type IntelPOI struct {
 	Hazard      *POIHazard      `json:"hazard,omitempty"`
 	ReadAtTick  int64           `json:"read_at_tick,omitempty"`
 	Resources   []IntelResource `json:"resources,omitempty"`
+	// Mines at this POI as a member's ship last read them (v0.774.0), and
+	// the tick of that reading. Omitted when none were found or no member's
+	// ship has read them (a hand-submitted list carries no tick).
+	Mines           []IntelMineGroup `json:"mines,omitempty"`
+	MinesReadAtTick int64            `json:"mines_read_at_tick,omitempty"`
+}
+
+// IntelMineGroup is one mine type at an intel POI; Ours counts the ones our
+// faction placed.
+type IntelMineGroup struct {
+	MineType string `json:"mine_type"`
+	Count    int    `json:"count"`
+	Ours     int    `json:"ours,omitempty"`
 }
 
 // IntelResource is a deposit at an intel POI as of its read_at_tick.

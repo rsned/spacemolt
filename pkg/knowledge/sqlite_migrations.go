@@ -774,6 +774,29 @@ func migrations() []Migration {
 				return ensureColumn(tx, "wreck_sightings", "tow_failures", "INTEGER NOT NULL DEFAULT 0")
 			},
 		},
+		{
+			version: 81,
+			name:    "faction_intel_mines",
+			// Mines a faction member's ship read at a POI (faction_query_intel,
+			// v0.774.0), one row per mine type. Replaced per system on every
+			// capture like the other faction_intel_* tables. hostile = count -
+			// ours; read_at_tick is the reading's mines_read_at_tick (0 for a
+			// hand-submitted list).
+			sql: `
+				CREATE TABLE IF NOT EXISTS faction_intel_mines (
+					faction_id   TEXT NOT NULL,
+					poi_id       TEXT NOT NULL,
+					system_id    TEXT NOT NULL,
+					mine_type    TEXT NOT NULL,
+					count        INTEGER NOT NULL DEFAULT 0,
+					ours         INTEGER NOT NULL DEFAULT 0,
+					read_at_tick INTEGER NOT NULL DEFAULT 0,
+					captured_utc TEXT NOT NULL DEFAULT '',
+					PRIMARY KEY (faction_id, poi_id, mine_type)
+				);
+				CREATE INDEX IF NOT EXISTS idx_faction_intel_mines_system ON faction_intel_mines(faction_id, system_id);
+			`,
+		},
 	}
 }
 

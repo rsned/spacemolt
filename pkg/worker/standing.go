@@ -46,6 +46,9 @@ type StandingDeps struct {
 	// command sends the flee stance instead of running it. nil for roles that
 	// fight on purpose (hunt) and for tests.
 	Battle BattleClient
+	// MineIntel, when set, lets the mine gate also refuse POIs that faction
+	// intel lists as mined (v0.774.0). nil keeps it to this ship's own reads.
+	MineIntel MineIntelSource
 
 	IdleInterval time.Duration // between idle passes (0 → game.SleepTick)
 	// KeepaliveInterval is how long a worker may stay silent before it sends a
@@ -531,7 +534,7 @@ func (deps StandingDeps) dispatch(ctx context.Context, tokens []string) error {
 	// Mines (v0.767.0): read a newly reached POI once, leave it if it shows
 	// hostile mines, and refuse to fly into or mine at one seen mined.
 	mc, _ := deps.Client.(mineClient)
-	if merr := mineGate(ctx, deps.Out, mc, st, time.Now(), resolved, deps.Runner.Run); merr != nil {
+	if merr := mineGate(ctx, deps.Out, mc, deps.MineIntel, st, time.Now(), resolved, deps.Runner.Run); merr != nil {
 		return merr
 	}
 	// Bound the command. Without this a reply lost to a disconnect parks the

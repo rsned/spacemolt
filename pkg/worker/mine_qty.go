@@ -279,7 +279,8 @@ func (d *WorkerDispatch) mineLoop(ctx context.Context, itemID string, qty int, p
 		if gerr := hazardGate(ctx, d.Out, d.Client.GetState(), time.Now(), []string{"mine"}, d.Run); gerr != nil {
 			return fmt.Errorf("mine_qty: at %s: %w", poiLabel, gerr)
 		}
-		if merr := mineGate(ctx, d.Out, d.Client, d.Client.GetState(), time.Now(), []string{"mine"}, d.Run); merr != nil {
+		intel, _ := d.KB.(MineIntelSource)
+		if merr := mineGate(ctx, d.Out, d.Client, intel, d.Client.GetState(), time.Now(), []string{"mine"}, d.Run); merr != nil {
 			return fmt.Errorf("mine_qty: at %s: %w", poiLabel, merr)
 		}
 		if err := d.Client.Mine(ctx); err != nil {

@@ -1752,11 +1752,11 @@ type UnreadChat struct {
 }
 
 // VisibleMineGroup is one group of mines at a POI that our ship can see,
-// grouped by type and tier (get_poi mines, v0.767.0). Mines we placed are
-// always listed; Yours counts them.
+// grouped by type (get_poi mines, v0.767.0; also on travel and jump arrivals
+// and without the tier field since v0.774.0). Mines we placed are always
+// listed; Yours counts them.
 type VisibleMineGroup struct {
 	MineType string `json:"mine_type"`
-	Tier     int    `json:"tier"`
 	Count    int    `json:"count"`
 	Yours    int    `json:"yours,omitempty"`
 }

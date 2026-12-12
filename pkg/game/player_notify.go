@@ -17,9 +17,6 @@ func (c *Client) notifyPlayers(source string, players []serverapi.NearbyPlayer, 
 	c.playerObserverMu.RLock()
 	cb := c.playerObserver
 	c.playerObserverMu.RUnlock()
-	if cb == nil {
-		return
-	}
 
 	systemID, tick, observer := c.observerStamp()
 
@@ -46,7 +43,10 @@ func (c *Client) notifyPlayers(source string, players []serverapi.NearbyPlayer, 
 			ObserverID:     observer,
 		})
 	}
-	cb(out)
+	c.watchHostiles(out)
+	if cb != nil {
+		cb(out)
+	}
 }
 
 // notifyCombatSightings emits InCombat=true sightings for the given
@@ -60,9 +60,6 @@ func (c *Client) notifyCombatSightings(source string, players []combatSighting) 
 	c.playerObserverMu.RLock()
 	cb := c.playerObserver
 	c.playerObserverMu.RUnlock()
-	if cb == nil {
-		return
-	}
 
 	systemID, tick, observer := c.observerStamp()
 
@@ -81,7 +78,10 @@ func (c *Client) notifyCombatSightings(source string, players []combatSighting) 
 			ObserverID: observer,
 		})
 	}
-	cb(out)
+	c.watchHostiles(out)
+	if cb != nil {
+		cb(out)
+	}
 }
 
 // combatSighting is the minimal identity carried across all battle participant

@@ -25,6 +25,17 @@ type MineSighting struct {
 	Hostile int
 	Groups  []serverapi.VisibleMineGroup
 	SeenAt  time.Time
+	// FromIntel marks a sighting taken from faction intel (another member's
+	// ship read it) rather than from this ship's own get_poi or arrival.
+	FromIntel bool
+}
+
+// Source is " (faction intel)" for an intel sighting, else "".
+func (m MineSighting) Source() string {
+	if m.FromIntel {
+		return " (faction intel)"
+	}
+	return ""
 }
 
 // HostileMineCount sums the visible mines that are not ours.
@@ -43,12 +54,12 @@ func (m MineSighting) Recent(now time.Time, maxAge time.Duration) bool {
 	return m.Hostile > 0 && !m.SeenAt.IsZero() && now.Sub(m.SeenAt) <= maxAge
 }
 
-// Describe renders the groups as "3x proximity_mine T2, 1x void_mines T1".
+// Describe renders the groups as "3x proximity_mines, 1x void_mines".
 func (m MineSighting) Describe() string {
 	parts := make([]string, 0, len(m.Groups))
 	for _, g := range m.Groups {
 		if h := g.Count - g.Yours; h > 0 {
-			parts = append(parts, fmt.Sprintf("%dx %s T%d", h, g.MineType, g.Tier))
+			parts = append(parts, fmt.Sprintf("%dx %s", h, g.MineType))
 		}
 	}
 	return strings.Join(parts, ", ")
@@ -93,6 +104,25 @@ func (c *Client) recordMinesLocked(poi POI, payload map[string]any) string {
 	c.state.MinesSeen[poi.ID] = s
 	return alertTag("MINES", stderrIsTTY()) + fmt.Sprintf("💣 MINES: %d hostile at %s (%s): %s",
 		hostile, nonEmptyStr(poi.Name, poi.ID), c.state.CurrentSystem, s.Describe())
+}
+
+// recordArrivalMinesLocked reads the mines a travel or jump arrival lists
+// (v0.774.0) for the POI the ship just reached. The server omits the list when
+// the ship sees none, so an arrival is a full check of that POI and saves the
+// mine gate its own get_poi. Caller holds c.mu and has already set CurrentPOI.
+func (c *Client) recordArrivalMinesLocked(payload map[string]any) string {
+	id := c.state.CurrentPOI
+	if id == "" {
+		return ""
+	}
+	poi := POI{ID: id}
+	for _, p := range c.state.System.POIs {
+		if p.ID == id {
+			poi = p
+			break
+		}
+	}
+	return c.recordMinesLocked(poi, payload)
 }
 
 func nonEmptyStr(a, b string) string {

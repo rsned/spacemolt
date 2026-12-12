@@ -678,6 +678,12 @@ func main() {
 					NowFn:   func() time.Time { return time.Now().UTC() },
 					AgentID: *agentID,
 					Battle:  worker.BattleGateClient(*role, wc),
+					MineIntel: func() worker.MineIntelSource {
+						if src, ok := kb.(worker.MineIntelSource); ok {
+							return src
+						}
+						return nil
+					}(),
 					NextTask: func() *worker.AssignedTask {
 						t := pendingTask.Swap(nil)
 						if t != nil {

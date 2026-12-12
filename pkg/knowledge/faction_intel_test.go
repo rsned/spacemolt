@@ -65,3 +65,32 @@ func TestStoreFactionIntel(t *testing.T) {
 		t.Fatalf("%d resources after re-sync, want 0", n)
 	}
 }
+
+// Intel mine readings (v0.774.0) land per type; IntelMinesAt counts only the
+// mines our faction did not place, and a re-sync without them clears them.
+func TestStoreFactionIntel_Mines(t *testing.T) {
+	kb := newTestKB(t)
+	ctx := context.Background()
+	e := intelFixture()
+	e[0].POIs[1].Mines = []serverapi.IntelMineGroup{
+		{MineType: "proximity_mines", Count: 3, Ours: 1},
+		{MineType: "marker_mines", Count: 2, Ours: 2},
+	}
+	e[0].POIs[1].MinesReadAtTick = 1050
+	if err := kb.StoreFactionIntel(ctx, "crft", e, 1100, "2026-12-11T23:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	r, ok, err := kb.IntelMinesAt(ctx, "eventide_belt")
+	if err != nil || !ok || r.Hostile != 2 || r.ReadAtTick != 1050 || r.SystemID != "eventide_core" || len(r.Groups) != 1 {
+		t.Fatalf("reading %+v ok=%v err=%v; want 2 hostile proximity_mines read at 1050", r, ok, err)
+	}
+	if _, ok, _ := kb.IntelMinesAt(ctx, "stolen_mass"); ok {
+		t.Fatal("POI with no mines reported mined")
+	}
+	if err := kb.StoreFactionIntel(ctx, "crft", intelFixture(), 1200, "2026-12-11T23:30:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := kb.IntelMinesAt(ctx, "eventide_belt"); ok {
+		t.Fatal("re-sync without mines should clear them")
+	}
+}

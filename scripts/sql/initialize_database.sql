@@ -11,8 +11,8 @@
 --
 --   sqlite3 spacemolt-knowledge.db < scripts/sql/initialize_database.sql
 --
--- Migrations applied: 22
--- Last Regenerated: 2026-11-27
+-- Migrations applied: 23
+-- Last Regenerated: 2026-12-12
 
 -- ============================================================================
 -- TABLES
@@ -234,6 +234,19 @@ CREATE TABLE faction_intel_connections (
 					to_system_id TEXT NOT NULL,
 					distance     INTEGER NOT NULL DEFAULT 0,
 					PRIMARY KEY (faction_id, system_id, to_system_id)
+				);
+
+
+CREATE TABLE faction_intel_mines (
+					faction_id   TEXT NOT NULL,
+					poi_id       TEXT NOT NULL,
+					system_id    TEXT NOT NULL,
+					mine_type    TEXT NOT NULL,
+					count        INTEGER NOT NULL DEFAULT 0,
+					ours         INTEGER NOT NULL DEFAULT 0,
+					read_at_tick INTEGER NOT NULL DEFAULT 0,
+					captured_utc TEXT NOT NULL DEFAULT '',
+					PRIMARY KEY (faction_id, poi_id, mine_type)
 				);
 
 
@@ -1395,6 +1408,8 @@ CREATE INDEX idx_danger_zones_level ON danger_zones(danger_level DESC);
 
 CREATE INDEX idx_experiences_agent_id ON experiences(agent_id, time DESC);
 
+CREATE INDEX idx_faction_intel_mines_system ON faction_intel_mines(faction_id, system_id);
+
 CREATE INDEX idx_faction_intel_pois_hazard ON faction_intel_pois(hazard_severity);
 
 CREATE INDEX idx_faction_intel_pois_system ON faction_intel_pois(faction_id, system_id);
@@ -1586,4 +1601,5 @@ INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (77, dateti
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (78, datetime('now'));
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (79, datetime('now'));
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (80, datetime('now'));
+INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (81, datetime('now'));
 

@@ -187,6 +187,10 @@ type Client struct {
 	// battle alerts, chat). See pkg/game/observed_player.go.
 	playerObserver   PlayerObserver
 	playerObserverMu sync.RWMutex
+	// hostile is the watched-faction sighting alert (hostile_watch.go);
+	// created lazily with DefaultWatchedFactions.
+	hostile   *hostileWatch
+	hostileMu sync.Mutex
 
 	// passengerObserver, if set, is invoked for each parsed response payload
 	// containing passenger records (list_station_passengers, list_passengers,
@@ -4540,6 +4544,9 @@ func (c *Client) parseTravelAction(payload map[string]any) {
 				c.state.CurrentPOI = poi
 				c.state.System.ShipPOI = poi
 			}
+			if alert := c.recordArrivalMinesLocked(payload); alert != "" {
+				c.logEvent(alert)
+			}
 			c.debugLogger.Printf("Jump complete: now in %s (%s)", c.state.System.Name, c.state.System.ID)
 		case "arrived":
 			// Travel completed within a system
@@ -4553,6 +4560,9 @@ func (c *Client) parseTravelAction(payload map[string]any) {
 			if poiID, ok := payload["poi_id"].(string); ok {
 				c.state.CurrentPOI = poiID
 				c.state.System.ShipPOI = poiID
+			}
+			if alert := c.recordArrivalMinesLocked(payload); alert != "" {
+				c.logEvent(alert)
 			}
 			c.debugLogger.Printf("Arrived at %s", c.state.CurrentPOI)
 		}
@@ -4679,6 +4689,9 @@ func (c *Client) parseActionResult(payload map[string]any) {
 				c.enterSystem("", sysName)
 				c.state.CurrentSystem = sysName
 			}
+		}
+		if alert := c.recordArrivalMinesLocked(result); alert != "" {
+			c.logEvent(alert)
 		}
 		c.debugLogger.Printf("Action result: arrived at %s", c.state.CurrentPOI)
 
