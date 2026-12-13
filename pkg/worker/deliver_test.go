@@ -166,6 +166,12 @@ func (f *deliverFakeClient) DepositItems(ctx context.Context, itemID string, qua
 	f.calls = append(f.calls, fmt.Sprintf("deposit:%s:%.0f", itemID, quantity))
 	f.depositCalls = append(f.depositCalls, depositCall{itemID: itemID, quantity: quantity})
 	f.stageDrain(itemID, quantity)
+	// The deposit lands in this agent's storage, where a source=storage
+	// gift draws from.
+	if f.storageStock == nil {
+		f.storageStock = map[string]float64{}
+	}
+	f.storageStock[itemID] += quantity
 	return nil
 }
 
@@ -324,8 +330,14 @@ func TestDeliverFullyGiftsAtDestination(t *testing.T) {
 	if got["item_id"] != "pressure_seal" || got["quantity"] != float64(5) || got["recipient"] != "Artisan 'Ace' Anderson" {
 		t.Fatalf("SendGift payload = %+v, want item_id=pressure_seal quantity=5 recipient=Artisan 'Ace' Anderson", got)
 	}
-	if len(client.depositCalls) != 0 {
-		t.Fatalf("DepositItems must not be called for a non-self recipient, got %+v", client.depositCalls)
+	// A gift is never sent from the hold: deposit first, then source=storage.
+	if len(client.depositCalls) != 1 {
+		t.Fatalf("want one deposit before the storage gift, got %+v", client.depositCalls)
+	}
+	for _, g := range client.giftCalls {
+		if g["source"] != "storage" {
+			t.Fatalf("gift %v: want source=storage", g)
+		}
 	}
 }
 
@@ -612,8 +624,12 @@ func TestDeliverCapsDeliveryWhenCargoPreloaded(t *testing.T) {
 				if got := client.giftCalls[0]["quantity"]; got != float64(5) {
 					t.Fatalf("gift quantity = %v, want 5 (over-delivery: full pre-loaded cargo was sent instead of qty)", got)
 				}
-				if len(client.depositCalls) != 0 {
-					t.Fatalf("DepositItems must not be called for a non-self recipient, got %+v", client.depositCalls)
+				// Deposit exactly qty, then gift it source=storage (never from the hold).
+				if len(client.depositCalls) != 1 || client.depositCalls[0].quantity != 5 {
+					t.Fatalf("want one deposit of 5 before the storage gift, got %+v", client.depositCalls)
+				}
+				if client.giftCalls[0]["source"] != "storage" {
+					t.Fatalf("gift %v: want source=storage", client.giftCalls[0])
 				}
 			} else {
 				if len(client.depositCalls) != 1 {
@@ -1037,5 +1053,87 @@ func TestDeliverFullHoldOfItemDeliversBeforeWithdrawing(t *testing.T) {
 	}
 	if first != "faction_deposit:raw_ore:100" {
 		t.Fatalf("first transfer = %q, want the 100 aboard deposited at TO before any withdraw (calls %v)", first, client.calls)
+	}
+}
+
+// WithdrawItemsPayload models withdraw_items source=faction target=self: the
+// faction lockbox moves straight into personal storage, no cargo involved.
+func (f *deliverFakeClient) WithdrawItemsPayload(_ context.Context, payload map[string]any) error {
+	f.calls = append(f.calls, fmt.Sprintf("withdraw_payload:%v", payload))
+	itemID, _ := payload["item_id"].(string)
+	qty, _ := payload["quantity"].(float64)
+	if payload["source"] != "faction" || payload["target"] != "self" {
+		return fmt.Errorf("fake: unsupported withdraw_items payload %v", payload)
+	}
+	if qty > f.factionStock[itemID] {
+		return fmt.Errorf("insufficient_storage: Storage only has %.0f x %s", f.factionStock[itemID], itemID)
+	}
+	f.factionStock[itemID] -= qty
+	if f.storageStock == nil {
+		f.storageStock = map[string]float64{}
+	}
+	f.storageStock[itemID] += qty
+	return nil
+}
+
+// TestDeliverSameStationFactionGiftIsStorageOnly: an officer gifting faction
+// stock to an agent at the same station moves it storage-to-storage in one
+// pass (operator 12-12: NEVER gift from the cargo hold) — no cargo withdraw,
+// however small the hold.
+func TestDeliverSameStationFactionGiftIsStorageOnly(t *testing.T) {
+	kb := newDeliverTestKB(t)
+	agentsDir := t.TempDir()
+	writeDeliverCreds(t, agentsDir, "trucker-117", "u_mother_trucker_117")
+	client := &deliverFakeClient{
+		fakeClient:   &fakeClient{state: &game.State{Ship: game.Ship{CargoCapacity: 150}}},
+		factionStock: map[string]float64{"steel_plate": 5000},
+	}
+	d := NewWorkerDispatch(client, kb, nil, io.Discard)
+	d.AgentID = "craftsman-10"
+	d.AgentsDir = agentsDir
+
+	if err := d.Deliver(context.Background(), "steel_plate", 1460, "faction:from_base", "from_base", "trucker-117"); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	for _, c := range client.calls {
+		if strings.HasPrefix(c, "faction_withdraw:") || strings.HasPrefix(c, "withdraw:") {
+			t.Fatalf("same-station gift must not withdraw into cargo: calls %v", client.calls)
+		}
+	}
+	if len(client.giftCalls) != 1 {
+		t.Fatalf("gift calls = %d, want 1 (%v)", len(client.giftCalls), client.calls)
+	}
+	g := client.giftCalls[0]
+	if g["source"] != "storage" || g["quantity"] != float64(1460) || g["recipient"] != "u_mother_trucker_117" {
+		t.Fatalf("gift payload = %v, want storage gift of 1460 to u_mother_trucker_117", g)
+	}
+	if client.factionStock["steel_plate"] != 3540 {
+		t.Fatalf("faction stock left = %v, want 3540", client.factionStock["steel_plate"])
+	}
+}
+
+// TestDeliverGiftAtDestinationIsStorageGift: goods carried to another station
+// are deposited into the sender's storage there and gifted source=storage,
+// never straight out of the hold.
+func TestDeliverGiftAtDestinationIsStorageGift(t *testing.T) {
+	kb := newDeliverTestKB(t)
+	agentsDir := t.TempDir()
+	writeDeliverCreds(t, agentsDir, "craftsman-3", "Artisan 'Ace' Anderson")
+	client := &deliverFakeClient{
+		fakeClient:   &fakeClient{state: &game.State{Ship: game.Ship{CargoCapacity: 100}}},
+		storageStock: map[string]float64{"pressure_seal": 10},
+	}
+	d := NewWorkerDispatch(client, kb, nil, io.Discard)
+	d.AgentID = "craftsman-2"
+	d.AgentsDir = agentsDir
+
+	if err := d.Deliver(context.Background(), "pressure_seal", 5, "from_base", "to_base", "craftsman-3"); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if len(client.depositCalls) != 1 || client.depositCalls[0].quantity != 5 {
+		t.Fatalf("deposit calls = %+v, want one deposit of 5 before the gift", client.depositCalls)
+	}
+	if len(client.giftCalls) != 1 || client.giftCalls[0]["source"] != "storage" {
+		t.Fatalf("gift calls = %+v, want one source=storage gift", client.giftCalls)
 	}
 }

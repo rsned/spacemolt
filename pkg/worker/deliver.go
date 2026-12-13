@@ -210,6 +210,12 @@ func (d *WorkerDispatch) Deliver(ctx context.Context, itemID string, qty int, fr
 		return fmt.Errorf("deliver: resolve destination %q: %w", to, err)
 	}
 
+	// Same station, gift to another agent: storage-to-storage in one pass,
+	// never through the hold (operator 12-12: NEVER send_gift from cargo).
+	if from != "" && fromPOI == toPOI && username != "" {
+		return d.deliverStorageGift(ctx, itemID, qty, fromSys, fromPOI, from, fromFaction, recipient, username)
+	}
+
 	remaining := qty
 	for remaining > 0 {
 		carrying := cargoCount(d.Client.GetState(), itemID)
@@ -275,6 +281,46 @@ func (d *WorkerDispatch) Deliver(ctx context.Context, itemID string, qty int, fr
 			fmt.Fprintf(d.Out, "deliver: %s short — delivered %d of %d, source exhausted\n", itemID, qty-remaining, qty) //nolint:errcheck
 			return nil
 		}
+	}
+	return nil
+}
+
+// deliverStorageGift gifts qty of itemID to username at the station it is
+// already stored in, without touching cargo: faction stock first moves
+// lockbox -> personal storage (withdraw_items source=faction target=self),
+// then one send_gift source=storage. Either call is size- and hold-free, so a
+// 150-slot officer moves thousands in two calls instead of a withdraw/gift
+// pass per hold-load. A source short of qty gifts what it holds.
+func (d *WorkerDispatch) deliverStorageGift(ctx context.Context, itemID string, qty int, system, poi, baseLabel string, fromFaction bool, recipient, username string) error {
+	if err := d.autopilotAndDock(ctx, system, poi); err != nil {
+		return fmt.Errorf("deliver: travel to source %q: %w", baseLabel, err)
+	}
+	give := qty
+	if fromFaction {
+		move := func(n int) error {
+			return d.Client.WithdrawItemsPayload(ctx, map[string]any{
+				"item_id": itemID, "quantity": float64(n), "source": "faction", "target": "self",
+			})
+		}
+		werr := move(give)
+		if have, ok := storageOnlyHas(werr); ok && have > 0 && have < give {
+			fmt.Fprintf(d.Out, "deliver: faction storage at %s holds %d of %d %s — gifting that\n", baseLabel, have, give, itemID) //nolint:errcheck
+			give = have
+			werr = move(give)
+		}
+		if werr != nil {
+			return fmt.Errorf("deliver: move %d %s from faction storage at %s: %w", give, itemID, baseLabel, werr)
+		}
+		// The faction move is tick-deferred; gift once it has landed.
+		settle(ctx, game.SleepTick)
+	}
+	if err := d.Client.SendGift(ctx, map[string]any{
+		"recipient": username, "item_id": itemID, "quantity": float64(give), "source": "storage",
+	}); err != nil {
+		return fmt.Errorf("deliver: storage gift %d %s to %s at %s: %w", give, itemID, recipient, baseLabel, err)
+	}
+	if give < qty {
+		fmt.Fprintf(d.Out, "deliver: %s short — gifted %d of %d, source exhausted\n", itemID, give, qty) //nolint:errcheck
 	}
 	return nil
 }
@@ -401,10 +447,16 @@ func giftOrDeposit(ctx context.Context, d *WorkerDispatch, itemID string, qty in
 			return fmt.Errorf("deposit %s: %w", itemID, err)
 		}
 	default:
+		// Never gift out of the hold (operator 12-12): deposit into own
+		// storage here, then gift storage-to-storage.
+		if err := d.Client.DepositItems(ctx, itemID, float64(qty)); err != nil {
+			return fmt.Errorf("deposit %s before gift: %w", itemID, err)
+		}
 		if err := d.Client.SendGift(ctx, map[string]any{
 			"recipient": username,
 			"item_id":   itemID,
 			"quantity":  float64(qty),
+			"source":    "storage",
 		}); err != nil {
 			return fmt.Errorf("gift %s to %s: %w", itemID, recipient, err)
 		}

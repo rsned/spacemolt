@@ -176,7 +176,13 @@ func TestDeliverTourFromStorageGiftsInPlace(t *testing.T) {
 	if got != "bot-a-name:advanced_drone_bay bot-a-name:mining_drone" {
 		t.Fatalf("got %s", got)
 	}
-	if strings.Count(strings.Join(f.client.calls, " "), "withdraw:") != 2 {
-		t.Fatalf("parts must come from storage: %v", f.client.calls)
+	// Same station: storage-to-storage, never through the hold (operator 12-12).
+	if strings.Contains(strings.Join(f.client.calls, " "), "withdraw:") {
+		t.Fatalf("parts must be gifted from storage, not withdrawn into cargo: %v", f.client.calls)
+	}
+	for _, g := range f.client.giftCalls {
+		if g["source"] != "storage" {
+			t.Fatalf("gift %v: want source=storage", g)
+		}
 	}
 }

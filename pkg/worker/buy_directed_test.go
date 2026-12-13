@@ -111,8 +111,14 @@ func TestBuyDirectedBuysAndGifts(t *testing.T) {
 	if got["item_id"] != "pressure_seal" || got["quantity"] != float64(5) || got["recipient"] != "Artisan 'Ace' Anderson" {
 		t.Fatalf("SendGift payload = %+v, want item_id=pressure_seal quantity=5 recipient=Artisan 'Ace' Anderson", got)
 	}
-	if len(client.depositCalls) != 0 {
-		t.Fatalf("DepositItems must not be called for a non-self recipient, got %+v", client.depositCalls)
+	// A gift is never sent from the hold: deposit first, then source=storage.
+	if len(client.depositCalls) != 1 {
+		t.Fatalf("want one deposit before the storage gift, got %+v", client.depositCalls)
+	}
+	for _, g := range client.giftCalls {
+		if g["source"] != "storage" {
+			t.Fatalf("gift %v: want source=storage", g)
+		}
 	}
 }
 
