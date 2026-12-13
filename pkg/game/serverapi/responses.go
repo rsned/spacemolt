@@ -1230,6 +1230,7 @@ type FactionOwnedFacilityEntry struct {
 	MissedRentCycles   int  `json:"missed_rent_cycles,omitempty"`
 	Damaged            bool `json:"damaged,omitempty"`
 	UnderConstruction  bool `json:"under_construction,omitempty"`
+	TicksUntilComplete int  `json:"ticks_until_complete,omitempty"`
 	Dismantling        bool `json:"dismantling,omitempty"`
 	PowerThrottled     bool `json:"power_throttled,omitempty"`
 	RepairCompleteTick int  `json:"repair_complete_tick,omitempty"`

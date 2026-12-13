@@ -8,6 +8,7 @@ type facilityHealth struct {
 	Damaged            bool  `json:"damaged"`
 	RepairCompleteTick int64 `json:"repair_complete_tick"`
 	UnderConstruction  bool  `json:"under_construction"`
+	TicksUntilComplete int64 `json:"ticks_until_complete"`
 	Dismantling        bool  `json:"dismantling"`
 	PowerThrottled     bool  `json:"power_throttled"`
 	MissedRentCycles   int   `json:"missed_rent_cycles"`
@@ -20,6 +21,9 @@ func (h facilityHealth) statusOr(healthy string) string {
 	switch {
 	case h.UnderConstruction:
 		status = "building"
+		if h.TicksUntilComplete > 0 {
+			status = fmt.Sprintf("building, %d ticks left", h.TicksUntilComplete)
+		}
 	case h.Dismantling:
 		status = "dismantling"
 	case h.Damaged:

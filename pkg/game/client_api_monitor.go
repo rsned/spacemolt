@@ -620,6 +620,17 @@ var eventExpectedFields = map[string]map[string]bool{
 		"killer":      true,
 		"system_id":   true,
 		"system_name": true,
+		// Drone kills (12-12): reward, the drones' owner, and the wreck.
+		"combat_xp":         true,
+		"credits_earned":    true,
+		"operator_id":       true,
+		"wreck_id":          true,
+		"wreck_has_cargo":   true,
+		"wreck_has_modules": true,
+		"wreck_poi_id":      true,
+		"wreck_poi_name":    true,
+		"wreck_system_id":   true,
+		"wreck_system_name": true,
 	},
 	protocol.TypeCombatUpdate: {
 		"damage":      true,

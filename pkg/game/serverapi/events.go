@@ -387,6 +387,11 @@ type PirateDestroyed struct {
 	WreckPOIName    string `json:"wreck_poi_name,omitempty"`
 	WreckHasCargo   bool   `json:"wreck_has_cargo,omitempty"`
 	WreckHasModules bool   `json:"wreck_has_modules,omitempty"`
+	// Drone/defense kills (seen 12-12 at Stairway To Heaven): the kill's
+	// reward and the player whose drones scored it.
+	CombatXP      float64 `json:"combat_xp,omitempty"`
+	CreditsEarned int     `json:"credits_earned,omitempty"`
+	OperatorID    string  `json:"operator_id,omitempty"`
 }
 
 // PirateSpawn is sent when a pirate NPC respawns at your current POI.

@@ -2413,6 +2413,7 @@ func factionOwnedStatus(f serverapi.FactionOwnedFacilityEntry) string {
 		Damaged:            f.Damaged,
 		RepairCompleteTick: int64(f.RepairCompleteTick),
 		UnderConstruction:  f.UnderConstruction,
+		TicksUntilComplete: int64(f.TicksUntilComplete),
 		Dismantling:        f.Dismantling,
 		PowerThrottled:     f.PowerThrottled,
 		MissedRentCycles:   f.MissedRentCycles,

@@ -87,3 +87,22 @@ func TestFormatFacilityList_FactionProductionShowsDamage(t *testing.T) {
 		t.Fatalf("a damaged production line must say so:\n%s", got)
 	}
 }
+
+// A facility under construction shows how many ticks are left (operator 12-12:
+// the shield projector read just "building").
+func TestFacilityBuildingShowsTicksLeft(t *testing.T) {
+	owned := formatFacilityOwned([]byte(`{"facilities":[{"facility_id":"f1","name":"Shield Projector","type":"shield_projector",
+	  "base_name":"Stairway","under_construction":true,"ticks_until_complete":196}]}`))
+	if !strings.Contains(owned, "building, 196 ticks left") {
+		t.Errorf("facility owned: want 'building, 196 ticks left' in:\n%s", owned)
+	}
+	list := formatFacilityList([]byte(`{"base_id":"st","faction_facilities":[{"facility_id":"452148991e42d2ea5c5c2f83cd555338",
+	  "name":"Shield Projector","type":"shield_projector","level":1,"maintenance_level":0,"maintenance_satisfied":false,
+	  "under_construction":true,"ticks_until_complete":196}]}`))
+	if !strings.Contains(list, "building, 196 ticks left") {
+		t.Errorf("facility list: want 'building, 196 ticks left' in:\n%s", list)
+	}
+	if got := (facilityHealth{UnderConstruction: true}).statusOr("active"); got != "building" {
+		t.Errorf("no tick count: got %q, want plain building", got)
+	}
+}
