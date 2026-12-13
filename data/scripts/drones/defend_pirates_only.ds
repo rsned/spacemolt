@@ -1,3 +1,5 @@
+// NOTE (operator 12-12): attacking pirates first costs pirate standing/reputation.
+// Prefer retaliate_only.ds, which only joins a pirate fight already running.
 // General pirate defense, no named target (operator 12-12, for craftsman-1's drones).
 // Holds the POI the drones are deployed at (no MOVE) and engages pirates only.
 // PIRATES ONLY: ATTACK "nearest" picks a non-allied PLAYER first, so it is issued

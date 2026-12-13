@@ -1,0 +1,25 @@
+// Retaliate only, pirates only (SpaceMolt admin guidance, 12-12).
+// A combat drone never joins a fight on its own: it enters a battle only through
+// its own ATTACK (or a REPAIR). This script never starts a fight: it waits until a
+// battle is running at its POI, then joins it against pirates.
+// Two admin-confirmed edges it guards against:
+//  - in_battle() is true for ANY battle at the drone's POI, not only ours, so a
+//    player-vs-player fight next to the drone must not trigger an ATTACK.
+//  - ATTACK "nearest" uses battle sides only for pilots already in the fight; an
+//    idle non-allied player at the POI is still a valid target and gets pulled in.
+// So it attacks only while pirate_nearby() and NOT enemy_nearby(): with no
+// non-allied player at the POI, the nearest target can only be a pirate.
+// With a player present it holds (STANCE "fire" keeps any target it already has).
+IF in_battle()
+  IF hull_pct() < 30
+    RETREAT
+  ELSE IF enemy_nearby()
+    STANCE "fire"
+  ELSE IF pirate_nearby()
+    ATTACK "nearest"
+  ELSE
+    STANCE "fire"
+  END
+ELSE
+  WAIT
+END
