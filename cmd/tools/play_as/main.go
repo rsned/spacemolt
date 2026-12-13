@@ -10206,10 +10206,10 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 			arg := parts[i]
 			if key, ok := strings.CutPrefix(arg, "--"); ok {
 				if k, v, ok2 := strings.Cut(key, "="); ok2 {
-					args[k] = v
+					args[k] = passthroughValue(v)
 				} else if i+1 < len(parts) {
 					i++
-					args[key] = parts[i]
+					args[key] = passthroughValue(parts[i])
 				}
 			} else {
 				positional++

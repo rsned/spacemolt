@@ -1550,6 +1550,11 @@ type HelpResponse struct {
 	Commands    []GameCommand   `json:"commands"`
 	Topic       string          `json:"topic,omitempty"`
 	Description string          `json:"description,omitempty"`
+	// v0.781.0: an action-dispatched command's help (e.g. treaty action=help)
+	// names the command, lists its actions, and adds notes. Absent from the spec.
+	Command string          `json:"command,omitempty"`
+	Actions json.RawMessage `json:"actions,omitempty"`
+	Notes   []string        `json:"notes,omitempty"`
 }
 
 // GetGuideResponse wraps the response from get_guide command.

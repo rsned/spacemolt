@@ -231,5 +231,14 @@ func parseValue(s string) any {
 		return f
 	}
 
+	// JSON array or object (e.g. treaty clauses). Only a value that parses in
+	// full is decoded; anything else stays a string.
+	if strings.HasPrefix(s, "[") || strings.HasPrefix(s, "{") {
+		var v any
+		if err := json.Unmarshal([]byte(s), &v); err == nil {
+			return v
+		}
+	}
+
 	return s
 }
