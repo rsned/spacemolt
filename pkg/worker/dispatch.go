@@ -347,7 +347,7 @@ var supported = map[string]bool{
 	// schedule seed is recognised and skipped instead of falling through to the
 	// unknown-command error on every cycle, forever. See its case in Run.
 	"get_system_agents": true, "get_nearby": true,
-	"release": true, "release_at": true, "faction_accept_invite": true, "switch_hull": true,
+	"release": true, "release_at": true, "faction_accept_invite": true, "switch_hull": true, "buy_listed_ship": true, "refit_mining": true,
 }
 
 // Supports reports whether cmd is in the curated worker vocabulary.
@@ -471,6 +471,20 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 			fmt.Fprintf(d.Out, "faction_deposit_all: moved %d item type(s) to faction storage\n", n) //nolint:errcheck
 		}
 		return err
+	case "refit_mining":
+		if len(args) < 1 {
+			return fmt.Errorf("refit_mining: want CLASS (the hull to fit, e.g. archimedes), got %v", args)
+		}
+		return d.RefitMining(ctx, args[0])
+	case "buy_listed_ship":
+		if len(args) < 2 {
+			return fmt.Errorf("buy_listed_ship: want CLASS MAX_PRICE, got %v", args)
+		}
+		maxPrice, err := strconv.ParseFloat(args[1], 64)
+		if err != nil || maxPrice <= 0 {
+			return fmt.Errorf("buy_listed_ship: want CLASS MAX_PRICE, got %v", args)
+		}
+		return d.BuyListedShip(ctx, args[0], maxPrice)
 	case "switch_hull":
 		if len(args) < 1 {
 			return fmt.Errorf("switch_hull: want CLASS, got %v", args)
