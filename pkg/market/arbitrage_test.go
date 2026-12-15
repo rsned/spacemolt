@@ -770,3 +770,28 @@ func TestScanArbitragePricesAgainstBookDepth(t *testing.T) {
 		t.Errorf("sell_price = %v, want the 200 blended VWAP of the 250/150 rungs, not the 250 top", sellPrice)
 	}
 }
+
+// LastBuyCost is the hauler's cost basis for goods still aboard: the buy price
+// of its most recently claimed opportunity for that item.
+func TestLastBuyCost(t *testing.T) {
+	c := openArbDB(t)
+	ctx := context.Background()
+	if _, ok, err := c.LastBuyCost(ctx, "agent1", "iron_ore"); err != nil || ok {
+		t.Fatalf("no claims: ok=%v err=%v, want false", ok, err)
+	}
+	insertRawOpp(t, c, "available") // id=1, buy_price 1
+	insertRawOpp(t, c, "available") // id=2
+	if _, err := c.db.Exec(`UPDATE arbitrage_opportunities SET buy_price=40, status='completed', claimed_by='agent1', claimed_at='2026-12-01T00:00:00Z' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.Exec(`UPDATE arbitrage_opportunities SET buy_price=55, status='claimed', claimed_by='agent1', claimed_at='2026-12-02T00:00:00Z' WHERE id=2`); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := c.LastBuyCost(ctx, "agent1", "iron_ore")
+	if err != nil || !ok || got != 55 {
+		t.Fatalf("LastBuyCost = %v ok=%v err=%v, want 55", got, ok, err)
+	}
+	if _, ok, _ := c.LastBuyCost(ctx, "agent2", "iron_ore"); ok {
+		t.Fatal("another agent's claim is not this agent's cost")
+	}
+}

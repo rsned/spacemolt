@@ -591,3 +591,36 @@ func TestCreditThresholdFor(t *testing.T) {
 		t.Fatal("assist must file below its floor; others below the standard threshold")
 	}
 }
+
+// Haul top-ups paused (operator 12-15): while the pause file exists a hauler's
+// capital request ("haul: broke ...") stays pending, unpaid; a hauler's fuel
+// request and everyone else's are still paid. Removing the file pays it.
+func TestPay_PauseHaulersSkipsCapitalRequests(t *testing.T) {
+	e := newPayEnv(t)
+	e.d.PauseHaulersPath = filepath.Join(e.dir, "pause-haulers")
+	if err := os.WriteFile(e.d.PauseHaulersPath, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file := func(id, role, reason string) {
+		t.Helper()
+		if _, err := e.d.Queue.File(creditreq.Record{AgentID: id, Role: role, Reason: reason, RequestedAt: payNow.Add(-time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file("a", "hauler", "haul: broke (727 credits), cannot fund a buy")
+	file("b", "hauler", "no_fuel_source: No fuel cells in cargo and insufficient credits")
+	file("c", "miner", "no_fuel_source: No fuel cells in cargo")
+	paid, held, err := PayCreditRequests(t.Context(), e.d)
+	if err != nil || paid != 2 || held != 0 {
+		t.Fatalf("paid=%d held=%d err=%v", paid, held, err)
+	}
+	if r, ok := e.record(t, "a"); !ok || r.Status != creditreq.StatusPending {
+		t.Fatalf("hauler capital request = %+v ok=%v, want pending", r, ok)
+	}
+	if err = os.Remove(e.d.PauseHaulersPath); err != nil {
+		t.Fatal(err)
+	}
+	if paid, _, err = PayCreditRequests(t.Context(), e.d); err != nil || paid != 1 {
+		t.Fatalf("after unpause paid=%d err=%v", paid, err)
+	}
+}

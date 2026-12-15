@@ -294,6 +294,31 @@ func dropStrongholdPrices(prices []market.BestPrice, strongholds map[string]bool
 // that were dropped (for logging). An empty stronghold set is a no-op. Both legs are
 // checked: a hauler must travel to the buy system to load and the sell system to
 // unload, so either being a stronghold is fatal.
+// dropContrabandOpps removes opportunities for contraband items (KB category
+// "contraband"), returning the survivors and the distinct items dropped. It is
+// applied only to haulers without smuggling clearance: customs fines and
+// seizures, plus markets that refuse the goods, made those runs pure loss
+// (trader-5, 0.42M in the week to 2026-12-15). An item the KB does not know is
+// kept, as contrabandAboard does.
+func dropContrabandOpps(ctx context.Context, kb knowledge.Base, opps []market.ArbitrageOpportunity) (kept []market.ArbitrageOpportunity, dropped []string) {
+	verdict := map[string]bool{}
+	for _, o := range opps {
+		bad, seen := verdict[o.ItemID]
+		if !seen {
+			it, err := kb.GetItem(ctx, o.ItemID)
+			bad = err == nil && it != nil && it.Category == "contraband"
+			verdict[o.ItemID] = bad
+			if bad {
+				dropped = append(dropped, o.ItemID)
+			}
+		}
+		if !bad {
+			kept = append(kept, o)
+		}
+	}
+	return kept, dropped
+}
+
 func dropStrongholdOpps(opps []market.ArbitrageOpportunity, strongholds map[string]bool) (kept []market.ArbitrageOpportunity, dropped []string) {
 	if len(strongholds) == 0 {
 		return opps, nil
@@ -554,6 +579,7 @@ type OpportunityStore interface {
 	GetStationOrders(ctx context.Context, stationID, itemID string) ([]market.Order, error)
 	FindBestPrices(ctx context.Context, itemID, side string, limit int) ([]market.BestPrice, error)
 	RecordHaulResult(ctx context.Context, r market.HaulResult) error
+	LastBuyCost(ctx context.Context, agentID, itemID string) (float64, bool, error)
 }
 
 // loadAvailable returns available opportunities, running one ScanArbitrage to
@@ -1001,6 +1027,18 @@ func Haul(ctx context.Context, deps HaulDeps) error {
 		return nil
 	}
 
+	if !smugglingUnlocked(deps.Client.GetState()) {
+		var droppedContraband []string
+		opps, droppedContraband = dropContrabandOpps(ctx, deps.KB, opps)
+		if len(droppedContraband) > 0 {
+			fmt.Fprintf(out, "haul: no smuggling clearance; skipped contraband %s\n", strings.Join(droppedContraband, ", ")) //nolint:errcheck
+		}
+		if len(opps) == 0 {
+			fmt.Fprintln(out, "haul: only contraband opportunities available; idling") //nolint:errcheck
+			return nil
+		}
+	}
+
 	ranked := RankHaulOpportunities(opps, current, nameToID, graph, maxJumps, fuelPerJump, priceOf)
 	if len(ranked) == 0 {
 		fmt.Fprintf(out, "haul: no opportunities within %d jumps; idling\n", maxJumps) //nolint:errcheck
@@ -1357,7 +1395,16 @@ func runClaimedHaul(ctx context.Context, deps HaulDeps, out io.Writer, opp marke
 	// leg and go straight to delivery, instead of buying a second load.
 	if aboard := cargoQty(deps.Client.GetState(), opp.ItemID); aboard > 0 {
 		fmt.Fprintf(out, "haul: opp %d %s: resuming with %.0f aboard -> sell @%s\n", opp.ID, opp.ItemID, aboard, opp.ToStationName) //nolint:errcheck
-		return haulSellLeg(ctx, deps, out, opp, sellSys, nil, bookClaimID)
+		if m == nil {
+			// The buy leg ran in an earlier pass and was not measured, but the
+			// sale still has to be recorded, loss or not: cost basis is the
+			// opportunity's buy price, the sell price comes from the real fill.
+			m = &haulMetrics{buyPrice: opp.BuyPrice, sellPrice: opp.SellPrice, qty: aboard}
+			if t, err := time.Parse(time.RFC3339, opp.ClaimedAt); err == nil {
+				m.claimedAt = t
+			}
+		}
+		return haulSellLeg(ctx, deps, out, opp, sellSys, m, bookClaimID)
 	}
 
 	fmt.Fprintf(out, "haul: opp %d %s: buy %.0f @%s -> sell @%s\n", opp.ID, opp.ItemID, opp.Quantity, opp.FromStationName, opp.ToStationName) //nolint:errcheck
@@ -1557,14 +1604,31 @@ func haulSellLeg(ctx context.Context, deps HaulDeps, out io.Writer, opp market.A
 	if unitBuy <= 0 {
 		unitBuy = opp.SellPrice
 	}
-	if orders, oerr := deps.Market.GetStationOrders(ctx, opp.ToStationID, opp.ItemID); oerr != nil {
-		fmt.Fprintf(out, "haul: opp %d demand check failed (%v); selling normally\n", opp.ID, oerr) //nolint:errcheck
-	} else if haulDestCaptured(ctx, deps, opp.ToStationID, orders) && arrivalDecision(orders, held, unitBuy*held, watchdogConfig{}) == postCostOrder {
-		fmt.Fprintf(out, "haul: opp %d demand too thin at %s; listing %.0f %s @cost %.0f\n", opp.ID, opp.ToStationID, held, opp.ItemID, unitBuy) //nolint:errcheck
+	// Sell only what the destination's bids at or above the floor absorb, read
+	// from a fresh capture. The old check summed the whole ladder from the last
+	// capture (often hours old) and then sold the entire hold, so once real
+	// bids had been taken the tail filled at 1-2 cr: silicon_ore 13,356 u for
+	// 49k, reinforced_frame 1,095 u for 43k in the 28 days to 2026-12-15. What
+	// the floor cannot place stays aboard and leaves by the leftover path.
+	if deps.RecaptureBuyMarket != nil {
+		if rerr := deps.RecaptureBuyMarket(ctx); rerr != nil {
+			fmt.Fprintf(out, "haul: opp %d destination recapture failed (%v); using last capture\n", opp.ID, rerr) //nolint:errcheck
+		}
+	}
+	floor := unitBuy * haulLiquidateFloor
+	sellQty := min(held, bidDepthAtOrAbove(ctx, deps.Market, opp.ToStationID, opp.ItemID, floor))
+	if sellQty < 1 {
+		fmt.Fprintf(out, "haul: opp %d no bid at or above %.0f (cost %.0f) at %s; listing %.0f %s @cost\n", opp.ID, floor, unitBuy, opp.ToStationID, held, opp.ItemID) //nolint:errcheck
 		return haulPostCostOrder(ctx, deps, out, opp, held, unitBuy, bookClaimID)
 	}
+	if sellQty < held {
+		fmt.Fprintf(out, "haul: opp %d selling %.0f of %.0f %s (bids >= %.0f); keeping the rest\n", opp.ID, sellQty, held, opp.ItemID, floor) //nolint:errcheck
+	}
 
-	if err := deps.Client.Sell(ctx, opp.ItemID, held); err != nil {
+	if c, ok := deps.Client.(interface{ ClearRawJSON(string) }); ok {
+		c.ClearRawJSON("sell")
+	}
+	if err := deps.Client.Sell(ctx, opp.ItemID, sellQty); err != nil {
 		if haulGoodsGone(err) {
 			haulCompleteVanished(ctx, deps, out, opp, bookClaimID, err)
 			return nil
@@ -1593,8 +1657,12 @@ func haulSellLeg(ctx context.Context, deps HaulDeps, out io.Writer, opp market.A
 			fmt.Fprintf(out, "haul: opp %d complete book claim failed: %v\n", opp.ID, err) //nolint:errcheck
 		}
 	}
-	recordHaulResult(ctx, deps, out, opp, held, m)
-	fmt.Fprintf(out, "haul: opp %d complete (sold %.0f %s)\n", opp.ID, held, opp.ItemID) //nolint:errcheck
+	sold := sellQty
+	if q, _, ok := soldFill(deps.Client.GetRawJSON("sell")); ok {
+		sold = q
+	}
+	recordHaulResult(ctx, deps, out, opp, sold, m)
+	fmt.Fprintf(out, "haul: opp %d complete (sold %.0f of %.0f %s)\n", opp.ID, sold, held, opp.ItemID) //nolint:errcheck
 	nominateForUnlock(ctx, deps, out, sellSys, opp.ToStationID)
 	return nil
 }
@@ -1834,7 +1902,7 @@ func actualUnitPrice(raw []byte, totalKey, qtyKey string) (float64, bool) {
 		return 0, false
 	}
 	var resp map[string]any
-	if err := json.Unmarshal(raw, &resp); err != nil {
+	if err := json.Unmarshal(unwrapActionResult(raw), &resp); err != nil {
 		return 0, false
 	}
 	total, ok1 := resp[totalKey].(float64)
@@ -1852,7 +1920,7 @@ func soldFill(raw []byte) (qty, total float64, ok bool) {
 		return 0, 0, false
 	}
 	var resp map[string]any
-	if err := json.Unmarshal(raw, &resp); err != nil {
+	if err := json.Unmarshal(unwrapActionResult(raw), &resp); err != nil {
 		return 0, 0, false
 	}
 	qty, _ = resp["quantity_sold"].(float64)
@@ -1963,14 +2031,27 @@ func liquidateCargo(ctx context.Context, deps HaulDeps, out io.Writer) bool {
 			fmt.Fprintf(out, "haul: liquidate price check %s failed: %v\n", item.ItemID, err) //nolint:errcheck
 			continue
 		}
-		// Sell into a buyer at the current station (a ready market).
+		// Sell into a buyer at the current station (a ready market), but only
+		// what the bids at or above the floor absorb: a spot sell walks the bid
+		// ladder, and the tail filled at 1-2 cr (-4.9M in the week to 12-15).
 		if here := stationPrice(prices, station); here != nil && here.HasBuy {
+			basis, known, err := deps.Market.LastBuyCost(ctx, deps.AgentID, item.ItemID)
+			if err != nil || !known || basis <= 0 {
+				fmt.Fprintf(out, "haul: no cost basis for %.0f %s; carrying it for %s\n", item.Quantity, item.ItemID, haulDumpSystem) //nolint:errcheck
+				continue
+			}
+			floor := basis * haulLiquidateFloor
+			sellQty := min(item.Quantity, bidDepthAtOrAbove(ctx, deps.Market, station, item.ItemID, floor))
+			if sellQty < 1 {
+				fmt.Fprintf(out, "haul: no bid for %s at or above %.0f (cost %.0f) here; carrying it for %s\n", item.ItemID, floor, basis, haulDumpSystem) //nolint:errcheck
+				continue
+			}
 			// Clear the slot first so an earlier sale's reply cannot pass for this one.
 			if c, ok := deps.Client.(interface{ ClearRawJSON(string) }); ok {
 				c.ClearRawJSON("sell")
 			}
-			if err := deps.Client.Sell(ctx, item.ItemID, item.Quantity); err != nil {
-				fmt.Fprintf(out, "haul: liquidate sell %.0f %s failed: %v\n", item.Quantity, item.ItemID, err) //nolint:errcheck
+			if err := deps.Client.Sell(ctx, item.ItemID, sellQty); err != nil {
+				fmt.Fprintf(out, "haul: liquidate sell %.0f %s failed: %v\n", sellQty, item.ItemID, err) //nolint:errcheck
 				continue
 			}
 			// An accepted sell can fill nothing (live 2026-12-04: one real fill in
@@ -1978,10 +2059,18 @@ func liquidateCargo(ctx context.Context, deps HaulDeps, out io.Writer) bool {
 			// pass repeats forever with the cargo still aboard.
 			qty, total, ok := soldFill(deps.Client.GetRawJSON("sell"))
 			if !ok {
-				fmt.Fprintf(out, "haul: liquidate sell %.0f %s filled nothing (bid @%.0f gone); carrying it for %s\n", item.Quantity, item.ItemID, here.BestBid, haulDumpSystem) //nolint:errcheck
+				fmt.Fprintf(out, "haul: liquidate sell %.0f %s filled nothing (bid @%.0f gone); carrying it for %s\n", sellQty, item.ItemID, here.BestBid, haulDumpSystem) //nolint:errcheck
 				continue
 			}
-			fmt.Fprintf(out, "haul: liquidated %.0f %s into local buy order for %.0f cr\n", qty, item.ItemID, total) //nolint:errcheck
+			fmt.Fprintf(out, "haul: liquidated %.0f %s into local buy order for %.0f cr (cost %.0f/u)\n", qty, item.ItemID, total, basis) //nolint:errcheck
+			now := haulNow(deps).UTC().Format(time.RFC3339)
+			if err := deps.Market.RecordHaulResult(ctx, market.HaulResult{
+				AgentID: deps.AgentID, ItemID: item.ItemID, Qty: qty,
+				BuyPricePaid: basis, SellPriceGot: total / qty, RealizedProfit: total - basis*qty,
+				SoldAt: now,
+			}); err != nil {
+				fmt.Fprintf(out, "haul: record liquidation %s: %v\n", item.ItemID, err) //nolint:errcheck
+			}
 			acted = true
 			continue
 		}
@@ -1990,6 +2079,26 @@ func liquidateCargo(ctx context.Context, deps HaulDeps, out io.Writer) bool {
 		fmt.Fprintf(out, "haul: no buyer for %.0f %s here; carrying it for %s\n", item.Quantity, item.ItemID, haulDumpSystem) //nolint:errcheck
 	}
 	return acted
+}
+
+// haulLiquidateFloor is the lowest price, as a share of cost basis, a leftover
+// is spot-sold at: a small loss frees the hold, a dump at 1-2 cr does not.
+const haulLiquidateFloor = 0.9
+
+// bidDepthAtOrAbove sums the buy-order quantity for itemID at station priced at
+// or above floor, from the latest captured book. 0 when the book is unknown.
+func bidDepthAtOrAbove(ctx context.Context, store OpportunityStore, station, itemID string, floor float64) float64 {
+	orders, err := store.GetStationOrders(ctx, station, itemID)
+	if err != nil {
+		return 0
+	}
+	depth := 0.0
+	for _, o := range orders {
+		if o.Side == "buy" && o.PriceEach >= floor { // the query is already item-filtered
+			depth += o.Quantity
+		}
+	}
+	return depth
 }
 
 // cargoQty returns how many units of itemID are in the ship's cargo (0 if none).

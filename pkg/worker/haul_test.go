@@ -537,6 +537,13 @@ type fakeStore struct {
 	// reservation it grants.
 	consignAdmits []consignAdmit
 	consignUnits  float64
+	// lastBuyCost is the cost basis LastBuyCost reports per item.
+	lastBuyCost map[string]float64
+}
+
+func (f *fakeStore) LastBuyCost(_ context.Context, _, itemID string) (float64, bool, error) {
+	v, ok := f.lastBuyCost[itemID]
+	return v, ok, nil
 }
 
 type consignAdmit struct {
@@ -820,9 +827,10 @@ func TestHaulSellLegKeepsCargoOnEmptyButCapturedBook(t *testing.T) {
 	}
 }
 
-func TestHaulSellLegSellsWhenNoCaptureData(t *testing.T) {
-	// No item buyers AND no station data at all -> freshness rule -> sell normally; do not
-	// cost-order merely because we lack a recent capture.
+func TestHaulSellLegNoSpotSellWithoutBook(t *testing.T) {
+	// No bid book at all, even after the arrival recapture: never spot-sell
+	// blind. Selling the whole hold into an unseen ladder is how the tail of a
+	// load filled at 1-2 cr (2026-12-15); the cargo is listed at cost instead.
 	o := opp(7, "b", "a", 100)
 	fc := &fakeClient{state: &game.State{
 		System: game.SystemData{ID: "a", Name: "A"}, Fuel: 100, MaxFuel: 100,
@@ -834,11 +842,8 @@ func TestHaulSellLegSellsWhenNoCaptureData(t *testing.T) {
 	if err := haulSellLeg(context.Background(), deps, io.Discard, o, "a", m, 0); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(fc.calls, "sell:iron_ore") {
-		t.Fatalf("no capture data -> must sell normally, got %v", fc.calls)
-	}
-	if slices.ContainsFunc(fc.calls, func(c string) bool { return strings.HasPrefix(c, "sell_order:iron_ore") }) {
-		t.Fatalf("must not cost-order on mere absence of data, got %v", fc.calls)
+	if slices.Contains(fc.calls, "sell:iron_ore") {
+		t.Fatalf("no bid book -> must not spot-sell, got %v", fc.calls)
 	}
 }
 
@@ -1127,7 +1132,7 @@ func TestLiquidateCargo(t *testing.T) {
 	t.Run("sells into a local buy order", func(t *testing.T) {
 		fc := mkClient(game.CargoItem{ItemID: "iron_ore", Quantity: 10})
 		sold(fc, 10, 420)
-		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 42}}}
+		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 42}}, lastBuyCost: map[string]float64{"iron_ore": 40}, orders: []market.Order{{StationID: station, ItemID: "iron_ore", Side: "buy", PriceEach: 42, Quantity: 10}}}
 		if !liquidateCargo(context.Background(), HaulDeps{Client: fc, Market: f, Out: io.Discard}, io.Discard) {
 			t.Fatal("expected liquidation to act")
 		}
@@ -1140,7 +1145,7 @@ func TestLiquidateCargo(t *testing.T) {
 		fc := mkClient(game.CargoItem{ItemID: "iron_ore", Quantity: 10})
 		fc.state.Doc = true
 		sold(fc, 10, 420)
-		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 42}}}
+		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 42}}, lastBuyCost: map[string]float64{"iron_ore": 40}, orders: []market.Order{{StationID: station, ItemID: "iron_ore", Side: "buy", PriceEach: 42, Quantity: 10}}}
 		if !liquidateCargo(context.Background(), HaulDeps{Client: fc, Market: f, Out: io.Discard}, io.Discard) {
 			t.Fatal("expected liquidation to act when already docked")
 		}
@@ -1161,7 +1166,7 @@ func TestLiquidateCargo(t *testing.T) {
 		fc.state.Doc = true
 		sold(fc, 0, 0)
 		var out strings.Builder
-		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 169348}}}
+		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 169348}}, lastBuyCost: map[string]float64{"ghost_rounds": 150000}, orders: []market.Order{{StationID: station, ItemID: "ghost_rounds", Side: "buy", PriceEach: 169348, Quantity: 1}}}
 		if liquidateCargo(context.Background(), HaulDeps{Client: fc, Market: f, Out: io.Discard}, &out) {
 			t.Fatal("a sell that filled nothing must not count as liquidating")
 		}
@@ -1173,7 +1178,7 @@ func TestLiquidateCargo(t *testing.T) {
 	t.Run("sell with no reply does not count as acting", func(t *testing.T) {
 		fc := mkClient(game.CargoItem{ItemID: "ghost_rounds", Quantity: 1})
 		fc.state.Doc = true
-		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 169348}}}
+		f := &fakeStore{prices: []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 169348}}, lastBuyCost: map[string]float64{"ghost_rounds": 150000}, orders: []market.Order{{StationID: station, ItemID: "ghost_rounds", Side: "buy", PriceEach: 169348, Quantity: 1}}}
 		if liquidateCargo(context.Background(), HaulDeps{Client: fc, Market: f, Out: io.Discard}, io.Discard) {
 			t.Fatal("no sell reply is no evidence of a fill")
 		}
@@ -1239,7 +1244,7 @@ func TestRunClaimedHaulResumesWithGoodsAboard(t *testing.T) {
 		},
 		route: []game.RouteStep{{SystemID: "a", Name: "A"}}, // current only -> no jumps
 	}
-	f := &fakeStore{}
+	f := &fakeStore{orders: []market.Order{{Side: "buy", PriceEach: 10, Quantity: 100}}}
 	_, n2id := graphFor([]string{"a", "b"}, [2]string{"a", "b"})
 	if err := runClaimedHaul(context.Background(), HaulDeps{Client: fc, Market: f, AgentID: "t"}, io.Discard, o, n2id, nil, haulFuel{}, 0); err != nil {
 		t.Fatal(err)
@@ -1405,7 +1410,7 @@ func TestHaulSellLegRecordsResult(t *testing.T) {
 		},
 		route: []game.RouteStep{{SystemID: "a", Name: "A"}}, // current only -> autopilot no-op
 	}
-	f := &fakeStore{}
+	f := &fakeStore{orders: []market.Order{{Side: "buy", PriceEach: 130, Quantity: 100}}}
 	fixed := time.Date(2026, 6, 26, 12, 0, 0, 0, time.UTC)
 	m := &haulMetrics{
 		jumps: 3, buyPrice: 100, sellPrice: 130, qty: 10,
@@ -1454,7 +1459,7 @@ func TestHaulSellLegRecordsActualSellFill(t *testing.T) {
 		// Real fill: sold 31 @ 6060 = 187860, well below the quoted 7878.
 		raw: map[string][]byte{"sell": []byte(`{"action":"sell","quantity_sold":31,"total_earned":187860}`)},
 	}
-	f := &fakeStore{}
+	f := &fakeStore{orders: []market.Order{{Side: "buy", PriceEach: 6060, Quantity: 31}}}
 	fixed := time.Date(2026, 6, 27, 14, 43, 0, 0, time.UTC)
 	m := &haulMetrics{jumps: 1, buyPrice: 6330, sellPrice: 7878, qty: 31}
 	deps := HaulDeps{Client: fc, Market: f, AgentID: "salvager-6", Now: func() time.Time { return fixed }}
@@ -1881,4 +1886,172 @@ func TestHaulBrokeDockedIdlesAndRequestsCredits(t *testing.T) {
 	if len(fc.asked) != 1 {
 		t.Fatalf("credit requests = %v, want one", fc.asked)
 	}
+}
+
+// The live sell reply is the action_result wrapper {command,tick,result:{...}};
+// reading only the top level made every sale look like "filled nothing" and
+// every realized price fall back to the quote (12-15 haul-money report).
+func TestSellReplyParsersUnwrapActionResult(t *testing.T) {
+	raw := []byte(`{"command":"sell","tick":2671644,"result":{"quantity_sold":40,"total_earned":1200}}`)
+	qty, total, ok := soldFill(raw)
+	if !ok || qty != 40 || total != 1200 {
+		t.Fatalf("soldFill = %v %v %v, want 40 1200 true", qty, total, ok)
+	}
+	px, ok := actualUnitPrice(raw, "total_earned", "quantity_sold")
+	if !ok || px != 30 {
+		t.Fatalf("actualUnitPrice = %v %v, want 30 true", px, ok)
+	}
+	if _, _, ok := soldFill([]byte(`{"quantity_sold":5,"total_earned":50}`)); !ok {
+		t.Fatal("an unwrapped reply must still parse")
+	}
+}
+
+// Liquidation never sells below haulLiquidateFloor x cost basis: it sells only
+// what the bids at or above the floor absorb, carries goods with no known cost,
+// and records each sale (loss or not) in haul_results.
+func TestLiquidateCargoPriceFloor(t *testing.T) {
+	station := "stn-x"
+	book := []market.Order{
+		{StationID: station, ItemID: "tungsten_ore", Side: "buy", PriceEach: 50, Quantity: 30},
+		{StationID: station, ItemID: "tungsten_ore", Side: "buy", PriceEach: 46, Quantity: 20},
+		{StationID: station, ItemID: "tungsten_ore", Side: "buy", PriceEach: 2, Quantity: 5000},
+		{StationID: station, ItemID: "tungsten_ore", Side: "sell", PriceEach: 60, Quantity: 100},
+	}
+	mk := func() *fakeClient {
+		fc := &fakeClient{state: &game.State{CurrentPOI: station, Doc: true,
+			Ship: game.Ship{Cargo: []game.CargoItem{{ItemID: "tungsten_ore", Quantity: 950}}}}}
+		fc.raw = map[string][]byte{"sell": []byte(`{"command":"sell","result":{"quantity_sold":50,"total_earned":2420}}`)}
+		return fc
+	}
+	prices := []market.ItemStationPrice{{StationID: station, HasBuy: true, BestBid: 50}}
+
+	t.Run("sells only the depth at or above the floor and records it", func(t *testing.T) {
+		fc := mk()
+		f := &fakeStore{prices: prices, orders: book, lastBuyCost: map[string]float64{"tungsten_ore": 50}}
+		if !liquidateCargo(t.Context(), HaulDeps{Client: fc, Market: f, AgentID: "trucker-07", Out: io.Discard}, io.Discard) {
+			t.Fatal("expected a floor-limited sale")
+		}
+		if len(fc.sellQtys) != 1 || fc.sellQtys[0] != 50 {
+			t.Fatalf("sell quantities = %v, want [50] (bids >= 45 only)", fc.sellQtys)
+		}
+		if len(f.recorded) != 1 {
+			t.Fatalf("recorded = %d results, want 1", len(f.recorded))
+		}
+		r := f.recorded[0]
+		if r.AgentID != "trucker-07" || r.ItemID != "tungsten_ore" || r.Qty != 50 || r.BuyPricePaid != 50 || r.SellPriceGot != 48.4 || r.RealizedProfit != -80 {
+			t.Fatalf("recorded = %+v", r)
+		}
+	})
+
+	t.Run("no bid at or above the floor: carries it", func(t *testing.T) {
+		fc := mk()
+		f := &fakeStore{prices: prices, orders: book, lastBuyCost: map[string]float64{"tungsten_ore": 80}}
+		if liquidateCargo(t.Context(), HaulDeps{Client: fc, Market: f, Out: io.Discard}, io.Discard) {
+			t.Fatal("best bid 50 < floor 72: must not sell")
+		}
+		if len(fc.sellQtys) != 0 {
+			t.Fatalf("sold %v below the floor", fc.sellQtys)
+		}
+	})
+
+	t.Run("unknown cost basis: carries it", func(t *testing.T) {
+		fc := mk()
+		f := &fakeStore{prices: prices, orders: book}
+		if liquidateCargo(t.Context(), HaulDeps{Client: fc, Market: f, Out: io.Discard}, io.Discard) {
+			t.Fatal("no cost basis: must not spot-sell")
+		}
+		if len(fc.sellQtys) != 0 {
+			t.Fatalf("sold %v with no cost basis", fc.sellQtys)
+		}
+	})
+}
+
+// A resumed haul (worker restarted or a pass ended mid-run) used to record no
+// haul_results row, so most outcomes, and every loss among them, went unseen.
+// It now records with the opportunity's buy price as the cost basis.
+func TestRunClaimedHaulResumedRecordsResult(t *testing.T) {
+	o := opp(7, "b", "a", 100) // BuyPrice 5
+	fc := &fakeClient{
+		state: &game.State{
+			System: game.SystemData{ID: "a", Name: "A"}, Fuel: 100, MaxFuel: 100,
+			Ship: game.Ship{Cargo: []game.CargoItem{{ItemID: "iron_ore", Quantity: 10}}},
+		},
+		route: []game.RouteStep{{SystemID: "a", Name: "A"}},
+		raw:   map[string][]byte{"sell": []byte(`{"command":"sell","result":{"quantity_sold":10,"total_earned":60}}`)},
+	}
+	f := &fakeStore{orders: []market.Order{{Side: "buy", PriceEach: 6, Quantity: 10}}}
+	deps := HaulDeps{Client: fc, Market: f, AgentID: "trucker-07", Out: io.Discard}
+	if err := runClaimedHaul(t.Context(), deps, io.Discard, o, map[string]string{"b": "b", "a": "a"}, nil, haulFuel{}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.recorded) != 1 {
+		t.Fatalf("resumed haul recorded %d results, want 1", len(f.recorded))
+	}
+	if r := f.recorded[0]; r.Qty != 10 || r.BuyPricePaid != 5 || r.SellPriceGot != 6 || r.RealizedProfit != 10 {
+		t.Fatalf("recorded = %+v, want 10 @5 -> @6, +10", r)
+	}
+}
+
+// A hauler without smuggling clearance (the pirate unlock) never claims a
+// contraband opportunity: customs fines and seizures cost trader-5 0.42M in the
+// week to 12-15, and level-5 markets refuse the goods (contraband_restricted).
+func TestDropContrabandOpps(t *testing.T) {
+	kb := &fakeKB{items: map[string]*knowledge.CatalogItem{
+		"red_mist": {ID: "red_mist", Category: "contraband"},
+		"iron_ore": {ID: "iron_ore", Category: "ore"},
+	}}
+	a, b, c := opp(1, "x", "y", 10), opp(2, "x", "y", 10), opp(3, "x", "y", 10)
+	a.ItemID, b.ItemID, c.ItemID = "red_mist", "iron_ore", "unknown_thing"
+	kept, dropped := dropContrabandOpps(t.Context(), kb, []market.ArbitrageOpportunity{a, b, c})
+	if got := ids(kept); !slices.Equal(got, []int{2, 3}) {
+		t.Fatalf("kept %v, want [2 3]", got)
+	}
+	if !slices.Equal(dropped, []string{"red_mist"}) {
+		t.Fatalf("dropped %v, want [red_mist]", dropped)
+	}
+}
+
+// The destination sale walked the whole bid ladder: the first units sold above
+// cost, the rest of the load at 1-2 cr (silicon_ore 13,356 u for 49k, frames
+// 1,095 u for 43k, 28 days to 12-15). It now sells only what bids at or above
+// haulLiquidateFloor x cost absorb; the rest stays aboard as a leftover.
+func TestHaulSellLegCapsToBidsAboveFloor(t *testing.T) {
+	o := opp(7, "b", "a", 100)
+	book := []market.Order{
+		{StationID: o.ToStationID, ItemID: "iron_ore", Side: "buy", PriceEach: 7000, Quantity: 40},
+		{StationID: o.ToStationID, ItemID: "iron_ore", Side: "buy", PriceEach: 2, Quantity: 5000},
+	}
+	mk := func() *fakeClient {
+		return &fakeClient{
+			state: &game.State{System: game.SystemData{ID: "a", Name: "A"}, Fuel: 100, MaxFuel: 100,
+				Ship: game.Ship{Cargo: []game.CargoItem{{ItemID: "iron_ore", Quantity: 100}}}},
+			route: []game.RouteStep{{SystemID: "a", Name: "A"}},
+			raw:   map[string][]byte{"sell": []byte(`{"command":"sell","result":{"quantity_sold":40,"total_earned":280000}}`)},
+		}
+	}
+	t.Run("sells only the depth above the floor", func(t *testing.T) {
+		fc := mk()
+		f := &fakeStore{orders: book}
+		m := &haulMetrics{buyPrice: 6330, sellPrice: 7878, qty: 100}
+		if err := haulSellLeg(t.Context(), HaulDeps{Client: fc, Market: f, AgentID: "s"}, io.Discard, o, "a", m, 0); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(fc.sellQtys, []float64{40}) {
+			t.Fatalf("sell quantities %v, want [40]", fc.sellQtys)
+		}
+		if len(f.recorded) != 1 || f.recorded[0].Qty != 40 || f.recorded[0].SellPriceGot != 7000 {
+			t.Fatalf("recorded %+v, want 40 @7000", f.recorded)
+		}
+	})
+	t.Run("no bid above the floor: no spot sell", func(t *testing.T) {
+		fc := mk()
+		f := &fakeStore{orders: book[1:]}
+		m := &haulMetrics{buyPrice: 6330, sellPrice: 7878, qty: 100}
+		if err := haulSellLeg(t.Context(), HaulDeps{Client: fc, Market: f, AgentID: "s"}, io.Discard, o, "a", m, 0); err != nil {
+			t.Fatal(err)
+		}
+		if len(fc.sellQtys) != 0 {
+			t.Fatalf("spot-sold %v into bids below the floor", fc.sellQtys)
+		}
+	})
 }

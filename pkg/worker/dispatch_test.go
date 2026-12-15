@@ -18,7 +18,8 @@ import (
 
 // fakeClient records which command methods were invoked.
 type fakeClient struct {
-	game.GameClient // embedded; unimplemented methods panic if called
+	sellQtys        []float64 // quantity of each Sell call
+	game.GameClient           // embedded; unimplemented methods panic if called
 	calls           []string
 	state           *game.State
 	route           []game.RouteStep // returned by FindRoute
@@ -144,6 +145,7 @@ func (f *fakeClient) Buy(ctx context.Context, itemID string, qty float64) error 
 }
 func (f *fakeClient) Sell(ctx context.Context, itemID string, qty float64) error {
 	f.calls = append(f.calls, "sell:"+itemID)
+	f.sellQtys = append(f.sellQtys, qty)
 	return f.sellErr
 }
 func (f *fakeClient) CreateSellOrder(ctx context.Context, payload map[string]any) error {

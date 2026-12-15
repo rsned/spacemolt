@@ -3,6 +3,7 @@ package market
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -391,6 +392,24 @@ func (c *Collector) CompleteOpportunity(ctx context.Context, id int, agentID str
 		return nil
 	})
 	return completed, err
+}
+
+// LastBuyCost returns the per-unit buy price of agentID's most recently claimed
+// opportunity for itemID: the cost basis of leftover goods still aboard. ok is
+// false when the agent never claimed that item.
+func (c *Collector) LastBuyCost(ctx context.Context, agentID, itemID string) (float64, bool, error) {
+	var price float64
+	err := c.db.QueryRowContext(ctx,
+		`SELECT buy_price FROM arbitrage_opportunities
+		 WHERE item_id=? AND claimed_by=? AND claimed_at IS NOT NULL
+		 ORDER BY claimed_at DESC LIMIT 1`, itemID, agentID).Scan(&price)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("last buy cost: %w", err)
+	}
+	return price, true, nil
 }
 
 // GetOpportunities returns opportunities ordered by gross_profit DESC, optionally

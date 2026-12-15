@@ -144,6 +144,7 @@ roles:
   hauler:
     schedule:
       - { every: hourly, command: "capture_profile" }
+      - { every: hourly, command: "capture_action_log" }   # 2026-12-15 operator: measure haul P&L (truckers had none)
       - { every: daily, command: "capture_storage" }
       - { every: hourly, command: "capture_cargo" }
       - { every: daily, command: "capture_faction" }

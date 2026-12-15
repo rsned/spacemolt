@@ -20,6 +20,12 @@ type fakeKB struct {
 	bases map[string]*knowledge.SpaceBase
 	// dangers backs GetDangerZones for the haul wildlife/danger gate tests.
 	dangers []knowledge.DangerZone
+	// items backs GetItem (haul contraband gate); a missing id is unknown.
+	items map[string]*knowledge.CatalogItem
+}
+
+func (f *fakeKB) GetItem(_ context.Context, id string) (*knowledge.CatalogItem, error) {
+	return f.items[id], nil
 }
 
 func (f *fakeKB) GetDangerZones(context.Context, int) ([]knowledge.DangerZone, error) {

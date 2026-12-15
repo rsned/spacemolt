@@ -61,6 +61,12 @@ type PayDeps struct {
 	// HaltPath is a durable sentinel written on an unrecorded payment; while
 	// it exists no run pays. Empty disables it.
 	HaltPath string
+	// PauseHaulersPath, while it exists, leaves haulers' capital requests
+	// ("haul: ..." -- money for a buy) pending and unpaid; their fuel requests
+	// and everyone else's are still paid. Operator 12-15: the haul fleet lost
+	// ~5.5M/week to dump sales, so its top-ups stop until the fix ships.
+	// Empty disables it.
+	PauseHaulersPath string
 }
 
 // PayCreditRequests pays pending credit requests oldest first, subject to the
@@ -77,6 +83,12 @@ func PayCreditRequests(ctx context.Context, d PayDeps) (paid, held int, err erro
 			return 0, 0, fmt.Errorf("%w: %s", ErrPayHalted, msg)
 		}
 	}
+	haulersPaused := false
+	if d.PauseHaulersPath != "" {
+		if _, serr := os.Stat(d.PauseHaulersPath); serr == nil {
+			haulersPaused = true
+		}
+	}
 	recs, err := d.Queue.List()
 	if err != nil {
 		return 0, 0, err
@@ -90,6 +102,9 @@ func PayCreditRequests(ctx context.Context, d PayDeps) (paid, held int, err erro
 			return 0, 0, fmt.Errorf("%w: a payment is unrecorded (agent %s)", ErrPayHalted, r.AgentID)
 		}
 		if r.Status == creditreq.StatusPending {
+			if haulersPaused && r.Role == "hauler" && strings.HasPrefix(r.Reason, "haul:") {
+				continue
+			}
 			pending = append(pending, r)
 		}
 	}
@@ -251,6 +266,8 @@ func (d *WorkerDispatch) payCreditRequests(ctx context.Context) error {
 		Now:       time.Now,
 		Out:       d.Out,
 		HaltPath:  d.CreditQueue.Path() + ".halt",
+
+		PauseHaulersPath: d.CreditQueue.Path() + ".pause-haulers",
 	})
 	if errors.Is(err, ErrPaymentUnrecorded) {
 		d.creditPayHalted = true
