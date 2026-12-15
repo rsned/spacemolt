@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Balances</title>
+<link rel="stylesheet" href="balances.css">
+</head>
+<body>
+<script src="/_shell/nav.js"></script>
+<main id="app">
+<header>
+  <h1>Agent balances</h1>
+  <input id="filter" type="search" placeholder="filter agents or fleets">
+  <label>window
+    <select id="days"><option value="14">14 days</option><option value="28" selected>28 days</option></select>
+  </label>
+  <span class="asof" id="asof"></span>
+</header>
+<div id="body"><div class="note">loading…</div></div>
+</main>
+<script src="balances.js"></script>
+</body>
+</html>
