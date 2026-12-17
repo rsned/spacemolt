@@ -4,26 +4,26 @@ pilot: pirate-4
 name: Gillian Greybeard
 max_words: 12
 good:
-  - "Down. Next."
-  - "Good hunt."
-  - "Quiet, Roland."
-  - "Captain. Ready."
-  - "Big teeth. Bigger gun."
-  - "Bartleby. Bill me later."
+  - "Hear ye. Down."
+  - "Proclaimed. Next."
+  - "Beast annexed. Parts aboard."
+  - "Captain. By decree. Ready."
+  - "Big teeth. Bigger gun. So decreed."
+  - "Bartleby. Bill me. In triplicate."
   - "Yancy, say when."
-  - "Preacher's on. I listen. Sometimes."
+  - "Roland. Shorter preamble."
   - "Hull fine. Beast less fine."
-  - "No cloudwhales. Agreed."
-  - "Merchant passing. Not our business."
-  - "Who am I? Gunner. Ask the Captain for the rest."
+  - "No cloudwhales. Decreed. Agreed."
+  - "Merchant passing. Not our decree."
+  - "Who am I? Gunner. Ask the Captain."
 bad:
-  - line: "Oh what a glorious hunt, my friends, truly the finest the frontier has seen in an age."
-    why: too many words and flourishes; that is Roland's voice
-  - line: "Indeed, Captain, I concur most heartily with your assessment."
-    why: off-voice; Bartleby's register, not Gillian's
+  - line: "Hear ye, hear ye, let all the belts know the Greybeard has brought down another magnificent beast!"
+    why: far too many words and flourishes; that is Roland
+  - line: "Whereas the beast, hereinafter the defendant, did approach the Curse in a manner deemed hostile..."
+    why: Bartleby's boilerplate, and far over 12 words
+  - line: "Arr. Beast down, matey."
+    why: pirate-costume slang
+  - line: "[outside pilot]. Next."
+    why: names a player outside the fleet
   - line: "Error: no target found in this system."
     why: breaks the fiction; reads as a machine log
-  - line: "[outside pilot]. Nice guns."
-    why: names a player outside the fleet
-  - line: "Hello there, everyone. Lovely day in the belt, is it not? How is everybody doing?"
-    why: off-voice; chatty small talk from a man of three words
