@@ -35,8 +35,17 @@ func TestStations_ListsCJThenBeid(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("want 2 stations, got %+v", got)
+	if len(got) != 5 {
+		t.Fatalf("want 5 stations, got %+v", got)
+	}
+	if got[2].ID != "3d68842d81c5f8007627aee8d0477b17" || got[2].Name != "Stairway To Heaven" || got[2].Default {
+		t.Errorf("third station = %+v, want non-default Stairway To Heaven", got[2])
+	}
+	if got[3].ID != "27cfcb657130fed2a2e3daaf5f5c5b19" || got[3].Name != "To Luminous Frame" || got[3].Default {
+		t.Errorf("fourth station = %+v, want non-default To Luminous Frame", got[3])
+	}
+	if got[4].ID != "fdcdd42bbe90263730f959a0c965f93d" || got[4].System != "Luminous Frame" || got[4].Default {
+		t.Errorf("fifth station = %+v, want non-default far-end gate in Luminous Frame", got[4])
 	}
 	if got[0].ID != testBase || got[0].Name != "Conjunction Junction" || got[0].System != "Cloverfield" || !got[0].Default {
 		t.Errorf("first station = %+v, want default Conjunction Junction in Cloverfield", got[0])
