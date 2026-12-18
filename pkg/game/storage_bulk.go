@@ -17,11 +17,19 @@ type StorageItem struct {
 	Quantity int    `json:"quantity"`
 }
 
-// BulkStorageTransfer sends ONE deposit_items or withdraw_items (command)
-// carrying an items array, so every line moves in a single action instead of
-// one action per tick. extra holds the optional source/target selectors (for
-// example target "faction", or a player name for a gift); nil means the
+// BulkStorageTransfer moves every line in ONE "storage" action (action
+// "deposit" or "withdraw", plus an items array) instead of one action per tick.
+// command names the per-item equivalent, deposit_items or withdraw_items, which
+// the fallback uses. extra holds the optional selectors; nil means the
 // defaults (deposit: cargo -> own storage; withdraw: own storage -> cargo).
+//
+// Selector meanings, verified live 12-18 (the v1 docs only mention the form):
+//   - deposit: target "self" (default), "faction", a player name (a gift), or
+//     station:<id>; source "cargo" (default) or "storage".
+//   - withdraw: target is the storage to pull FROM, "self" (default) or
+//     "faction"; items land in cargo. Setting source instead makes it a
+//     storage-to-storage move: source "faction" with no target moves faction
+//     storage into PERSONAL storage, not cargo.
 //
 // The reply reports each line separately. The returned error covers the whole
 // request (rejected, timed out, unreadable reply); per-line failures come back
@@ -29,20 +37,9 @@ type StorageItem struct {
 // the client's per-item cargo bookkeeping cannot follow them: a cargo refresh
 // runs afterwards to keep state in step.
 func (c *Client) BulkStorageTransfer(ctx context.Context, command string, items []StorageItem, extra map[string]any) ([]serverapi.BulkStorageItemResult, error) {
-	if command != "deposit_items" && command != "withdraw_items" {
-		return nil, fmt.Errorf("bulk storage transfer: unsupported command %q", command)
-	}
-	if len(items) == 0 {
-		return nil, fmt.Errorf("%s: no items to transfer", command)
-	}
-	payload := map[string]any{"items": items}
-	for k, v := range extra {
-		payload[k] = v
-	}
-	msg := protocol.Message{
-		Type:      command,
-		Payload:   payload,
-		Timestamp: time.Now().UnixMilli(),
+	msg, err := bulkStorageMessage(command, items, extra)
+	if err != nil {
+		return nil, err
 	}
 	h, err := c.Submit(ctx, msg, WithTimeout(SleepTick*3))
 	if err != nil {
@@ -51,10 +48,9 @@ func (c *Client) BulkStorageTransfer(ctx context.Context, command string, items 
 	resp, err := c.await(ctx, h)
 	if err != nil {
 		if bulkItemsRejected(err) {
-			// The WebSocket API (12-18) rejects items[] with
-			// "invalid_payload: Unknown parameter(s): items"; only the v2 HTTP
-			// API documents it. Move the lines one call each instead.
-			c.debugLogger.Printf("%s: items[] rejected (%v); falling back to one call per item", command, err)
+			// Should the server ever stop accepting the bulk "storage" form,
+			// move the lines one deposit_items/withdraw_items call each.
+			c.debugLogger.Printf("%s: bulk storage rejected (%v); falling back to one call per item", command, err)
 			return c.storageTransferEach(ctx, command, items, extra), nil
 		}
 		return nil, err
@@ -63,6 +59,33 @@ func (c *Client) BulkStorageTransfer(ctx context.Context, command string, items 
 		c.debugLogger.Printf("%s: cargo refresh after bulk transfer failed: %v", command, rerr)
 	}
 	return parseBulkStorageResults(command, resp.Payload)
+}
+
+// bulkStorageMessage builds the "storage" action carrying items for command
+// (deposit_items or withdraw_items).
+func bulkStorageMessage(command string, items []StorageItem, extra map[string]any) (protocol.Message, error) {
+	var action string
+	switch command {
+	case "deposit_items":
+		action = "deposit"
+	case "withdraw_items":
+		action = "withdraw"
+	default:
+		return protocol.Message{}, fmt.Errorf("bulk storage transfer: unsupported command %q", command)
+	}
+	if len(items) == 0 {
+		return protocol.Message{}, fmt.Errorf("%s: no items to transfer", command)
+	}
+	payload := map[string]any{"items": items}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	payload["action"] = action
+	return protocol.Message{
+		Type:      "storage",
+		Payload:   payload,
+		Timestamp: time.Now().UnixMilli(),
+	}, nil
 }
 
 // parseBulkStorageResults reads the per-line results from a bulk storage
@@ -87,10 +110,14 @@ func parseBulkStorageResults(command string, payload map[string]any) ([]serverap
 	return out.Results, nil
 }
 
-// bulkItemsRejected reports whether err is the server refusing the items[]
-// parameter itself, as opposed to a failure of the transfer.
+// bulkItemsRejected reports whether err is the server refusing the bulk form
+// itself (unknown command, or the items parameter), as opposed to a failure of
+// the transfer.
 func bulkItemsRejected(err error) bool {
 	msg := err.Error()
+	if strings.Contains(msg, "unknown_command") || strings.Contains(msg, "Unknown command") {
+		return true
+	}
 	return strings.Contains(msg, "invalid_payload") && strings.Contains(msg, "items")
 }
 

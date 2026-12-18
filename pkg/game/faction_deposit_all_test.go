@@ -111,3 +111,43 @@ func TestBulkItemsRejected(t *testing.T) {
 		t.Error("an ordinary failure was treated as an items[] rejection")
 	}
 }
+
+// The bulk form is its own "storage" action (verified live 12-18); items[] on
+// deposit_items/withdraw_items is rejected by the WebSocket API.
+func TestBulkStorageMessage_StorageActionWithItems(t *testing.T) {
+	items := []StorageItem{{ItemID: "iron_ore", Quantity: 50}, {ItemID: "copper_ore", Quantity: 20}}
+	cases := []struct {
+		command, action string
+		extra           map[string]any
+	}{
+		{"deposit_items", "deposit", map[string]any{"target": "faction"}},
+		{"withdraw_items", "withdraw", nil},
+	}
+	for _, tc := range cases {
+		msg, err := bulkStorageMessage(tc.command, items, tc.extra)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.command, err)
+		}
+		if msg.Type != "storage" {
+			t.Errorf("%s: type = %q, want storage", tc.command, msg.Type)
+		}
+		p := msg.Payload
+		if p["action"] != tc.action {
+			t.Errorf("%s: action = %v, want %s", tc.command, p["action"], tc.action)
+		}
+		if got, _ := p["items"].([]StorageItem); !slices.Equal(got, items) {
+			t.Errorf("%s: items = %v", tc.command, p["items"])
+		}
+		for k, v := range tc.extra {
+			if p[k] != v {
+				t.Errorf("%s: %s = %v, want %v", tc.command, k, p[k], v)
+			}
+		}
+	}
+	if _, err := bulkStorageMessage("send_gift", items, nil); err == nil {
+		t.Error("unsupported command accepted")
+	}
+	if _, err := bulkStorageMessage("deposit_items", nil, nil); err == nil {
+		t.Error("empty item list accepted")
+	}
+}

@@ -220,7 +220,7 @@ func formatGetStatus(raw []byte) string {
 		v := p.Standings[name]
 		val := fmt.Sprintf("%d (base %d)", v.Reputation, v.Baseline)
 		if v.OutstandingBounty > 0 {
-			val += fmt.Sprintf(" !%d", v.OutstandingBounty)
+			val += " bounty " + commaInt(int64(v.OutstandingBounty))
 		}
 		repRows = append(repRows, statusKV(name, val, rInner))
 	}
