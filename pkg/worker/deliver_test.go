@@ -1137,3 +1137,105 @@ func TestDeliverGiftAtDestinationIsStorageGift(t *testing.T) {
 		t.Fatalf("gift calls = %+v, want one source=storage gift", client.giftCalls)
 	}
 }
+
+// DepositItemsPayload: the one-call storage move (source=storage, target=faction)
+// a same-station faction delivery uses. Records the payload and moves the
+// stock personal storage -> faction storage; refuses a short source the way
+// the server does ("Personal storage only has N x item", live 12-18).
+func (f *deliverFakeClient) DepositItemsPayload(_ context.Context, payload map[string]any) error {
+	f.calls = append(f.calls, fmt.Sprintf("deposit_payload:%v", payload))
+	itemID, _ := payload["item_id"].(string)
+	qty, _ := payload["quantity"].(float64)
+	if payload["source"] != "storage" || payload["target"] != "faction" {
+		return fmt.Errorf("fake: unsupported deposit_items payload %v", payload)
+	}
+	if qty > f.storageStock[itemID] {
+		return fmt.Errorf("insufficient_storage: Personal storage only has %.0f x %s", f.storageStock[itemID], itemID)
+	}
+	f.storageStock[itemID] -= qty
+	if f.factionStock == nil {
+		f.factionStock = map[string]float64{}
+	}
+	f.factionStock[itemID] += qty
+	return nil
+}
+
+func noCargoLeg(t *testing.T, calls []string) {
+	t.Helper()
+	for _, c := range calls {
+		if strings.HasPrefix(c, "faction_withdraw:") || strings.HasPrefix(c, "withdraw:") {
+			t.Fatalf("same-station storage move must not go through the hold: calls %v", calls)
+		}
+	}
+}
+
+// Own storage -> faction storage at the same station is ONE deposit_items
+// source=storage target=faction, however small the hold. Live 12-18:
+// craftsman-2 took ~28 hold-sized rounds (10 min) to move 10,488 steel_plate
+// across one station.
+func TestDeliverSameStationOwnStorageToFactionIsOneDeposit(t *testing.T) {
+	client := &deliverFakeClient{
+		fakeClient:   &fakeClient{state: &game.State{Ship: game.Ship{CargoCapacity: 379}}},
+		storageStock: map[string]float64{"steel_plate": 41745},
+	}
+	d := NewWorkerDispatch(client, newDeliverTestKB(t), nil, io.Discard)
+	d.AgentID = "craftsman-2"
+
+	if err := d.Deliver(context.Background(), "steel_plate", 10488, "from_base", "from_base", RecipientFaction); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	noCargoLeg(t, client.calls)
+	var deposits []string
+	for _, c := range client.calls {
+		if strings.HasPrefix(c, "deposit_payload:") {
+			deposits = append(deposits, c)
+		}
+	}
+	if len(deposits) != 1 {
+		t.Fatalf("deposit_payload calls = %v, want exactly one", deposits)
+	}
+	if client.storageStock["steel_plate"] != 31257 || client.factionStock["steel_plate"] != 10488 {
+		t.Fatalf("storage %v faction %v, want 31257 / 10488", client.storageStock["steel_plate"], client.factionStock["steel_plate"])
+	}
+}
+
+// A source short of qty moves what it holds and reports the shortfall; an
+// empty source is an error, never a silent success.
+func TestDeliverSameStationOwnStorageToFactionShortSource(t *testing.T) {
+	client := &deliverFakeClient{
+		fakeClient:   &fakeClient{state: &game.State{Ship: game.Ship{CargoCapacity: 379}}},
+		storageStock: map[string]float64{"steel_plate": 500},
+	}
+	d := NewWorkerDispatch(client, newDeliverTestKB(t), nil, io.Discard)
+	d.AgentID = "craftsman-2"
+
+	if err := d.Deliver(context.Background(), "steel_plate", 1000, "from_base", "from_base", RecipientFaction); err != nil {
+		t.Fatalf("short source: %v", err)
+	}
+	noCargoLeg(t, client.calls)
+	if client.factionStock["steel_plate"] != 500 {
+		t.Fatalf("faction got %v, want the 500 held", client.factionStock["steel_plate"])
+	}
+	if err := d.Deliver(context.Background(), "steel_plate", 10, "from_base", "from_base", RecipientFaction); err == nil {
+		t.Fatal("empty source: want an error")
+	}
+}
+
+// Faction storage -> own storage at the same station is ONE withdraw_items
+// source=faction target=self.
+func TestDeliverSameStationFactionToSelfIsOneMove(t *testing.T) {
+	client := &deliverFakeClient{
+		fakeClient:   &fakeClient{state: &game.State{Ship: game.Ship{CargoCapacity: 150}}},
+		factionStock: map[string]float64{"steel_plate": 5000},
+	}
+	d := NewWorkerDispatch(client, newDeliverTestKB(t), nil, io.Discard)
+	d.AgentID = "craftsman-2"
+
+	if err := d.Deliver(context.Background(), "steel_plate", 1460, "faction:from_base", "from_base", "self"); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	noCargoLeg(t, client.calls)
+	if client.factionStock["steel_plate"] != 3540 || client.storageStock["steel_plate"] != 1460 {
+		t.Fatalf("faction %v storage %v, want 3540 / 1460", client.factionStock["steel_plate"], client.storageStock["steel_plate"])
+	}
+}

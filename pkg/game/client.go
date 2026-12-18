@@ -6402,6 +6402,15 @@ func (c *Client) waitForInitialResponse(ctx context.Context, timeout time.Durati
 			}
 
 		case <-deadline:
+			// A customs scrambler (hold_update "started") defers a queued
+			// jump/travel/dock until the inspection ends, ~3 ticks: longer
+			// than this deadline. Keep waiting while held; Held lapses after
+			// HoldStaleAfter, so a missed end push cannot hang the wait.
+			if c.shipHeld() {
+				c.debugLogger.Printf("Ship held (customs) — still waiting for the action's response")
+				deadline = time.After(timeout)
+				continue
+			}
 			return protocol.Response{}, fmt.Errorf("timeout waiting for initial response")
 
 		case <-ctx.Done():

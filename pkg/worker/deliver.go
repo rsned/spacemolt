@@ -215,6 +215,14 @@ func (d *WorkerDispatch) Deliver(ctx context.Context, itemID string, qty int, fr
 	if from != "" && fromPOI == toPOI && username != "" {
 		return d.deliverStorageGift(ctx, itemID, qty, fromSys, fromPOI, from, fromFaction, recipient, username)
 	}
+	// Same station, own storage <-> faction storage: also one storage call,
+	// never hold-sized rounds through cargo (12-18: 10,488 steel took ~28
+	// withdraw/deposit rounds across one station).
+	if from != "" && fromPOI == toPOI {
+		if done, moveErr := d.deliverStorageMove(ctx, itemID, qty, fromSys, fromPOI, from, fromFaction, recipient); done {
+			return moveErr
+		}
+	}
 
 	remaining := qty
 	for remaining > 0 {
@@ -323,6 +331,57 @@ func (d *WorkerDispatch) deliverStorageGift(ctx context.Context, itemID string, 
 		fmt.Fprintf(d.Out, "deliver: %s short — gifted %d of %d, source exhausted\n", itemID, give, qty) //nolint:errcheck
 	}
 	return nil
+}
+
+// deliverStorageMove moves qty of itemID between the worker's own storage and
+// the faction's storage at the station both already sit in, in one storage
+// call with no cargo leg:
+//   - own storage -> faction: deposit_items source=storage target=faction
+//   - faction -> own storage: withdraw_items source=faction target=self
+//
+// done is false when the pair is not one of those (the caller falls back to
+// the cargo path). A source short of qty moves what it holds; an empty source
+// is an error.
+func (d *WorkerDispatch) deliverStorageMove(ctx context.Context, itemID string, qty int, system, poi, baseLabel string, fromFaction bool, recipient string) (done bool, err error) {
+	toSelf := recipient == "self" || recipient == d.AgentID
+	var move func(n int) error
+	switch {
+	case !fromFaction && recipient == RecipientFaction:
+		move = func(n int) error {
+			return d.Client.DepositItemsPayload(ctx, map[string]any{
+				"item_id": itemID, "quantity": float64(n), "source": "storage", "target": "faction",
+			})
+		}
+	case fromFaction && toSelf:
+		move = func(n int) error {
+			return d.Client.WithdrawItemsPayload(ctx, map[string]any{
+				"item_id": itemID, "quantity": float64(n), "source": "faction", "target": "self",
+			})
+		}
+	default:
+		return false, nil
+	}
+	if err := d.autopilotAndDock(ctx, system, poi); err != nil {
+		return true, fmt.Errorf("deliver: travel to %q: %w", baseLabel, err)
+	}
+	n := qty
+	merr := move(n)
+	if have, ok := storageOnlyHas(merr); ok {
+		if have == 0 {
+			return true, fmt.Errorf("deliver: nothing delivered of %d %s — source at %s has none (replan)", qty, itemID, baseLabel)
+		}
+		if have < n {
+			n = have
+			merr = move(n)
+		}
+	}
+	if merr != nil {
+		return true, fmt.Errorf("deliver: storage move %d %s at %s: %w", n, itemID, baseLabel, merr)
+	}
+	if n < qty {
+		fmt.Fprintf(d.Out, "deliver: %s short — moved %d of %d, source exhausted\n", itemID, n, qty) //nolint:errcheck
+	}
+	return true, nil
 }
 
 // deliverWithdraw travels to (system, poi), docks, and withdraws up to want

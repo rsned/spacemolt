@@ -119,3 +119,10 @@ func (c *Client) handleHoldUpdate(payload map[string]any) {
 	}
 	c.logEvent(formatHoldUpdate(h, !ours, stderrIsTTY()))
 }
+
+// shipHeld reports whether a hold is active on the ship, under the state lock.
+func (c *Client) shipHeld() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.state.Held()
+}
