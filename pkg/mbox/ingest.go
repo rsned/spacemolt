@@ -27,6 +27,9 @@ type Ingester struct {
 	locMu   sync.RWMutex
 	locator func() (systemID, poiID string)
 
+	ownMu sync.RWMutex
+	own   map[string]struct{} // our fleet's usernames; see SetOwnSenders
+
 	// withSink attaches a per-call reply sink to a history request's
 	// context: game.WithResultSink in production, swappable in tests.
 	withSink func(context.Context, *protocol.Response) context.Context
@@ -252,15 +255,18 @@ func (ing *Ingester) backfillChannel(ctx context.Context, client BackfillClient,
 			if msg.Channel == "" {
 				msg.Channel = channel
 			}
-
-			// No location stamp: history was said wherever it was said,
-			// not where the ship is now. Only pushes are stamped.
-			inserted, err := ing.store.Ingest(msg)
-			if err != nil {
-				return cr, fmt.Errorf("ingest: %w", err)
-			}
-			if inserted {
-				cr.Fetched++
+			// Noise is skipped but still advances the crawl below, so a page
+			// of nothing but customs chatter does not end the backfill.
+			if !ing.isNoise(msg.Channel, msg.Sender) {
+				// No location stamp: history was said wherever it was said,
+				// not where the ship is now. Only pushes are stamped.
+				inserted, err := ing.store.Ingest(msg)
+				if err != nil {
+					return cr, fmt.Errorf("ingest: %w", err)
+				}
+				if inserted {
+					cr.Fetched++
+				}
 			}
 
 			// The cursor is the true crawl floor — known rows included — so
@@ -328,6 +334,10 @@ func (ing *Ingester) ingestAPI(msg serverapi.ChatMessage, source string) {
 		if err != nil {
 			ts = time.Now().UTC()
 		}
+	}
+
+	if ing.isNoise(msg.Channel, msg.Sender) {
+		return
 	}
 
 	// When the sender is us, this is an outbound message the server

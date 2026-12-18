@@ -56,6 +56,7 @@ func wireMbox(client *game.Client, d *worker.WorkerDispatch, agentID string, log
 		return nil, nil
 	}
 	ing := mbox.NewIngester(store)
+	ing.SetOwnSenders(mbox.FleetUsernames(filepath.Join("data", "agents")))
 	if st := client.GetState(); st != nil && st.Player.ID != "" {
 		ing.SetSelfID(st.Player.ID)
 	}

@@ -415,6 +415,7 @@ func runREPL(client game.GameClient, ctx context.Context, cfg PlayAsConfig, agen
 		defer func() { _ = mboxStore.Close() }()
 		mboxIng = mbox.NewIngester(mboxStore)
 		mboxIng.SetBlocklist(blocklist)
+		mboxIng.SetOwnSenders(mbox.FleetUsernames(filepath.Join("data", "agents")))
 		if state := client.GetState(); state != nil && state.Player.ID != "" {
 			mboxIng.SetSelfID(state.Player.ID)
 		}

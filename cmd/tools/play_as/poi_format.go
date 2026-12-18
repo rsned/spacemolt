@@ -102,6 +102,22 @@ func formatPOI(raw []byte) string {
 		}
 	}
 
+	// What a station anchored at this POI would do to each recipe category
+	// (v0.767.0): extra output, labor cost, run speed. Blank = no change.
+	if len(resp.LocationEffects) > 0 {
+		b.WriteString("\n  Station effects here:\n")
+		fmt.Fprintf(&b, "    %-24s %7s %7s %7s\n", "CATEGORY", "OUTPUT", "LABOR", "SPEED")
+		pct := func(v int) string {
+			if v == 0 {
+				return "-"
+			}
+			return fmt.Sprintf("%+d%%", v)
+		}
+		for _, e := range resp.LocationEffects {
+			fmt.Fprintf(&b, "    %-24s %7s %7s %7s\n", e.Category, pct(e.ExtraOutputPct), pct(e.LaborPct), pct(e.SpeedPct))
+		}
+	}
+
 	if len(resp.Services) > 0 {
 		fmt.Fprintf(&b, "\n  Services: %s\n", strings.Join(resp.Services, ", "))
 	}

@@ -129,3 +129,20 @@ func TestFormatSystemShowsBaseType(t *testing.T) {
 		t.Errorf("belt row %q shows a base type", belt)
 	}
 }
+
+// get_poi location_effects (v0.767.0) say what a station anchored here does to
+// each recipe category; the formatter dropped them (operator 12-18, tinsel_shell).
+func TestFormatPOI_LocationEffects(t *testing.T) {
+	raw := []byte(`{"kind":"normal","location_effects":[{"category":"Sensor Calibration","extra_output_pct":2,"labor_pct":0},{"category":"Hydroponic Farming","extra_output_pct":0,"labor_pct":20,"speed_pct":-50},{"category":"Electronics Assembly","extra_output_pct":0,"labor_pct":10}],"poi":{"class":"supernova_remnant","hidden":true,"id":"tinsel_shell","name":"Tinsel Shell","system_id":"tinsel","type":"nebula","reveal_difficulty":60},"resources":[{"name":"Seam Glass","remaining_display":"1500 units","resource_id":"seam_glass","richness":10}]}`)
+	out := formatPOI(raw)
+	for _, want := range []string{
+		"Station effects here",
+		"Sensor Calibration", "+2%",
+		"Hydroponic Farming", "+20%", "-50%",
+		"Electronics Assembly", "+10%",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}

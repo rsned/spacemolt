@@ -109,6 +109,7 @@ func main() {
 
 	ingester := mbox.NewIngester(store)
 	ingester.SetSelfID(playerID)
+	ingester.SetOwnSenders(mbox.FleetUsernames(filepath.Join("data", "agents")))
 	client.SetOnChatMessage(ingester.HandlePush)
 
 	// 6. Build registry + handlers. Pass the agent logger into deps only
