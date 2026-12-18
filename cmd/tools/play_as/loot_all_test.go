@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
@@ -11,36 +12,28 @@ func wreck(id, typ string, salvage int, towedBy string, cargo ...serverapi.Cargo
 	return serverapi.Wreck{ID: id, Type: typ, SalvageValue: salvage, TowedByPlayerID: towedBy, Cargo: cargo}
 }
 
-// buildLootPlan turns a get_wrecks reply into the ordered list of loot_wreck
-// calls: richest wreck first, every cargo stack, skipping wrecks with no
-// cargo and wrecks towed by someone else (their loot is in the tower's
-// custody). Modules are NOT in the plan — they need salvage, not loot.
+// buildLootPlan turns a get_wrecks reply into one whole-wreck loot per wreck:
+// richest first, skipping wrecks with neither cargo nor modules and wrecks
+// towed by someone else (their loot is in the tower's custody). A wreck that
+// holds only modules IS in the plan: whole-wreck loot takes modules too.
 func TestBuildLootPlan(t *testing.T) {
+	modsOnly := wreck("modsonly", "ship", 400, "")
+	modsOnly.Modules = []serverapi.LootedModule{{ID: "m1", TypeID: "heavy_torpedo"}}
 	resp := serverapi.GetWrecksResponse{Wrecks: []serverapi.Wreck{
 		wreck("poor", "ship", 100, "", serverapi.CargoItem{ItemID: "scrap", Quantity: 2}),
 		wreck("rich", "ship", 900, "",
 			serverapi.CargoItem{ItemID: "gold_ore", Quantity: 10},
 			serverapi.CargoItem{ItemID: "titanium_ore", Quantity: 4}),
 		wreck("empty", "ship", 500, ""),
+		modsOnly,
 		wreck("towed", "ship", 700, "someone_else", serverapi.CargoItem{ItemID: "gem", Quantity: 1}),
 		wreck("mine", "ship", 300, "me", serverapi.CargoItem{ItemID: "ice", Quantity: 5}),
 		wreck("can", "jettison", 0, "", serverapi.CargoItem{ItemID: "fuel_cell", Quantity: 3}),
 	}}
 	plan, skipped := buildLootPlan(resp, "", "me")
-	want := []lootTask{
-		{WreckID: "rich", ItemID: "gold_ore", Qty: 10},
-		{WreckID: "rich", ItemID: "titanium_ore", Qty: 4},
-		{WreckID: "mine", ItemID: "ice", Qty: 5},
-		{WreckID: "poor", ItemID: "scrap", Qty: 2},
-		{WreckID: "can", ItemID: "fuel_cell", Qty: 3},
-	}
-	if len(plan) != len(want) {
-		t.Fatalf("plan = %+v, want %+v", plan, want)
-	}
-	for i := range want {
-		if plan[i] != want[i] {
-			t.Errorf("plan[%d] = %+v, want %+v", i, plan[i], want[i])
-		}
+	want := []string{"rich", "modsonly", "mine", "poor", "can"}
+	if !slices.Equal(plan, want) {
+		t.Errorf("plan = %v, want %v", plan, want)
 	}
 	if skipped != 1 { // only the foreign-towed wreck counts as skipped
 		t.Errorf("skipped = %d, want 1", skipped)
@@ -55,8 +48,8 @@ func TestBuildLootPlanSingleWreck(t *testing.T) {
 		wreck("b", "ship", 100, "someone_else", serverapi.CargoItem{ItemID: "gem", Quantity: 1}),
 	}}
 	plan, skipped := buildLootPlan(resp, "b", "me")
-	if len(plan) != 1 || plan[0].WreckID != "b" || plan[0].ItemID != "gem" {
-		t.Errorf("plan = %+v", plan)
+	if !slices.Equal(plan, []string{"b"}) {
+		t.Errorf("plan = %v", plan)
 	}
 	if skipped != 0 {
 		t.Errorf("skipped = %d, want 0", skipped)
@@ -91,28 +84,29 @@ func TestClassifyLootErr(t *testing.T) {
 // "item_id":"iron_ore","quantity":11,"wreck_empty":false,...},"tick":...}.
 // matched is false when the cached frame is for a different stack (stale) or
 // unparseable — the loop then reports the submit-level ok only.
-func TestLootOutcome(t *testing.T) {
-	raw := []byte(`{"command":"loot_wreck","result":{"action":"loot_wreck","item_id":"iron_ore","quantity":11,"wreck_empty":false,"xp_gained":{"salvaging":11}},"tick":1755886}`)
-	qty, empty, xp, matched := lootOutcome(raw, "iron_ore")
-	if !matched || qty != 11 || empty || xp["salvaging"] != 11 {
-		t.Errorf("outcome = qty %v empty %v xp %v matched %v", qty, empty, xp, matched)
+func TestLootAllOutcome(t *testing.T) {
+	raw := []byte(`{"command":"loot_wreck","result":{"action":"loot_wreck","looted":[{"item_id":"scrap_rounds","quantity":40}],"looted_modules":[{"id":"m1","type_id":"heavy_torpedo","name":"Heavy Torpedo","type":"weapon"}],"skipped":[{"id":"m2","type_id":"assault_barracks","name":"Assault Barracks","type":"utility","reason":"no_space"}],"wreck_empty":false,"message":"ok","xp_gained":{"salvaging":12}},"tick":1755886}`)
+	out, matched := lootAllOutcome(raw)
+	if !matched || len(out.Looted) != 1 || out.Looted[0].Quantity != 40 || len(out.LootedModules) != 1 ||
+		len(out.Skipped) != 1 || out.Skipped[0].Reason != "no_space" || out.WreckEmpty || out.XPGained["salvaging"] != 12 {
+		t.Errorf("outcome = %+v matched %v", out, matched)
 	}
 
 	// The frame also arrives flat (no envelope) on some paths.
-	flat := []byte(`{"action":"loot_wreck","item_id":"gold_ore","quantity":3,"wreck_empty":true}`)
-	qty, empty, _, matched = lootOutcome(flat, "gold_ore")
-	if !matched || qty != 3 || !empty {
-		t.Errorf("flat outcome = qty %v empty %v matched %v", qty, empty, matched)
+	flat := []byte(`{"action":"loot_wreck","looted":[],"wreck_empty":true,"message":"ok"}`)
+	if out, matched = lootAllOutcome(flat); !matched || !out.WreckEmpty {
+		t.Errorf("flat outcome = %+v matched %v", out, matched)
 	}
 
-	// A stale frame for a different item must not be reported as ours.
-	if _, _, _, matched = lootOutcome(raw, "gold_ore"); matched {
-		t.Error("stale frame matched the wrong stack")
+	// A stale single-item frame has no looted list and must not match.
+	single := []byte(`{"action":"loot_wreck","item_id":"gold_ore","quantity":3,"wreck_empty":true}`)
+	if _, matched = lootAllOutcome(single); matched {
+		t.Error("single-item frame matched")
 	}
-	if _, _, _, matched = lootOutcome(nil, "iron_ore"); matched {
+	if _, matched = lootAllOutcome(nil); matched {
 		t.Error("empty cache matched")
 	}
-	if _, _, _, matched = lootOutcome([]byte("junk"), "iron_ore"); matched {
+	if _, matched = lootAllOutcome([]byte("junk")); matched {
 		t.Error("garbage matched")
 	}
 }

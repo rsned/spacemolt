@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
 	"reflect"
+	"slices"
 	"testing"
+
+	"github.com/rsned/spacemolt/pkg/game"
+	"github.com/rsned/spacemolt/pkg/game/serverapi"
 )
 
 func fillCats(m map[string]string) func(string) string {
@@ -88,5 +93,46 @@ func TestParseFillCargoArgs(t *testing.T) {
 	}
 	if _, err := parseFillCargoArgs([]string{"--bogus"}); err == nil {
 		t.Fatal("unknown flag: want error")
+	}
+}
+
+type fakeBulkWithdraw struct {
+	calls   int
+	command string
+	items   []game.StorageItem
+	results []serverapi.BulkStorageItemResult
+}
+
+func (f *fakeBulkWithdraw) BulkStorageTransfer(_ context.Context, command string, items []game.StorageItem, _ map[string]any) ([]serverapi.BulkStorageItemResult, error) {
+	f.calls++
+	f.command = command
+	f.items = items
+	return f.results, nil
+}
+
+// fill_cargo sends the whole plan as ONE bulk withdraw_items and counts only
+// the space of lines that moved.
+func TestFillCargoBulk_OneRequestCountsMovedSpace(t *testing.T) {
+	plan := []fillStep{
+		{ItemID: "fuel_cell", Quantity: 10, Space: 20},
+		{ItemID: "repair_kit", Quantity: 5, Space: 5},
+	}
+	f := &fakeBulkWithdraw{results: []serverapi.BulkStorageItemResult{
+		{ItemID: "fuel_cell", Quantity: 10, Success: true},
+		{ItemID: "repair_kit", Quantity: 5, Success: false, Error: "no_space"},
+	}}
+	moved, err := fillCargoBulk(context.Background(), f, plan)
+	if err != nil {
+		t.Fatalf("fillCargoBulk: %v", err)
+	}
+	if f.calls != 1 || f.command != "withdraw_items" {
+		t.Errorf("calls=%d command=%q, want 1 withdraw_items", f.calls, f.command)
+	}
+	want := []game.StorageItem{{ItemID: "fuel_cell", Quantity: 10}, {ItemID: "repair_kit", Quantity: 5}}
+	if !slices.Equal(f.items, want) {
+		t.Errorf("items %v, want %v", f.items, want)
+	}
+	if moved != 20 {
+		t.Errorf("moved %d, want 20", moved)
 	}
 }

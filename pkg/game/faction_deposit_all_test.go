@@ -2,29 +2,102 @@ package game
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/rsned/spacemolt/pkg/game/serverapi"
 )
 
-// faction_deposit_all is deposit_all aimed at faction storage: every cargo
-// line goes through faction_deposit_items, at its current quantity.
-func TestDepositAllWith_DepositsEveryCargoLine(t *testing.T) {
+func dockedClientWithCargo(cargo ...CargoItem) *Client {
 	c := NewClient("wss://test.example.com", "testuser", "testtoken", nil)
 	c.SetDebugLogging(false)
 	c.state.Doc = true
-	c.state.Ship.Cargo = []CargoItem{{ItemID: "control_node", Quantity: 400}, {ItemID: "steel_plate", Quantity: 12}}
+	c.state.Ship.Cargo = cargo
+	return c
+}
 
-	var got []string
+// deposit_all / faction_deposit_all send every cargo line in ONE bulk request,
+// at its current whole-unit quantity.
+func TestDepositAllWith_OneBulkRequestForEveryCargoLine(t *testing.T) {
+	c := dockedClientWithCargo(
+		CargoItem{ItemID: "control_node", Quantity: 400},
+		CargoItem{ItemID: "steel_plate", Quantity: 12},
+		CargoItem{ItemID: "dust", Quantity: 0.4}, // under one unit: not sent
+	)
+	calls := 0
+	var sent []StorageItem
 	err := c.depositAllWith(context.Background(), "faction_deposit_all", "faction storage",
-		func(_ context.Context, itemID string, qty float64) error {
-			got = append(got, itemID)
-			c.removeShipCargo(itemID, qty)
-			return nil
+		func(_ context.Context, items []StorageItem) ([]serverapi.BulkStorageItemResult, error) {
+			calls++
+			sent = items
+			out := make([]serverapi.BulkStorageItemResult, len(items))
+			for i, it := range items {
+				out[i] = serverapi.BulkStorageItemResult{ItemID: it.ItemID, Quantity: it.Quantity, Success: true}
+			}
+			return out, nil
 		})
 	if err != nil {
 		t.Fatalf("depositAllWith: %v", err)
 	}
-	if want := []string{"control_node", "steel_plate"}; !slices.Equal(got, want) {
-		t.Errorf("deposited %v, want %v", got, want)
+	if calls != 1 {
+		t.Errorf("bulk requests = %d, want 1", calls)
+	}
+	want := []StorageItem{{ItemID: "control_node", Quantity: 400}, {ItemID: "steel_plate", Quantity: 12}}
+	if !slices.Equal(sent, want) {
+		t.Errorf("sent %v, want %v", sent, want)
+	}
+}
+
+func TestDepositAllWith_PerLineFailureIsReported(t *testing.T) {
+	c := dockedClientWithCargo(CargoItem{ItemID: "a", Quantity: 1}, CargoItem{ItemID: "b", Quantity: 2})
+	err := c.depositAllWith(context.Background(), "deposit_all", "storage",
+		func(_ context.Context, items []StorageItem) ([]serverapi.BulkStorageItemResult, error) {
+			return []serverapi.BulkStorageItemResult{
+				{ItemID: "a", Quantity: 1, Success: true},
+				{ItemID: "b", Quantity: 2, Success: false, Error: "storage_full"},
+			}, nil
+		})
+	if err == nil || !strings.Contains(err.Error(), "1 out of 2") {
+		t.Fatalf("err = %v, want a 1-out-of-2 failure", err)
+	}
+}
+
+func TestDepositAllWith_EmptyCargoIsGoalReached(t *testing.T) {
+	c := dockedClientWithCargo()
+	err := c.depositAllWith(context.Background(), "deposit_all", "storage",
+		func(context.Context, []StorageItem) ([]serverapi.BulkStorageItemResult, error) {
+			t.Fatal("no request expected for an empty hold")
+			return nil, nil
+		})
+	var gr *GoalReachedError
+	if !errors.As(err, &gr) || gr.Code != "empty_cargo" {
+		t.Fatalf("err = %v, want GoalReachedError empty_cargo", err)
+	}
+}
+
+func TestParseBulkStorageResults_FlatAndWrapped(t *testing.T) {
+	results := []any{
+		map[string]any{"item_id": "iron_ore", "quantity": float64(50), "success": true},
+		map[string]any{"item_id": "gold_ore", "quantity": float64(5), "success": false, "error": "not_found"},
+	}
+	flat := map[string]any{"action": "deposit_items", "requested": float64(2), "succeeded": float64(1), "failed": float64(1), "results": results}
+	wrapped := map[string]any{"command": "deposit_items", "result": flat, "tick": float64(7)}
+	for name, payload := range map[string]map[string]any{"flat": flat, "wrapped": wrapped} {
+		got, err := parseBulkStorageResults("deposit_items", payload)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(got) != 2 || !got[0].Success || got[1].Success || got[1].Error != "not_found" || got[0].Quantity != 50 {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+}
+
+func TestParseBulkStorageResults_SingleItemReplyIsAnError(t *testing.T) {
+	_, err := parseBulkStorageResults("deposit_items", map[string]any{"action": "deposit_items", "item_id": "x", "quantity": float64(1)})
+	if err == nil {
+		t.Fatal("want an error for a reply without results")
 	}
 }

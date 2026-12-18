@@ -1538,6 +1538,28 @@ type DepositItemsResponse struct {
 	CargoSpace      int    `json:"cargo_space,omitempty"`
 }
 
+// BulkStorageItemResult is one entry of a bulk deposit_items/withdraw_items
+// reply: the item and quantity asked for and whether that line moved.
+type BulkStorageItemResult struct {
+	ItemID   string `json:"item_id"`
+	Quantity int    `json:"quantity"`
+	Success  bool   `json:"success"`
+	Error    string `json:"error,omitempty"`
+	Message  string `json:"message,omitempty"`
+}
+
+// BulkStorageResponse is the reply to a deposit_items or withdraw_items that
+// carried an items array: every line moves in one action (one write), and the
+// reply reports each line's success or failure.
+type BulkStorageResponse struct {
+	Action    string                  `json:"action"`
+	Target    string                  `json:"target,omitempty"`
+	Requested int                     `json:"requested"`
+	Succeeded int                     `json:"succeeded"`
+	Failed    int                     `json:"failed"`
+	Results   []BulkStorageItemResult `json:"results"`
+}
+
 // GetCommandsResponse wraps the response from get_commands command.
 type GetCommandsResponse struct {
 	Action   string        `json:"action,omitempty"`
@@ -2786,6 +2808,35 @@ type LootWreckResponse struct {
 	ModuleTypeID string  `json:"module_type_id,omitempty"`
 	Quality      float64 `json:"quality,omitempty"`
 	Wear         float64 `json:"wear,omitempty"`
+}
+
+// LootWreckAllResponse is the reply to a loot_wreck that named no item_id and
+// no module_id: everything that fits (all cargo and all modules) moved into
+// the hold in one action. Modules that did not move are listed in Skipped
+// with a reason.
+type LootWreckAllResponse struct {
+	Action        string             `json:"action"`
+	Looted        []LootedItem       `json:"looted"`
+	LootedModules []LootedModule     `json:"looted_modules,omitempty"`
+	Skipped       []SkippedModule    `json:"skipped,omitempty"`
+	WreckEmpty    bool               `json:"wreck_empty"`
+	Message       string             `json:"message"`
+	XPGained      map[string]float64 `json:"xp_gained,omitempty"`
+}
+
+// LootedItem is one cargo stack moved by a whole-wreck loot.
+type LootedItem struct {
+	ItemID   string `json:"item_id"`
+	Quantity int    `json:"quantity"`
+}
+
+// SkippedModule is a wreck module a whole-wreck loot left behind, and why.
+type SkippedModule struct {
+	ID     string `json:"id"`
+	TypeID string `json:"type_id"`
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	Reason string `json:"reason"`
 }
 
 // SalvageWreckResponse wraps the response from salvage_wreck command.

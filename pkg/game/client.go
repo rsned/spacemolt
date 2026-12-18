@@ -2112,59 +2112,68 @@ func (c *Client) DepositItems(ctx context.Context, itemID string, quantity float
 	return err
 }
 
-// DepositAllItems deposits all items from the ship's cargo to station storage.
-// This moves everything in cargo to the station's storage.
+// DepositAllItems deposits all items from the ship's cargo to station storage
+// in one bulk deposit_items.
 //
 // Returns an error if:
 //   - Not docked at a station
 //   - Station doesn't have storage service
-//   - Any individual deposit fails
+//   - Any cargo line fails to deposit
 //
 // Example:
 //
 //	err := client.DepositAllItems(ctx)
 func (c *Client) DepositAllItems(ctx context.Context) error {
-	return c.depositAllWith(ctx, "deposit_all", "storage", c.DepositItems)
+	return c.depositAllWith(ctx, "deposit_all", "storage", c.bulkDepositTo(""))
 }
 
 // FactionDepositAllItems deposits every cargo item into faction storage at the
-// docked station, one faction_deposit_items per cargo line.
+// docked station in one bulk deposit_items (target "faction").
 func (c *Client) FactionDepositAllItems(ctx context.Context) error {
-	return c.depositAllWith(ctx, "faction_deposit_all", "faction storage", func(ctx context.Context, itemID string, qty float64) error {
-		return c.FactionDepositItems(ctx, itemID, int(qty))
-	})
+	return c.depositAllWith(ctx, "faction_deposit_all", "faction storage", c.bulkDepositTo("faction"))
 }
 
-// depositAllWith deposits every cargo line through deposit, reporting under
-// command and naming dest ("storage", "faction storage") in its progress lines.
-func (c *Client) depositAllWith(ctx context.Context, command, dest string, deposit func(ctx context.Context, itemID string, qty float64) error) error {
+// bulkDepositFunc moves a set of cargo lines in one request and reports each
+// line's outcome. A seam so depositAllWith is testable without a server.
+type bulkDepositFunc func(ctx context.Context, items []StorageItem) ([]serverapi.BulkStorageItemResult, error)
+
+// bulkDepositTo returns a bulkDepositFunc that sends one deposit_items with the
+// given target ("" = own station storage).
+func (c *Client) bulkDepositTo(target string) bulkDepositFunc {
+	return func(ctx context.Context, items []StorageItem) ([]serverapi.BulkStorageItemResult, error) {
+		var extra map[string]any
+		if target != "" {
+			extra = map[string]any{"target": target}
+		}
+		return c.BulkStorageTransfer(ctx, "deposit_items", items, extra)
+	}
+}
+
+// depositAllWith deposits every cargo line in one bulk request through deposit,
+// reporting under command and naming dest ("storage", "faction storage") in its
+// progress lines.
+func (c *Client) depositAllWith(ctx context.Context, command, dest string, deposit bulkDepositFunc) error {
 	state := c.GetState()
 	if !state.Doc {
 		return fmt.Errorf("must be docked at station to deposit items")
 	}
 
-	// Refresh cargo from the server before iterating. Many responses update
-	// state.Ship.Cargo as a side effect, but some flows (e.g. running
-	// deposit_all right after login) leave the client-side cargo slice empty
-	// even when the server's cargo is full. Ask explicitly and then read the
-	// freshly-parsed state.
-	//
-	// GetCargo is fire-and-forget over the WebSocket, so Send returns before
-	// the reply is processed into state. Without a wait here the outer loop
-	// iterates stale cargo — we've seen this surface as "requested quantity
-	// 12 exceeds available 8" when the pre-refresh quantity no longer
-	// matches the server's.
+	// Refresh cargo from the server first: some flows (deposit_all right after
+	// login) leave the client-side cargo slice empty while the server's hold is
+	// full. GetCargo blocks until the reply is parsed into State.
 	if err := c.GetCargo(ctx); err != nil {
-		c.debugLogger.Printf("DepositAllItems: get_cargo refresh failed: %v", err)
-		// Fall through and try with whatever state we have.
+		c.debugLogger.Printf("%s: get_cargo refresh failed: %v", command, err)
 	} else {
-		// GetCargo now blocks via execQuery until parseGetCargoData has
-		// populated State, so the snapshot here reflects fresh server
-		// cargo. The previous SleepQuick workaround is no longer needed.
 		state = c.GetState()
 	}
 
-	if len(state.Ship.Cargo) == 0 {
+	items := make([]StorageItem, 0, len(state.Ship.Cargo))
+	for _, it := range state.Ship.Cargo {
+		if qty := int(it.Quantity); qty > 0 {
+			items = append(items, StorageItem{ItemID: it.ItemID, Quantity: qty})
+		}
+	}
+	if len(items) == 0 {
 		fmt.Printf("📦 Cargo is empty, nothing to deposit\n")
 		return &GoalReachedError{
 			Command: command,
@@ -2173,93 +2182,33 @@ func (c *Client) depositAllWith(ctx context.Context, command, dest string, depos
 		}
 	}
 
-	fmt.Printf("📥 Depositing %d cargo items to %s...\n", len(state.Ship.Cargo), dest)
-
-	// Deposit each item in cargo
-	depositErrors := 0
-	successfulDeposits := 0
-	for i, item := range state.Ship.Cargo {
-		if item.Quantity <= 0 {
-			continue
+	fmt.Printf("📥 Depositing %d cargo items to %s in one bulk transfer...\n", len(items), dest)
+	results, err := deposit(ctx, items)
+	if err != nil {
+		var se *ServerError
+		if errors.As(err, &se) && se.Code == "empty_cargo" {
+			return &GoalReachedError{Command: command, Code: "empty_cargo", Message: "Cargo is empty"}
 		}
-
-		// Check context before each deposit
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		// Wait before each deposit to avoid action_pending errors AND to let
-		// any in-flight server responses (from the previous deposit or the
-		// opening get_cargo) land in state before we snapshot it below.
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(SleepQuick):
-		}
-
-		// Refresh state AFTER the wait so we pick up fresh quantities.
-		// Sampling before the wait can see a stale snapshot where a
-		// previously-deposited item still appears, or where an item we're
-		// about to deposit has a different quantity than the server holds.
-		currentState := c.GetState()
-
-		// Find this item in the current cargo and check actual quantity
-		var currentQty float64
-		for _, cargoItem := range currentState.Ship.Cargo {
-			if cargoItem.ItemID == item.ItemID {
-				currentQty = cargoItem.Quantity
-				break
-			}
-		}
-
-		// Skip if item no longer exists in cargo or quantity is 0
-		if currentQty <= 0 {
-			fmt.Printf("   [%d/%d] ⊘ Skipping %s (no longer in cargo)\n", i+1, len(state.Ship.Cargo), item.ItemID)
-			continue
-		}
-
-		// Deposit the current quantity (not the snapshot quantity)
-		if err := deposit(ctx, item.ItemID, currentQty); err != nil {
-			var se *ServerError
-			if errors.As(err, &se) && se.Code == "empty_cargo" {
-				fmt.Printf("📦 Cargo now empty after %d deposit(s)\n", successfulDeposits)
-				return &GoalReachedError{
-					Command: command,
-					Code:    "empty_cargo",
-					Message: "Cargo is empty",
-				}
-			}
-			fmt.Printf("   [%d/%d] ✗ Failed to deposit %.0f x %s: %v\n", i+1, len(state.Ship.Cargo), currentQty, item.ItemID, err)
-			c.debugLogger.Printf("Failed to deposit %s: %v", item.ItemID, err)
-			depositErrors++
-			// If action is pending, wait longer before next item
-			if strings.Contains(err.Error(), "action_pending") || strings.Contains(err.Error(), "already pending") {
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(SleepShort):
-				}
-			}
-			// Continue depositing other items even if one fails
-		} else {
-			fmt.Printf("   [%d/%d] ✓ Deposited %.0f x %s to %s\n", i+1, len(state.Ship.Cargo), currentQty, item.ItemID, dest)
-			c.debugLogger.Printf("Deposited %s x%.0f", item.ItemID, currentQty)
-			successfulDeposits++
-			// Brief delay between deposits
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(SleepShort):
-			}
-		}
+		return fmt.Errorf("%s: %w", command, err)
 	}
 
-	fmt.Printf("📥 Deposit complete: %d successful, %d failed\n", successfulDeposits, depositErrors)
-
-	if depositErrors > 0 {
-		return fmt.Errorf("failed to deposit %d out of %d items", depositErrors, len(state.Ship.Cargo))
+	failed := 0
+	for i, r := range results {
+		if r.Success {
+			fmt.Printf("   [%d/%d] ✓ Deposited %d x %s to %s\n", i+1, len(results), r.Quantity, r.ItemID, dest)
+			continue
+		}
+		failed++
+		reason := r.Error
+		if r.Message != "" {
+			reason = r.Message
+		}
+		fmt.Printf("   [%d/%d] ✗ Failed to deposit %d x %s: %s\n", i+1, len(results), r.Quantity, r.ItemID, reason)
 	}
-
+	fmt.Printf("📥 Deposit complete: %d successful, %d failed\n", len(results)-failed, failed)
+	if failed > 0 {
+		return fmt.Errorf("failed to deposit %d out of %d items", failed, len(results))
+	}
 	return nil
 }
 

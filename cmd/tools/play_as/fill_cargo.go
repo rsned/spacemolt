@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rsned/spacemolt/pkg/game"
+	"github.com/rsned/spacemolt/pkg/game/serverapi"
 )
 
 // fillCargoOptions mirrors the flags accepted by the `fill_cargo` REPL command.
@@ -123,12 +124,68 @@ func runFillCargo(ctx context.Context, client game.GameClient, opts fillCargoOpt
 	}
 	fmt.Printf("%s %d stack(s) of %q, %d of %d free cargo space:\n", verb, len(plan), opts.category, total, cargo.Available)
 
-	moved := 0
-	for _, s := range plan {
-		if opts.dryRun {
+	if opts.dryRun {
+		for _, s := range plan {
 			fmt.Printf("  %-32s %6d  (space %d)\n", s.ItemID, s.Quantity, s.Space)
+		}
+		return nil
+	}
+
+	var moved int
+	if bulk, ok := client.(bulkStorageClient); ok {
+		var err error
+		moved, err = fillCargoBulk(ctx, bulk, plan)
+		if err != nil {
+			return fmt.Errorf("fill_cargo: %w", err)
+		}
+	} else {
+		moved = fillCargoEach(ctx, client, plan)
+	}
+	fmt.Printf("Moved %d cargo space into the hold.\n", moved)
+	return nil
+}
+
+// bulkStorageClient is a transport that can move many items in one
+// deposit_items/withdraw_items (the WebSocket client); others fall back to one
+// call per item.
+type bulkStorageClient interface {
+	BulkStorageTransfer(ctx context.Context, command string, items []game.StorageItem, extra map[string]any) ([]serverapi.BulkStorageItemResult, error)
+}
+
+// fillCargoBulk withdraws the whole plan in one bulk withdraw_items and
+// returns the cargo space actually moved (failed lines count nothing).
+func fillCargoBulk(ctx context.Context, client bulkStorageClient, plan []fillStep) (int, error) {
+	items := make([]game.StorageItem, len(plan))
+	space := make(map[string]int, len(plan))
+	for i, s := range plan {
+		items[i] = game.StorageItem{ItemID: s.ItemID, Quantity: s.Quantity}
+		space[s.ItemID] = s.Space
+	}
+	results, err := client.BulkStorageTransfer(ctx, "withdraw_items", items, nil)
+	if err != nil {
+		return 0, err
+	}
+	moved := 0
+	for _, r := range results {
+		if !r.Success {
+			reason := r.Error
+			if r.Message != "" {
+				reason = r.Message
+			}
+			fmt.Printf("  ❌ %-30s %6d  %s\n", r.ItemID, r.Quantity, reason)
 			continue
 		}
+		moved += space[r.ItemID]
+		fmt.Printf("  ✓ %-30s %6d  (space %d)\n", r.ItemID, r.Quantity, space[r.ItemID])
+	}
+	return moved, nil
+}
+
+// fillCargoEach withdraws the plan one withdraw_items per item, for transports
+// without bulk transfers.
+func fillCargoEach(ctx context.Context, client game.GameClient, plan []fillStep) int {
+	moved := 0
+	for _, s := range plan {
 		if err := client.WithdrawItems(ctx, s.ItemID, float64(s.Quantity)); err != nil {
 			fmt.Printf("  ❌ %-30s %6d  %v\n", s.ItemID, s.Quantity, err)
 			continue
@@ -136,8 +193,5 @@ func runFillCargo(ctx context.Context, client game.GameClient, opts fillCargoOpt
 		moved += s.Space
 		fmt.Printf("  ✓ %-30s %6d  (space %d)\n", s.ItemID, s.Quantity, s.Space)
 	}
-	if !opts.dryRun {
-		fmt.Printf("Moved %d cargo space into the hold.\n", moved)
-	}
-	return nil
+	return moved
 }
