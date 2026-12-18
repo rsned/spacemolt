@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/rsned/spacemolt/internal/protocol"
@@ -49,6 +50,13 @@ func (c *Client) BulkStorageTransfer(ctx context.Context, command string, items 
 	}
 	resp, err := c.await(ctx, h)
 	if err != nil {
+		if bulkItemsRejected(err) {
+			// The WebSocket API (12-18) rejects items[] with
+			// "invalid_payload: Unknown parameter(s): items"; only the v2 HTTP
+			// API documents it. Move the lines one call each instead.
+			c.debugLogger.Printf("%s: items[] rejected (%v); falling back to one call per item", command, err)
+			return c.storageTransferEach(ctx, command, items, extra), nil
+		}
 		return nil, err
 	}
 	if rerr := c.GetCargo(ctx); rerr != nil {
@@ -77,4 +85,45 @@ func parseBulkStorageResults(command string, payload map[string]any) ([]serverap
 		return nil, fmt.Errorf("%s: bulk reply has no per-item results: %s", command, raw)
 	}
 	return out.Results, nil
+}
+
+// bulkItemsRejected reports whether err is the server refusing the items[]
+// parameter itself, as opposed to a failure of the transfer.
+func bulkItemsRejected(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "invalid_payload") && strings.Contains(msg, "items")
+}
+
+// storageTransferEach moves items one deposit_items/withdraw_items per line,
+// a tick apart, and reports each line's outcome in the bulk result shape.
+func (c *Client) storageTransferEach(ctx context.Context, command string, items []StorageItem, extra map[string]any) []serverapi.BulkStorageItemResult {
+	out := make([]serverapi.BulkStorageItemResult, 0, len(items))
+	for i, it := range items {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return out
+			case <-time.After(SleepShort):
+			}
+		}
+		payload := map[string]any{"item_id": it.ItemID, "quantity": it.Quantity}
+		for k, v := range extra {
+			payload[k] = v
+		}
+		var err error
+		if command == "deposit_items" {
+			err = c.DepositItemsPayload(ctx, payload)
+		} else {
+			err = c.WithdrawItemsPayload(ctx, payload)
+		}
+		r := serverapi.BulkStorageItemResult{ItemID: it.ItemID, Quantity: it.Quantity, Success: err == nil}
+		if err != nil {
+			r.Error = err.Error()
+		}
+		out = append(out, r)
+	}
+	if err := c.GetCargo(ctx); err != nil {
+		c.debugLogger.Printf("%s: cargo refresh after per-item transfer failed: %v", command, err)
+	}
+	return out
 }

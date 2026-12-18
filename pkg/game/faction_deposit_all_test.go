@@ -101,3 +101,13 @@ func TestParseBulkStorageResults_SingleItemReplyIsAnError(t *testing.T) {
 		t.Fatal("want an error for a reply without results")
 	}
 }
+
+func TestBulkItemsRejected(t *testing.T) {
+	rejected := errors.New("faction_deposit_all: invalid_payload: Unknown parameter(s): items. Valid parameters: item_id, quantity")
+	if !bulkItemsRejected(rejected) {
+		t.Error("server rejection of items[] not recognised")
+	}
+	if bulkItemsRejected(errors.New("not_docked: you must be docked")) {
+		t.Error("an ordinary failure was treated as an items[] rejection")
+	}
+}
