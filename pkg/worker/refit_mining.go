@@ -77,12 +77,24 @@ func (d *WorkerDispatch) RefitMining(ctx context.Context, class string) error {
 	if err != nil {
 		return fmt.Errorf("refit_mining: %w", err)
 	}
-	strip, add := planMiningRefit(installed, miningFit)
+	return d.applyFit(ctx, "refit_mining", installed, miningFit, true)
+}
+
+// applyFit fits the docked ship from installed to want: strip what want does
+// not list, deposit what is aboard but not needed, then install the shortfall
+// in want order, withdrawing from station storage only what is not aboard.
+// verb prefixes errors and output. depositAll also deposits cargo that has
+// nothing to do with the fit (refit_mining clears an earlier failed run's
+// leftovers); without it only the stripped modules go to storage, so a ship
+// keeps its hold.
+func (d *WorkerDispatch) applyFit(ctx context.Context, verb string, installed []installedModule, want []string, depositAll bool) error {
+	var err error
+	strip, add := planMiningRefit(installed, want)
 	if err = d.stripModules(ctx, strip); err != nil {
 		return err
 	}
 	if err = d.Client.GetCargo(ctx); err != nil {
-		return fmt.Errorf("refit_mining: get_cargo: %w", err)
+		return fmt.Errorf("%s: get_cargo: %w", verb, err)
 	}
 	aboard := map[string]int{}
 	if st := d.Client.GetState(); st != nil {
@@ -94,17 +106,25 @@ func (d *WorkerDispatch) RefitMining(ctx context.Context, class string) error {
 	for _, item := range add {
 		need[item]++
 	}
+	stripped := map[string]int{}
+	for _, m := range strip {
+		stripped[m.TypeID]++
+	}
 	for item, n := range aboard {
-		if extra := n - need[item]; extra > 0 {
+		extra := n - need[item]
+		if !depositAll {
+			extra = min(extra, stripped[item])
+		}
+		if extra > 0 {
 			if err = d.Client.DepositItems(ctx, item, float64(extra)); err != nil {
-				return fmt.Errorf("refit_mining: deposit %d %s: %w", extra, item, err)
+				return fmt.Errorf("%s: deposit %d %s: %w", verb, extra, item, err)
 			}
 			aboard[item] -= extra
 		}
 	}
 	if len(add) == 0 {
 		if len(strip) == 0 {
-			fmt.Fprintln(d.Out, "refit_mining: already fitted") //nolint:errcheck
+			fmt.Fprintf(d.Out, "%s: already fitted\n", verb) //nolint:errcheck
 		}
 		return nil
 	}
@@ -112,21 +132,21 @@ func (d *WorkerDispatch) RefitMining(ctx context.Context, class string) error {
 		if aboard[item] > 0 {
 			aboard[item]--
 		} else if err = d.Client.WithdrawItems(ctx, item, 1); err != nil {
-			return fmt.Errorf("refit_mining: withdraw %s: %w", item, err)
+			return fmt.Errorf("%s: withdraw %s: %w", verb, item, err)
 		}
 		if err = d.Client.InstallMod(ctx, item); err != nil {
-			return fmt.Errorf("refit_mining: install %s: %w", item, err)
+			return fmt.Errorf("%s: install %s: %w", verb, item, err)
 		}
 		settle(ctx, game.SleepQuick)
 	}
 	if err = d.Client.GetShip(ctx); err != nil {
-		return fmt.Errorf("refit_mining: get_ship after fit: %w", err)
+		return fmt.Errorf("%s: get_ship after fit: %w", verb, err)
 	}
 	final, err := shipModules(d.Client.GetRawJSON("ship"))
 	if err != nil {
-		return fmt.Errorf("refit_mining: %w", err)
+		return fmt.Errorf("%s: %w", verb, err)
 	}
-	fmt.Fprintf(d.Out, "refit_mining: fitted %s\n", strings.Join(typeIDs(final), ",")) //nolint:errcheck
+	fmt.Fprintf(d.Out, "%s: fitted %s\n", verb, strings.Join(typeIDs(final), ",")) //nolint:errcheck
 	return d.Client.GetCargo(ctx)
 }
 

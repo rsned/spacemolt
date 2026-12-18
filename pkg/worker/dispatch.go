@@ -347,7 +347,7 @@ var supported = map[string]bool{
 	// schedule seed is recognised and skipped instead of falling through to the
 	// unknown-command error on every cycle, forever. See its case in Run.
 	"get_system_agents": true, "get_nearby": true,
-	"release": true, "release_at": true, "faction_accept_invite": true, "switch_hull": true, "buy_listed_ship": true, "refit_mining": true,
+	"release": true, "release_at": true, "faction_accept_invite": true, "switch_hull": true, "buy_listed_ship": true, "refit_mining": true, "refit_keep": true,
 }
 
 // Supports reports whether cmd is in the curated worker vocabulary.
@@ -476,6 +476,10 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 			return fmt.Errorf("refit_mining: want CLASS (the hull to fit, e.g. archimedes), got %v", args)
 		}
 		return d.RefitMining(ctx, args[0])
+	case "refit_keep":
+		// refit_keep [EXTRA_MODULE...]: refit_ship to current class specs,
+		// then restore the old fit plus the extras and the old hold.
+		return d.RefitKeep(ctx, args)
 	case "buy_listed_ship":
 		if len(args) < 2 {
 			return fmt.Errorf("buy_listed_ship: want CLASS MAX_PRICE, got %v", args)
