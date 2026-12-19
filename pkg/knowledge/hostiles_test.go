@@ -2,7 +2,9 @@ package knowledge
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
 )
@@ -120,5 +122,28 @@ func TestRecordHostileSpecs(t *testing.T) {
 	}
 	if hull != 6400 || shield != 9600 || rows != 1 || count != 8 {
 		t.Errorf("hull %d shield %d loadout rows %d count %d; want 6400 9600 1 8", hull, shield, rows, count)
+	}
+}
+
+func TestRepeaterSystemsSince(t *testing.T) {
+	kb := newTestSQLiteKB(t)
+	ctx := context.Background()
+	pane := serverapi.RepeaterInfo{RepeaterID: "r1", Name: "Repeater Pane", ShipClass: "pane"}
+	spire := serverapi.RepeaterInfo{RepeaterID: "r2", Name: "Repeater Spire", ShipClass: "spire"}
+	if _, err := CaptureHostilesNearby(ctx, kb, []serverapi.RepeaterInfo{pane, spire}, "mile_mark", "thunderhead", "explorer-7", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CaptureHostilesNearby(ctx, kb, []serverapi.RepeaterInfo{pane}, "whitecap", "whitecap_belt", "explorer-7", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kb.db.Exec(`UPDATE hostile_sightings SET observed_utc = '2026-11-01T00:00:00Z' WHERE system_id = 'whitecap'`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := kb.RepeaterSystemsSince(ctx, time.Now().Add(-7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !strings.Contains(got["mile_mark"], "repeater_pane") || !strings.Contains(got["mile_mark"], "repeater_spire") {
+		t.Fatalf("got %v, want mile_mark only, naming its pane and spire", got)
 	}
 }

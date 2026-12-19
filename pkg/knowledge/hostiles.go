@@ -113,6 +113,47 @@ func (kb *SQLiteKB) RecordHostileSightings(ctx context.Context, rows []HostileSi
 	return tx.Commit()
 }
 
+// RepeaterReader lists systems with recent repeater sightings. SQLiteKB
+// implements it.
+type RepeaterReader interface {
+	RepeaterSystemsSince(ctx context.Context, since time.Time) (map[string]string, error)
+}
+
+// RepeaterSystemsSince maps each system with a repeater sighting at or after
+// since to a short description ("repeater_pane x3, repeater_spire x1, last
+// seen <utc>"), counting distinct repeaters per type.
+func (kb *SQLiteKB) RepeaterSystemsSince(ctx context.Context, since time.Time) (map[string]string, error) {
+	rows, err := kb.db.QueryContext(ctx, `
+		SELECT system_id, hostile_type, COUNT(DISTINCT hostile_id), MAX(observed_utc)
+		FROM hostile_sightings
+		WHERE hostile_type LIKE 'repeater%' AND system_id != '' AND observed_utc >= ?
+		GROUP BY system_id, hostile_type
+		ORDER BY system_id, hostile_type`, since.UTC().Format(time.RFC3339))
+	if err != nil {
+		return nil, fmt.Errorf("repeater systems: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	parts := map[string][]string{}
+	last := map[string]string{}
+	for rows.Next() {
+		var sys, typ, seen string
+		var n int
+		if err := rows.Scan(&sys, &typ, &n, &seen); err != nil {
+			return nil, fmt.Errorf("repeater systems: %w", err)
+		}
+		parts[sys] = append(parts[sys], fmt.Sprintf("%s x%d", typ, n))
+		last[sys] = max(last[sys], seen)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("repeater systems: %w", err)
+	}
+	out := make(map[string]string, len(parts))
+	for sys, p := range parts {
+		out[sys] = strings.Join(p, ", ") + ", last seen " + last[sys]
+	}
+	return out, nil
+}
+
 // HostileAttack is what one hostile type was observed shooting with in one
 // battle; the hostile_attacks twin of WildlifeAttack. Damage is per weapon,
 // pre-resist.

@@ -58,11 +58,11 @@
 # out and unnecessary. The hunt role finds its own ground; this is recorded for
 # the operator.
 workers:
-  - { agent_id: pirate-6, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }   # pirate unlock done 2026-11-24
-  - { agent_id: pirate-7, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }   # pirate unlock done 2026-11-24
-  - { agent_id: pirate-8, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }   # pirate unlock done 2026-11-24
-  - { agent_id: pirate-9, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }   # pirate unlock done 2026-11-24
-  - { agent_id: pirate-10, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }   # pirate unlock done 2026-11-24
+  - { agent_id: pirate-6, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.10,target=0.15" }   # pirate unlock done 2026-11-24
+  - { agent_id: pirate-7, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.10,target=0.15" }   # pirate unlock done 2026-11-24
+  - { agent_id: pirate-8, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.10,target=0.15" }   # pirate unlock done 2026-11-24
+  - { agent_id: pirate-9, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.10,target=0.15" }   # pirate unlock done 2026-11-24
+  - { agent_id: pirate-10, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.10,target=0.15" }   # pirate unlock done 2026-11-24
 
   # UNLOCK GRADUATES 2026-09-09 — pirate-1/5/13 banked the pirate unlock and were
   # idling in the unlock pool. Role follows the id prefix: pirate-* is `hunt`.
@@ -71,5 +71,5 @@ workers:
   # currently the safest hunters on the roster.
   # pirate-1 left the hunt fleet 2026-12-04 (operator: going to a different fleet)
   # - { agent_id: pirate-1, role: hunt, station: frontier_station }
-  - { agent_id: pirate-5, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }
-  - { agent_id: pirate-13, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.05,target=0.15" }
+  - { agent_id: pirate-5, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.10,target=0.15" }
+  - { agent_id: pirate-13, role: hunt, station: frontier_station, hunt_explore: "provision=0.15,return=0.10,target=0.15" }

@@ -120,10 +120,10 @@ func TestHuntLegRefusedNamesThePOI(t *testing.T) {
 func TestHuntNeedPaysWantsRewardOverFuelByTheMargin(t *testing.T) {
 	t.Parallel()
 	// pirate-9's Nitrogen Bladder of 2026-11-25: 1,288 cr, grounds far out.
-	if huntNeedPays(1288, 20*huntFuelPerJumpDefault*huntFuelCreditsPerUnit) {
-		t.Error("1,288 cr must not clear 20 jumps of fuel")
+	if huntNeedPays(1288, 20*huntFuelPerJumpDefault*13) {
+		t.Error("1,288 cr must not clear 20 jumps of fuel at the 11-25 price of 13")
 	}
-	if !huntNeedPays(8395, 20*huntFuelPerJumpDefault*huntFuelCreditsPerUnit) {
+	if !huntNeedPays(8395, 20*huntFuelPerJumpDefault*13) {
 		t.Error("8,395 cr clears 20 jumps of fuel")
 	}
 	if !huntNeedPays(150, 100) || huntNeedPays(149, 100) {
@@ -131,5 +131,33 @@ func TestHuntNeedPaysWantsRewardOverFuelByTheMargin(t *testing.T) {
 	}
 	if !huntNeedPays(1, 0) {
 		t.Error("a need at the ground and the base costs no fuel and always pays")
+	}
+}
+
+func TestHuntNeedFuelCostUsesTheStationPrice(t *testing.T) {
+	_, deps, _ := huntFuelFixture(t, 100, 100)
+	deps.Client.GetState().CurrentPOI = "haven_station"
+	// No price source: the default unit price.
+	if got, want := huntNeedFuelCost(deps, 10), 10*huntFuelPerJumpDefault*huntFuelDefaultUnitPrice; got != want {
+		t.Errorf("no price source: got %d, want %d", got, want)
+	}
+	deps.FuelPriceAt = func(id string) (float64, bool) {
+		if id == "haven_station" {
+			return 2.5, true
+		}
+		return 0, false
+	}
+	if got, want := huntNeedFuelCost(deps, 10), 200; got != want {
+		t.Errorf("2.5 a unit at the station: got %d, want %d", got, want)
+	}
+	deps.Client.GetState().CurrentPOI = "some_belt"
+	if got, want := huntNeedFuelCost(deps, 10), 10*huntFuelPerJumpDefault*huntFuelDefaultUnitPrice; got != want {
+		t.Errorf("no known price here: got %d, want %d", got, want)
+	}
+	// pirate-7's 614 cr for 11 jumps, refused at 13 a unit, pays at 3.
+	deps.Client.GetState().CurrentPOI = "haven_station"
+	deps.FuelPriceAt = func(string) (float64, bool) { return 3, true }
+	if !huntNeedPays(614, huntNeedFuelCost(deps, 11)) {
+		t.Error("614 cr clears 11 jumps of fuel at 3 a unit")
 	}
 }

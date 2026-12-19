@@ -655,9 +655,14 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 		if d.Market != nil {
 			sellers = d.Market.FindItemSellers
 		}
+		var fuelPriceAt FuelPriceAt
+		if d.Market != nil {
+			fuelPriceAt = buildFuelPriceAt(ctx, d.Market)
+		}
 		bi := buildinfo.Get()
 		return Hunt(ctx, HuntDeps{
-			Client: d.Client, KB: d.KB, Out: d.Out, AgentID: d.AgentID,
+			FuelPriceAt: fuelPriceAt,
+			Client:      d.Client, KB: d.KB, Out: d.Out, AgentID: d.AgentID,
 			Decider: huntdecide.Recorder{
 				Inner: huntdecide.Explorer{Inner: huntRules{}, Epsilon: d.HuntExplore},
 				Log:   huntLog,

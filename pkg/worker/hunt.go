@@ -232,6 +232,10 @@ type HuntDeps struct {
 	// NowFn returns the current wall-clock time (nil -> time.Now); injected
 	// for deterministic tests, mirroring Haul/Missions' Now field.
 	NowFn func() time.Time
+	// FuelPriceAt is each station's captured all-in fuel price (price plus
+	// the empire's fuel tax). nil leaves refuelling price-blind: no cheap-pump
+	// top-ups, and routes refuel on the tank threshold alone.
+	FuelPriceAt FuelPriceAt
 	// MaxDifficulty caps admissible mission difficulty (0 -> huntDefaultMaxDifficulty).
 	MaxDifficulty int
 	// WildlifeOnly restricts accepted missions to the wildlife-cull allowlist
@@ -512,7 +516,7 @@ func Hunt(ctx context.Context, deps HuntDeps) error {
 	// grow back, so top it up here or carry the damage into every pass that
 	// follows.
 	huntRepairAtDock(ctx, deps, out, who, deps.Client.GetState())
-	huntRefuelAtHome(ctx, deps, out, who)
+	huntRefuelWhenCheap(ctx, deps, out, who)
 
 	// A one-off errand the operator left (hunt_errand.go) goes before the
 	// next job: no sortie is open here.
@@ -2455,7 +2459,7 @@ func huntTravelToWildlifePOI(ctx context.Context, deps HuntDeps, out io.Writer, 
 		}
 	}
 	fmt.Fprintf(out, "hunt: heading to %s/%s (%s) to find wildlife\n", destSystem, destPOI, why) //nolint:errcheck
-	ap := AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB}
+	ap := AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB, FuelPriceAt: deps.FuelPriceAt, PassDearPumps: true}
 	if policed {
 		var err error
 		if ap, err = huntAutopilot(ctx, deps, out, false); err != nil {
@@ -2755,7 +2759,7 @@ func huntRecoverToStation(ctx context.Context, deps HuntDeps, out io.Writer, cur
 	// (Civitas), each with a real station nearby.
 	if fsys, fpoi, hops, ok := huntNearestFuelStation(ctx, deps.KB, current); ok {
 		fmt.Fprintf(out, "hunt: relocating to %s/%s (%d jump(s))\n", fsys, fpoi, hops) //nolint:errcheck
-		if err := Autopilot(ctx, AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB}, fsys, fpoi); err != nil {
+		if err := Autopilot(ctx, AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB, FuelPriceAt: deps.FuelPriceAt, PassDearPumps: true}, fsys, fpoi); err != nil {
 			return fmt.Errorf("relocation transit: %w", err)
 		}
 		if err := deps.Client.Dock(ctx); err != nil {
@@ -2783,7 +2787,7 @@ func huntRecoverToStation(ctx context.Context, deps HuntDeps, out io.Writer, cur
 		name = dest.SystemID
 	}
 	fmt.Fprintf(out, "hunt: relocating to %s (%s/%s, %d jump(s))\n", name, dest.SystemID, station, dest.Hops) //nolint:errcheck
-	if err := Autopilot(ctx, AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB}, dest.SystemID, station); err != nil {
+	if err := Autopilot(ctx, AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB, FuelPriceAt: deps.FuelPriceAt, PassDearPumps: true}, dest.SystemID, station); err != nil {
 		return fmt.Errorf("relocation transit: %w", err)
 	}
 	if err := deps.Client.Dock(ctx); err != nil {

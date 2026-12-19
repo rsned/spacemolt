@@ -162,6 +162,11 @@ type AutopilotDeps struct {
 	// at AutopilotRefuelThreshold. nil (the default for every role that has not opted
 	// in) leaves the legacy price-blind behavior untouched.
 	FuelPriceAt FuelPriceAt
+	// PassDearPumps skips a refuel stop on the way when a cheaper empire pump
+	// further along the route is within reach (cheaperPumpAhead). The hunt
+	// fleet sets it: from 2026-12-14 to 12-16 pirate-10 paid 42,700 cr at two
+	// player stations charging 25 a unit. Needs FuelPriceAt.
+	PassDearPumps bool
 	// KB powers the stronghold gate below. Every role should pass it: the guard
 	// used to live in the CALLERS, which meant each new role started unprotected
 	// and five of them still are — assist.go having none is how assist-sol lost a
@@ -484,7 +489,17 @@ func autopilotOnce(ctx context.Context, deps AutopilotDeps, targetSystem, target
 			here = route[i-1].SystemID
 		}
 		if fuelPerJump > 0 {
-			refuelStopIfShort(ctx, deps.KB, client, out, here, fuelPerJump*(totalJumps-i)+reserve, len(strongholdRefs) == 0, stopped)
+			var cheaperAhead func(string, float64) (string, bool)
+			if deps.PassDearPumps {
+				ahead := make([]string, 0, totalJumps-i)
+				for _, s := range route[i:] {
+					ahead = append(ahead, s.SystemID)
+				}
+				cheaperAhead = func(poi string, fuel float64) (string, bool) {
+					return cheaperPumpAhead(ctx, deps.KB, deps.FuelPriceAt, poi, fuel, fuelPerJump, ahead)
+				}
+			}
+			refuelStopIfShort(ctx, deps.KB, client, out, here, fuelPerJump*(totalJumps-i)+reserve, len(strongholdRefs) == 0, stopped, cheaperAhead)
 		}
 		// Check fuel before each jump — use fuel cells if below 10%.
 		autopilotRefuelIfNeeded(ctx, client, out)

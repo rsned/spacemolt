@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
@@ -249,12 +250,57 @@ func TestHuntPoliceFloorOpensLawlessForClearedAgents(t *testing.T) {
 	}
 	systems := []knowledge.System{{ID: "a", PoliceLevel: 55}, {ID: "wild", PoliceLevel: 0}, {ID: "b", PoliceLevel: 55}}
 	conns := []knowledge.Connection{{FromSystem: "a", ToSystem: "wild"}, {FromSystem: "wild", ToSystem: "b"}}
-	closed := navigation.BFSJumps(huntPolicedGraph(conns, systems, "a", false, huntPolicedMinLevel), "a", []string{"b"})
+	closed := navigation.BFSJumps(huntPolicedGraph(conns, systems, "a", false, huntPolicedMinLevel, nil), "a", []string{"b"})
 	if d, ok := closed["b"]; ok && d < navigation.RouteInf {
 		t.Fatalf("policed graph reaches b through Lawless space (%d)", d)
 	}
-	open := navigation.BFSJumps(huntPolicedGraph(conns, systems, "a", false, floor), "a", []string{"b"})
+	open := navigation.BFSJumps(huntPolicedGraph(conns, systems, "a", false, floor, nil), "a", []string{"b"})
 	if open["b"] != 2 {
 		t.Fatalf("cleared graph: b at %d jumps, want 2", open["b"])
+	}
+}
+
+// repeaterKB is a KB with recent repeater sightings in the given systems.
+type repeaterKB struct {
+	knowledge.Base
+	systems map[string]string
+}
+
+func (k repeaterKB) RepeaterSystemsSince(context.Context, time.Time) (map[string]string, error) {
+	return k.systems, nil
+}
+
+// pirate-10 was destroyed by seven Repeater Panes on arriving at Ticker on
+// 2026-12-18: hunter graphs leave out systems with recent repeaters, except
+// the one the ship is in (it must be able to leave).
+func TestHuntPolicedGraphLeavesOutRepeaterSystems(t *testing.T) {
+	systems := []knowledge.System{{ID: "a", PoliceLevel: 55}, {ID: "ticker", PoliceLevel: 55}, {ID: "b", PoliceLevel: 55}}
+	conns := []knowledge.Connection{{FromSystem: "a", ToSystem: "ticker"}, {FromSystem: "ticker", ToSystem: "b"}}
+	barred := map[string]string{"ticker": "repeater_pane x7"}
+	dist := navigation.BFSJumps(huntPolicedGraph(conns, systems, "a", false, 0, barred), "a", []string{"ticker", "b"})
+	for _, id := range []string{"ticker", "b"} {
+		if d, ok := dist[id]; ok && d < navigation.RouteInf {
+			t.Errorf("%s reachable at %d jumps through a repeater system", id, d)
+		}
+	}
+	out := navigation.BFSJumps(huntPolicedGraph(conns, systems, "ticker", false, 0, barred), "ticker", []string{"b"})
+	if out["b"] != 1 {
+		t.Errorf("a ship in the repeater system must still get out: b at %d, want 1", out["b"])
+	}
+}
+
+func TestHuntAutopilotAvoidsRepeaterSystems(t *testing.T) {
+	huntRepeaterCache.reset()
+	kb := repeaterKB{Base: huntNeedKBFixture(t).Base, systems: map[string]string{"ticker": "repeater_pane x7, last seen now"}}
+	ap, err := huntAutopilot(context.Background(), HuntDeps{KB: kb, AgentID: "pirate-10"}, io.Discard, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why := ap.ExtraAvoid["ticker"]; !strings.Contains(why, "repeater") {
+		t.Fatalf("ticker avoid reason = %q, want a repeater reason", why)
+	}
+	// A second leg reads again without panicking on an uncomparable KB.
+	if ap, err = huntAutopilot(context.Background(), HuntDeps{KB: kb, AgentID: "pirate-10"}, io.Discard, false); err != nil || ap.ExtraAvoid["ticker"] == "" {
+		t.Fatalf("second leg: err %v, ticker %q", err, ap.ExtraAvoid["ticker"])
 	}
 }

@@ -55,7 +55,12 @@ type huntRoam struct {
 	// HomeEmptyUTC is when a home-grounds sortie last closed without a kill
 	// (huntNoteHomeSweep); the grounds rest for huntHomeRestAfterEmpty.
 	HomeEmptyUTC string `json:"home_empty_utc,omitempty"`
-	UpdatedUTC   string `json:"updated_utc,omitempty"`
+	// DryStation and DryUTC are the board this hunter found dry and when it
+	// first did; it waits there huntDryBoardWait before moving on
+	// (huntDryBoardWaiting). A found job clears them.
+	DryStation string `json:"dry_station,omitempty"`
+	DryUTC     string `json:"dry_utc,omitempty"`
+	UpdatedUTC string `json:"updated_utc,omitempty"`
 }
 
 // huntRoamPath is <agentsDir>/<agentID>/hunt_roam.json, agentsDir defaulting
@@ -166,6 +171,13 @@ const (
 	// same three Cloverfield grounds about 40 times an hour between them,
 	// nearly all empty, and each burned most of a tank every two hours.
 	huntHomeRestAfterEmpty = 30 * time.Minute
+	// huntDryBoardWait is how long a hunter stays at a dry board, re-reading
+	// it every game.SleepMissionBoardPoll, before flying to the next one.
+	// Until 2026-12-09 it left on the first dry read: pirate-9 made 669 jumps
+	// in a day on its First Step beat, earned about 10,400 and spent about
+	// 30,000 on fuel. Postings turn over on the server's timer, so a short
+	// wait at a board is free and a hop is not.
+	huntDryBoardWait = 45 * time.Minute
 
 	// The kinds huntNextMove returns.
 	huntMoveStation = "station"
@@ -269,7 +281,7 @@ func huntRoamFoundJob(deps HuntDeps, out io.Writer) {
 		return
 	}
 	r, err := loadHuntRoam(huntRoamPath(deps.AgentsDir, deps.AgentID))
-	if err == nil && r.DryPasses == 0 && len(r.Visited) == 0 {
+	if err == nil && r.DryPasses == 0 && len(r.Visited) == 0 && r.DryStation == "" {
 		return
 	}
 	// Held needs keep their own radius.
@@ -428,9 +440,12 @@ func huntRoamAfterDry(ctx context.Context, deps HuntDeps, out io.Writer, who str
 	}
 	// Distances on the routes a hunter may fly: policed, plus the final hop
 	// into cloverfield for the home check (never through it).
-	graph := huntPolicedGraph(conns, systems, current, true, huntPoliceFloor(deps))
+	graph := huntPolicedGraph(conns, systems, current, true, huntPoliceFloor(deps), huntRepeaterSystems(ctx, deps.KB))
 
 	roam := huntLoadRoam(deps, out)
+	if st.Doc && st.CurrentPOI != huntHomePOI && huntDryBoardWaiting(deps, out, who, &roam, st.CurrentPOI) {
+		return false
+	}
 	roam.Visited = huntAddVisited(roam.Visited, current)
 	stations := huntNearbyEmpireStations(ctx, deps.KB, graph, current, systems, huntPoliceFloor(deps))
 	kind, target := huntNextMove(graph, current, stations, roam, systems)
@@ -549,7 +564,7 @@ func huntTravelToHomeGround(ctx context.Context, deps HuntDeps, out io.Writer, e
 		return "", fmt.Errorf("connections: %w", err)
 	}
 	// Home grounds are counted out from cloverfield over policed jumps.
-	graph := huntPolicedGraph(conns, systems, huntHomeSystem, true, huntPolicedMinLevel)
+	graph := huntPolicedGraph(conns, systems, huntHomeSystem, true, huntPolicedMinLevel, huntRepeaterSystems(ctx, deps.KB))
 	for _, sys := range huntHomeGrounds(graph, systems) {
 		skip := slices.Clone(exclude)
 		for {
@@ -625,4 +640,20 @@ func huntNoteHomeSweep(deps HuntDeps, out io.Writer, kills int) {
 	r.HomeEmptyUTC = rfc(now)
 	huntSaveRoam(deps, out, r)
 	fmt.Fprintf(out, "hunt[%s]: home grounds swept empty; leaving them alone for %s\n", huntWho(deps), huntHomeRestAfterEmpty) //nolint:errcheck
+}
+
+// huntDryBoardWaiting reports whether a hunter docked at the dry board
+// station should stay for another read instead of moving on. The first dry
+// read at a station starts the clock (and is saved); the hunter leaves once
+// huntDryBoardWait has passed since then.
+func huntDryBoardWaiting(deps HuntDeps, out io.Writer, who string, roam *huntRoam, station string) bool {
+	now := huntNow(deps)
+	since, err := time.Parse(time.RFC3339, roam.DryUTC)
+	if roam.DryStation != station || err != nil {
+		roam.DryStation, roam.DryUTC = station, rfc(now)
+		huntSaveRoam(deps, out, *roam)
+		fmt.Fprintf(out, "hunt[%s]: board at %s dry; waiting up to %v for new postings before moving on\n", who, station, huntDryBoardWait) //nolint:errcheck
+		return true
+	}
+	return now.Sub(since) < huntDryBoardWait
 }

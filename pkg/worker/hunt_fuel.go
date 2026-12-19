@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -34,10 +35,12 @@ const (
 	// huntFuelStrandedJumps: a docked hunter holding less than this many
 	// jumps of fuel, and unable to buy more, stays docked.
 	huntFuelStrandedJumps = 2
-	// huntFuelCreditsPerUnit prices a unit of fuel when weighing a need. The
-	// fleet paid 11.6 on average on 2026-11-25 (7 at Ramen's Rest, 13 at Node
-	// Beta, 16 to 19 at Solarian stations).
-	huntFuelCreditsPerUnit = 13
+	// huntFuelDefaultUnitPrice prices a unit of fuel when weighing a need
+	// and the station's own price is not known. The fleet paid 11.6 on
+	// average on 2026-11-25; after the devs cut empire fuel prices it paid
+	// 1.9 (Outerrim) to 4.1 (Nebula) with tax on 2026-12-18. At the old 13
+	// the check refused needs that paid, such as 614 cr for 11 jumps.
+	huntFuelDefaultUnitPrice = 4
 	// huntNeedRewardMargin is how far a need's reward must clear the fuel for
 	// its trip (operator decision 2026-11-25). That day fuel took 72% of
 	// hunter income and 27 of 94 needs paid less than they cost.
@@ -56,9 +59,27 @@ func huntFuelPerJump(deps HuntDeps) int {
 	return huntFuelPerJumpDefault
 }
 
-// huntNeedFuelCost prices the fuel for one trip of jumps jumps.
+// huntNeedFuelCost prices the fuel for one trip of jumps jumps at the
+// all-in price where the hunter is, or huntFuelDefaultUnitPrice.
 func huntNeedFuelCost(deps HuntDeps, jumps int) int {
-	return jumps * huntFuelPerJump(deps) * huntFuelCreditsPerUnit
+	units := float64(jumps * huntFuelPerJump(deps))
+	return int(math.Ceil(units * huntFuelUnitPrice(deps)))
+}
+
+// huntFuelUnitPrice is the captured all-in fuel price at the hunter's POI,
+// or huntFuelDefaultUnitPrice when there is none.
+func huntFuelUnitPrice(deps HuntDeps) float64 {
+	if deps.FuelPriceAt == nil || deps.Client == nil {
+		return huntFuelDefaultUnitPrice
+	}
+	st := deps.Client.GetState()
+	if st == nil || st.CurrentPOI == "" {
+		return huntFuelDefaultUnitPrice
+	}
+	if price, ok := deps.FuelPriceAt(st.CurrentPOI); ok && price > 0 {
+		return price
+	}
+	return huntFuelDefaultUnitPrice
 }
 
 // huntNeedPays reports whether reward clears fuelCost by
@@ -259,28 +280,49 @@ func huntLegRefused(err, reason error) string {
 	return rest
 }
 
-// huntHomeRefuelBelow is the tank fraction under which a hunter docked at
-// Conjunction Junction fills up. Fuel there is 3 cr a unit (operator,
-// 2026-12-06) against about 8 at First Step, where the tanks were being
-// filled until then.
+// huntHomeRefuelBelow is the tank fraction under which a docked hunter fills
+// up at Conjunction Junction or at any cheap pump. Fuel at CJ is 3 cr a unit
+// (operator, 2026-12-06).
 const huntHomeRefuelBelow = 0.75
 
-// huntRefuelAtHome fills the tank of a hunter docked at home once it is under
-// huntHomeRefuelBelow. A refusal is logged and the pass goes on.
-func huntRefuelAtHome(ctx context.Context, deps HuntDeps, out io.Writer, who string) {
+// huntCheapFuelAllIn is the most a pump may charge per unit, empire fuel tax
+// included, for a docked hunter to fill up there before it needs to. Fuel tax
+// is per empire, not per citizenship: 1 cr a unit at Outerrim stations, 2 at
+// Voidborn, 4 at Crimson, 5 at Nebula, 6 at Solarian, 0 at player stations
+// (hunter refuels, 2026-12-05 to 12-09). From 12-05 to 12-09 the hunters
+// paid about 270,000 cr in fuel tax, mostly at Solarian, Nebula and Crimson
+// stations on their beats; filling at cheap pumps on the way leaves less to
+// buy there.
+const huntCheapFuelAllIn = 10
+
+// huntRefuelWhenCheap fills the tank of a docked hunter under
+// huntHomeRefuelBelow when the station is home or its captured all-in price
+// is at most huntCheapFuelAllIn. A refusal is logged and the pass goes on.
+func huntRefuelWhenCheap(ctx context.Context, deps HuntDeps, out io.Writer, who string) {
 	st := deps.Client.GetState()
-	if st == nil || !st.Doc || st.CurrentPOI != huntHomePOI {
+	if st == nil || !st.Doc || st.CurrentPOI == "" {
 		return
+	}
+	where := "at home"
+	if st.CurrentPOI != huntHomePOI {
+		if deps.FuelPriceAt == nil {
+			return
+		}
+		price, ok := deps.FuelPriceAt(st.CurrentPOI)
+		if !ok || price > huntCheapFuelAllIn {
+			return
+		}
+		where = fmt.Sprintf("at %s (%.0f cr a unit with tax)", st.CurrentPOI, price)
 	}
 	fuel, maxFuel := st.GetFuel()
 	if maxFuel <= 0 || fuel/maxFuel >= huntHomeRefuelBelow {
 		return
 	}
 	if err := deps.Client.Refuel(ctx); err != nil {
-		fmt.Fprintf(out, "hunt[%s]: refuel at home (fuel %d of %d): %v\n", who, int(fuel), int(maxFuel), err) //nolint:errcheck
+		fmt.Fprintf(out, "hunt[%s]: refuel %s (fuel %d of %d): %v\n", who, where, int(fuel), int(maxFuel), err) //nolint:errcheck
 		return
 	}
-	fmt.Fprintf(out, "hunt[%s]: refuelled at home from %d of %d\n", who, int(fuel), int(maxFuel)) //nolint:errcheck
+	fmt.Fprintf(out, "hunt[%s]: refuelled %s from %d of %d\n", who, where, int(fuel), int(maxFuel)) //nolint:errcheck
 }
 
 // huntBountyTried is when this process last tried to pay a bounty, so a

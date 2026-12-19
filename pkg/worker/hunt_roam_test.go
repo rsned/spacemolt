@@ -201,6 +201,12 @@ func huntRoamFake(t *testing.T, opts huntFakeOpts) *huntFake {
 	t.Helper()
 	f := newHuntFake(t, opts)
 	f.state.Ship.ClassID = "gauntlet"
+	// The roam tests are about where a dry hunter goes, so the wait at its
+	// dry board (huntDryBoardWaiting) is already over.
+	r := huntRoam{DryStation: f.state.CurrentPOI, DryUTC: "2026-01-01T00:00:00Z"}
+	if err := saveHuntRoam(huntRoamPath(f.agentsDir, "pirate-policed"), r); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 

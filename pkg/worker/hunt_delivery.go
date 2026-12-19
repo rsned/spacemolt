@@ -341,7 +341,7 @@ func huntJumpsFrom(ctx context.Context, kb knowledge.Base, from string, floor in
 	if err != nil {
 		return nil
 	}
-	graph := huntPolicedGraph(conns, systems, from, false, floor)
+	graph := huntPolicedGraph(conns, systems, from, false, floor, huntRepeaterSystems(ctx, kb))
 	ids := make([]string, 0, len(systems))
 	for _, s := range systems {
 		ids = append(ids, s.ID)

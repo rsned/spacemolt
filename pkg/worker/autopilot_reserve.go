@@ -67,7 +67,10 @@ func waitOutBusy(ctx context.Context, retries int, act func() error) error {
 // less than need, the fuel the rest of the route plus its reserve calls for.
 // Best effort: no usable station, a dry desk or a failed hop leaves the ship
 // to fly on as before. Each system is tried at most once per route.
-func refuelStopIfShort(ctx context.Context, kb knowledge.Base, client game.GameClient, out io.Writer, systemID string, need int, unlocked bool, tried map[string]bool) {
+//
+// cheaperAhead, when set, is asked whether the fuel aboard reaches a cheaper
+// pump further along the route (cheaperPumpAhead); the stop is then passed up.
+func refuelStopIfShort(ctx context.Context, kb knowledge.Base, client game.GameClient, out io.Writer, systemID string, need int, unlocked bool, tried map[string]bool, cheaperAhead func(poi string, fuel float64) (string, bool)) {
 	if kb == nil || systemID == "" || tried[systemID] {
 		return
 	}
@@ -91,6 +94,12 @@ func refuelStopIfShort(ctx context.Context, kb knowledge.Base, client game.GameC
 	fuel, maxFuel := st.GetFuel()
 	if fuel >= float64(need) || fuel >= maxFuel {
 		return
+	}
+	if cheaperAhead != nil {
+		if next, ok := cheaperAhead(poi, fuel); ok {
+			fmt.Fprintf(out, "  Fuel %.0f is short of the %d the rest of the route needs; passing %s for the cheaper pump at %s\n", fuel, need, poi, next) //nolint:errcheck
+			return
+		}
 	}
 	tried[systemID] = true
 	fmt.Fprintf(out, "  Fuel %.0f is short of the %d the rest of the route needs; refuelling at %s\n", fuel, need, poi) //nolint:errcheck
@@ -158,4 +167,37 @@ func refuelStationPOI(ctx context.Context, kb knowledge.Base, systemID string, u
 		}
 	}
 	return ""
+}
+
+// cheaperPumpMarginJumps is the fuel, in jumps, a ship must have left over on
+// reaching a cheaper pump to pass up the one it is at: the in-system hop to
+// the station and one spare.
+const cheaperPumpMarginJumps = 2
+
+// cheaperPumpAhead is the nearest public empire station among the systems
+// ahead (in route order; ahead[0] is one jump away) that is known to charge
+// less per unit than poi and that fuel reaches with cheaperPumpMarginJumps to
+// spare. Player stations ahead never count: they may be dry or closed. An
+// unknown price at either end never passes up a stop.
+func cheaperPumpAhead(ctx context.Context, kb knowledge.Base, priceAt FuelPriceAt, poi string, fuel float64, perJump int, ahead []string) (string, bool) {
+	if priceAt == nil || perJump <= 0 {
+		return "", false
+	}
+	here, ok := priceAt(poi)
+	if !ok {
+		return "", false
+	}
+	for i, systemID := range ahead {
+		if fuel < float64((i+1+cheaperPumpMarginJumps)*perJump) {
+			break
+		}
+		next := refuelStationPOI(ctx, kb, systemID, false)
+		if !huntFuelStation(ctx, kb, next) {
+			continue
+		}
+		if price, known := priceAt(next); known && price < here {
+			return next, true
+		}
+	}
+	return "", false
 }
