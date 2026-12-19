@@ -36,6 +36,11 @@ import (
 // work).
 type WorkerDispatch struct {
 	Client game.GameClient
+	// dryDesks remembers stations whose fuel desk answered dry, so the idle
+	// "refuel" stops asking an outpost with no fuel source every pass.
+	dryDeskMu  sync.Mutex
+	dryDesks   dryDeskState
+	dryDeskNow func() time.Time // test seam; nil = time.Now
 	// Outcomes, when set, receives the outcome of work whose command stays
 	// best-effort nil -- ensure_home's trip to the pinned station -- so the line
 	// dashboard can still name the refusal (behaviour:ensure_home).
@@ -439,7 +444,7 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 	case "mine":
 		return d.Client.Mine(ctx)
 	case "refuel":
-		return d.Client.Refuel(ctx)
+		return d.standingRefuel(ctx)
 	case "repair":
 		return d.Client.Repair(ctx)
 	case "deposit_all":
