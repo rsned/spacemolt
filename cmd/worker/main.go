@@ -684,6 +684,12 @@ func main() {
 						}
 						return nil
 					}(),
+					POIEffects: func() worker.LocationEffectsSink {
+						if sink, ok := kb.(worker.LocationEffectsSink); ok {
+							return sink
+						}
+						return nil
+					}(),
 					NextTask: func() *worker.AssignedTask {
 						t := pendingTask.Swap(nil)
 						if t != nil {

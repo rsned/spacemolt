@@ -489,7 +489,11 @@ type POI struct {
 	HazardSeverity int
 	// ParentID (v0.692.0) is the POI this one is attached to in the same
 	// system (a station at a planet); "" when unattached or never seen.
-	ParentID        string
+	ParentID string
+	// LocationEffects (v0.767.0) are the recipe-category modifiers a station
+	// anchored at this POI gets (get_poi location_effects). Only get_poi
+	// carries them, so an empty list never clears what an earlier read saved.
+	LocationEffects []serverapi.POILocationEffect
 	LastUpdatedTick int64
 	// DetectedBy is the agent id that produced this observation. Provenance for
 	// the shared KB so a later capability-aware merge can rank quality; today it

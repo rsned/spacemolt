@@ -11,8 +11,8 @@
 --
 --   sqlite3 spacemolt-knowledge.db < scripts/sql/initialize_database.sql
 --
--- Migrations applied: 23
--- Last Regenerated: 2026-12-12
+-- Migrations applied: 24
+-- Last Regenerated: 2026-12-19
 
 -- ============================================================================
 -- TABLES
@@ -791,6 +791,17 @@ CREATE TABLE players (
 );
 
 
+CREATE TABLE poi_location_effects (
+					poi_id           TEXT NOT NULL,
+					category         TEXT NOT NULL,
+					extra_output_pct INTEGER NOT NULL DEFAULT 0,
+					labor_pct        INTEGER NOT NULL DEFAULT 0,
+					speed_pct        INTEGER NOT NULL DEFAULT 0,
+					seen_tick        INTEGER NOT NULL DEFAULT 0,
+					PRIMARY KEY (poi_id, category)
+				);
+
+
 CREATE TABLE poi_resources (
 	poi_id TEXT NOT NULL,
 	resource_id TEXT NOT NULL,
@@ -1455,6 +1466,8 @@ CREATE INDEX idx_mission_templates_type    ON mission_templates(type);
 
 CREATE INDEX idx_players_empire ON players(empire);
 
+CREATE INDEX idx_poi_location_effects_category ON poi_location_effects(category);
+
 CREATE INDEX idx_pois_expires_at ON pois(expires_at);
 
 CREATE INDEX idx_pois_hazard ON pois(hazard_severity) WHERE hazard_severity > 0;
@@ -1602,4 +1615,5 @@ INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (78, dateti
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (79, datetime('now'));
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (80, datetime('now'));
 INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (81, datetime('now'));
+INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (82, datetime('now'));
 

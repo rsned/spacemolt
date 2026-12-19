@@ -797,6 +797,27 @@ func migrations() []Migration {
 				CREATE INDEX IF NOT EXISTS idx_faction_intel_mines_system ON faction_intel_mines(faction_id, system_id);
 			`,
 		},
+		{
+			version: 82,
+			name:    "poi_location_effects",
+			// get_poi location_effects (v0.767.0): the recipe-category
+			// modifiers a station anchored at the POI gets (the "anchor" and
+			// "star" sources of get_base category_modifiers). Replaced per POI
+			// by a get_poi read that carries any; never cleared by one that
+			// does not, since other read paths omit the field.
+			sql: `
+				CREATE TABLE IF NOT EXISTS poi_location_effects (
+					poi_id           TEXT NOT NULL,
+					category         TEXT NOT NULL,
+					extra_output_pct INTEGER NOT NULL DEFAULT 0,
+					labor_pct        INTEGER NOT NULL DEFAULT 0,
+					speed_pct        INTEGER NOT NULL DEFAULT 0,
+					seen_tick        INTEGER NOT NULL DEFAULT 0,
+					PRIMARY KEY (poi_id, category)
+				);
+				CREATE INDEX IF NOT EXISTS idx_poi_location_effects_category ON poi_location_effects(category);
+			`,
+		},
 	}
 }
 

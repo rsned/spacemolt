@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/rsned/spacemolt/pkg/game"
+	"github.com/rsned/spacemolt/pkg/game/serverapi"
 )
 
 // get_location and get_poi each see fields the other cannot. Rather than
@@ -28,9 +29,14 @@ func TestMergePOIDetail_FillsWhatGetLocationCannotSee(t *testing.T) {
 			{ResourceID: "water_ice", Remaining: 30141, MaxRemaining: 50000},
 			{ResourceID: "carbon_dioxide_ice", Remaining: 8046, MaxRemaining: 9000},
 		},
+		LocationEffects: []serverapi.POILocationEffect{{Category: "Ice Melting", ExtraOutputPct: 2}},
 	}
 
 	mergePOIDetail(&loc, detail)
+
+	if len(loc.LocationEffects) != 1 || loc.LocationEffects[0].Category != "Ice Melting" {
+		t.Errorf("LocationEffects = %v; only get_poi carries them", loc.LocationEffects)
+	}
 
 	if loc.Description == "" {
 		t.Error("Description not merged; only get_poi and survey carry it, so ours go stale without this")

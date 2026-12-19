@@ -135,3 +135,20 @@ func TestFormatBase_HealthyBaseHasNoRepairLines(t *testing.T) {
 		t.Errorf("healthy base shows wreck/repair lines:\n%s", got)
 	}
 }
+
+// An outpost has no station tank (fuel/max_fuel 0); its fuel lives in the
+// faction bunker, reported at the top level as faction_fuel_*. A missing
+// faction_fuel_reserve means an empty bunker.
+const outpostBaseReply = `{"base":{"id":"6867f1a4d84dd4f53a987c677ccd2ccb","name":"Drifting Away To Margaritaville",
+"type":"outpost","hull":12000,"max_hull":12000,"armor":8,"fuel":0,"max_fuel":0},
+"condition":{"condition":"thriving","satisfaction_pct":100},"faction_fuel_capacity":50000,"services":[]}`
+
+func TestFormatBase_FactionBunker(t *testing.T) {
+	got := formatBase([]byte(outpostBaseReply), nil)
+	if !strings.Contains(got, "Bunker    0 / 50,000 faction fuel") {
+		t.Fatalf("outpost bunker missing:\n%s", got)
+	}
+	if got := formatBase([]byte(cjBaseReply), nil); strings.Contains(got, "Bunker") {
+		t.Fatalf("no bunker line without faction_fuel_capacity:\n%s", got)
+	}
+}

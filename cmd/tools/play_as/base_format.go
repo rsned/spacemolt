@@ -77,6 +77,9 @@ func formatBase(raw, facilityRaw []byte) string {
 			Wrecked bool   `json:"wrecked"`
 		} `json:"base"`
 		Repairs *serverapi.StationRepairResponse `json:"repairs"`
+		// The faction fuel bunker; an outpost keeps its fuel only here.
+		FactionFuelReserve  int64 `json:"faction_fuel_reserve"`
+		FactionFuelCapacity int64 `json:"faction_fuel_capacity"`
 	}
 	_ = json.Unmarshal(unwrapActionResult(raw), &named)
 	name := named.Base.Name
@@ -171,6 +174,9 @@ func formatBase(raw, facilityRaw []byte) string {
 		barPctText(st.Bars, "life"), why(stationstate.Life, ""))
 	fmt.Fprintf(&b, "  Fuel      %s %s / %s (%s)%s\n", barOf(st.Bars, "fuel", zones[stationstate.Fuel].Severity),
 		commaInt(snap.FuelReserve), commaInt(snap.FuelCapacity), barPctText(st.Bars, "fuel"), why(stationstate.Fuel, ""))
+	if named.FactionFuelCapacity > 0 {
+		fmt.Fprintf(&b, "  Bunker    %s / %s faction fuel\n", commaInt(named.FactionFuelReserve), commaInt(named.FactionFuelCapacity))
+	}
 
 	var tour []string
 	if snap.TourismRevenue > 0 {

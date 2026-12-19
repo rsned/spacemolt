@@ -291,6 +291,9 @@ type POI struct {
 	// ParentID (v0.692.0) is the POI this one is attached to in the same
 	// system (a station at a planet); seen in Deep Range's get_system list.
 	ParentID string `json:"parent_id,omitempty"`
+	// LocationEffects (v0.767.0) are the recipe-category modifiers a station
+	// anchored here gets; only get_poi carries them.
+	LocationEffects []serverapi.POILocationEffect `json:"location_effects,omitempty"`
 }
 
 // Position represents 3D coordinates (Z is reserved for future use).

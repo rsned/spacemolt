@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/game"
+	"github.com/rsned/spacemolt/pkg/game/serverapi"
 	_ "modernc.org/sqlite"
 )
 
@@ -521,10 +522,52 @@ func (kb *SQLiteKB) RememberPOI(ctx context.Context, poi POI) error {
 		}
 	}
 
+	if err := saveLocationEffectsTx(ctx, tx, poi.ID, poi.LocationEffects, poi.LastUpdatedTick); err != nil {
+		return err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
+	return nil
+}
+
+// RememberLocationEffects saves a get_poi read's location_effects for poiID
+// without touching the POI row (the mine gate's arrival read carries nothing
+// else worth merging). An empty list is a no-op, as in RememberPOI.
+func (kb *SQLiteKB) RememberLocationEffects(ctx context.Context, poiID string, effects []serverapi.POILocationEffect, tick int64) error {
+	if poiID == "" || len(effects) == 0 {
+		return nil
+	}
+	tx, err := kb.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := saveLocationEffectsTx(ctx, tx, poiID, effects, tick); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// saveLocationEffectsTx replaces poiID's location effects with effects; an
+// empty list keeps what is stored (only get_poi carries the field).
+func saveLocationEffectsTx(ctx context.Context, tx *sql.Tx, poiID string, effects []serverapi.POILocationEffect, tick int64) error {
+	if len(effects) == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM poi_location_effects WHERE poi_id = ?`, poiID); err != nil {
+		return fmt.Errorf("failed to clear POI location effects: %w", err)
+	}
+	for _, e := range effects {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR REPLACE INTO poi_location_effects (poi_id, category, extra_output_pct, labor_pct, speed_pct, seen_tick)
+			VALUES (?, ?, ?, ?, ?, ?)
+		`, poiID, e.Category, e.ExtraOutputPct, e.LaborPct, e.SpeedPct, tick); err != nil {
+			return fmt.Errorf("failed to save POI location effect: %w", err)
+		}
+	}
 	return nil
 }
 

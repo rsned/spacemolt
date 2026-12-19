@@ -423,6 +423,7 @@ func GetPOI(ctx context.Context, client game.GameClient) (game.POI, error) {
 		poi.WormholePredictionNeeded = needed
 	}
 	poi.WormholeDestination = resp.WormholeDestination
+	poi.LocationEffects = resp.LocationEffects
 	for _, r := range p.Resources {
 		poi.Resources = append(poi.Resources, game.POIResource{
 			ResourceID: r.ResourceID,
@@ -566,6 +567,9 @@ func mergePOIDetail(dst *game.POI, detail game.POI) {
 	if detail.ParentID != "" {
 		dst.ParentID = detail.ParentID
 	}
+	if len(detail.LocationEffects) > 0 {
+		dst.LocationEffects = detail.LocationEffects
+	}
 	// Capacity is per resource and only get_poi reports it. Match by id: a
 	// resource the detail omits keeps whatever it already had.
 	caps := make(map[string]float64, len(detail.Resources))
@@ -631,6 +635,7 @@ func KBUpdatePOIData(ctx context.Context, client game.GameClient, kb knowledge.B
 		LastUpdatedTick:          currentTick(state),
 		DetectedBy:               detectedBy,
 		ParentID:                 poi.ParentID,
+		LocationEffects:          poi.LocationEffects,
 	}
 	if poi.Hazard != nil {
 		kbPOI.HazardType, kbPOI.HazardSeverity = poi.Hazard.Type, poi.Hazard.Severity
