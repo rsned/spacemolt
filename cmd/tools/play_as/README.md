@@ -45,6 +45,7 @@ Type `help` in the terminal for a full command list. A few highlights:
 | `sell <item> <qty>` | Sell items at station |
 | `cargo` | View ship cargo |
 | `fill_cargo --category=<cat>\|all [--partial] [--dry-run]` | Withdraw this station's storage items of one catalog category (`consumable`, `ore`, `refined`, `component`, `ammo`, `misc`, `unknown`, …), or of every category with `all` (`fill_cargo all` / `--all`), in item-id order, until the hold is full. Whole stacks only by default: a stack too big for the space left is skipped so smaller ones can top it off; `--partial` takes as much of it as fits instead. Must be docked. |
+| `gift_storage <recipient> [--category=<cat>\|all] [--max=N] [--dry-run]` | Gift this station's personal storage (default: every stack; or one catalog category) to a player in bulk `storage` deposits, 100 stacks per request, in item-id order. Each stack is capped at `--max` units (default 100000, the personal-storage per-item ceiling; `0` = no cap), so an older over-cap stack goes in 100k slices, one per run. Each moved stack is appended to `data/overmind/gift-manifest.jsonl` (from, recipient, base, item, qty) so the recipient can forward exactly what it was given. Quote names with spaces. Must be docked. |
 | `set_format <mode>` | Change output format (`raw`, `json`, `styled`) |
 | `state` | Show compact state summary |
 | `help` | Full command list |
