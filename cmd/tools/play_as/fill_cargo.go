@@ -15,6 +15,7 @@ import (
 type fillCargoOptions struct {
 	category string // catalog category to pull from storage (case-insensitive)
 	dryRun   bool   // print the plan without withdrawing
+	partial  bool   // take part of a stack that does not fit whole (default: skip it)
 }
 
 // fillStep is one withdraw_items call in a fill_cargo plan.
@@ -24,14 +25,30 @@ type fillStep struct {
 	Space    int // cargo space the withdrawal uses (Quantity × unit size)
 }
 
-// parseFillCargoArgs reads `fill_cargo --category=<cat> [--dry-run]`; the
-// category may also be given as a bare positional argument.
+// fillCategoryAll is the pseudo-category that takes every storage stack.
+const fillCategoryAll = "all"
+
+// parseFillCargoArgs reads `fill_cargo --category=<cat> [--dry-run]`. The
+// category may also be given as `--category <cat>` or a bare positional
+// argument, and `--all` is shorthand for `--category=all`. `--partial` lets a
+// stack too big for the space left be taken in part instead of skipped.
 func parseFillCargoArgs(args []string) (fillCargoOptions, error) {
 	var opts fillCargoOptions
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch {
 		case arg == "--dry-run":
 			opts.dryRun = true
+		case arg == "--partial":
+			opts.partial = true
+		case arg == "--all":
+			opts.category = fillCategoryAll
+		case arg == "--category":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
+				return opts, fmt.Errorf("fill_cargo: --category needs a value")
+			}
+			i++
+			opts.category = args[i]
 		case strings.HasPrefix(arg, "--category="):
 			opts.category = strings.TrimPrefix(arg, "--category=")
 		case !strings.HasPrefix(arg, "--") && opts.category == "":
@@ -41,19 +58,21 @@ func parseFillCargoArgs(args []string) (fillCargoOptions, error) {
 		}
 	}
 	if opts.category == "" {
-		return opts, fmt.Errorf("usage: fill_cargo --category=<category> [--dry-run]  (e.g. consumable, ore, refined, component, ammo, misc, unknown)")
+		return opts, fmt.Errorf("usage: fill_cargo --category=<category>|all [--partial] [--dry-run]  (e.g. all, consumable, ore, refined, component, ammo, misc, unknown)")
 	}
 	return opts, nil
 }
 
-// buildFillPlan picks storage items of the given category in item_id order and
-// withdraws as many of each as fit in the remaining cargo space. An item too big
-// for what is left is skipped, so smaller items later in the order can still
-// top the hold off. A zero unit size is treated as 1.
-func buildFillPlan(items []storageItem, available int, category string, categoryOf func(string) string) []fillStep {
+// buildFillPlan picks storage items of the given category (or every item, for
+// the category "all") in item_id order and withdraws whole stacks while they fit
+// in the remaining cargo space. A stack too big for what is left is skipped, so
+// smaller ones later in the order can still top the hold off; with partial it
+// is taken in part instead (as many units as fit). A zero unit size is treated
+// as 1.
+func buildFillPlan(items []storageItem, available int, category string, partial bool, categoryOf func(string) string) []fillStep {
 	matches := make([]storageItem, 0, len(items))
 	for _, it := range items {
-		if it.Quantity >= 1 && strings.EqualFold(categoryOf(it.ItemID), category) {
+		if it.Quantity >= 1 && (strings.EqualFold(category, fillCategoryAll) || strings.EqualFold(categoryOf(it.ItemID), category)) {
 			matches = append(matches, it)
 		}
 	}
@@ -67,7 +86,7 @@ func buildFillPlan(items []storageItem, available int, category string, category
 		}
 		size := max(it.Size, 1)
 		qty := min(int(it.Quantity), remaining/size)
-		if qty <= 0 {
+		if qty <= 0 || (!partial && qty < int(it.Quantity)) {
 			continue
 		}
 		plan = append(plan, fillStep{ItemID: it.ItemID, Quantity: qty, Space: qty * size})
@@ -108,7 +127,7 @@ func runFillCargo(ctx context.Context, client game.GameClient, opts fillCargoOpt
 		}
 	}
 
-	plan := buildFillPlan(storage.Items, cargo.Available, opts.category, itemCategory)
+	plan := buildFillPlan(storage.Items, cargo.Available, opts.category, opts.partial, itemCategory)
 	if len(plan) == 0 {
 		fmt.Printf("No %q items in storage fit the %d free cargo space.\n", opts.category, cargo.Available)
 		return nil

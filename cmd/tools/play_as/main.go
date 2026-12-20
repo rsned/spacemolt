@@ -11270,7 +11270,7 @@ func printHelp() {
 	fmt.Println("  withdraw <item> <qty> [--source=<s>] [--target=<s>]  - Withdraw items (source/target: cargo|storage|faction)")
 	fmt.Println("  storage [filter] [--group] [--station_id <id>]  - View storage (--group: by category; filter: id/name substring)")
 	fmt.Println("  storage_at <id>           - View storage at a remote station")
-	fmt.Println("  fill_cargo --category=<c> [--dry-run] - Withdraw storage items of one category (A-Z) until the hold is full")
+	fmt.Println("  fill_cargo --category=<c>|all [--partial] [--dry-run] - Withdraw whole storage stacks of one category, or all (A-Z), until the hold is full")
 	fmt.Println("  jettison <item> <qty>     - Jettison cargo")
 
 	fmt.Println("\n=== WRECKS ===")
