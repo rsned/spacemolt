@@ -27,6 +27,24 @@ type GetSystemResponse struct {
 	TicksRemaining int            `json:"ticks_remaining,omitempty"`
 	ToSystem       string         `json:"to_system,omitempty"`
 	TransitType    string         `json:"transit_type,omitempty"`
+	// LocalLaws lists each faction claiming the system with its published laws
+	// and the caller's rights under that claim (v0.78x faction claims).
+	LocalLaws []LocalLawClaim `json:"local_laws,omitempty"`
+	// LocalLawsEtag changes whenever claims, laws or the caller's rights in
+	// the system change; "none" when nothing claims it.
+	LocalLawsEtag string `json:"local_laws_etag,omitempty"`
+}
+
+// LocalLawClaim is one claimant's entry in get_system local_laws (and the
+// claims list of get_local_laws). Laws and Scheduled stay raw until a
+// populated sample shows their shape; the live replies so far had none.
+type LocalLawClaim struct {
+	FactionID  string            `json:"faction_id"`
+	FactionTag string            `json:"faction_tag,omitempty"`
+	Laws       []json.RawMessage `json:"laws,omitempty"`
+	// Right is the caller's strongest access right under this claim ("" for none).
+	Right     string            `json:"right,omitempty"`
+	Scheduled []json.RawMessage `json:"scheduled,omitempty"`
 }
 
 // GetPOIResponse wraps the response from get_poi command.
@@ -2057,6 +2075,12 @@ type JumpedResponse struct {
 	System        string     `json:"system,omitempty"`
 	SystemID      string     `json:"system_id,omitempty"`
 	AutoUndocked  bool       `json:"auto_undocked,omitempty"`
+	// LocalLaws, LocalLawsEtag and Claims (v0.816.0) describe the arrival
+	// system's faction claims, the same way get_system does. Claims stays raw
+	// until a populated sample shows its shape.
+	LocalLaws     []LocalLawClaim   `json:"local_laws,omitempty"`
+	LocalLawsEtag string            `json:"local_laws_etag,omitempty"`
+	Claims        []json.RawMessage `json:"claims,omitempty"`
 }
 
 // DockResponse wraps the response from dock command.

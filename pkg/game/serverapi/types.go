@@ -573,6 +573,10 @@ type Base struct {
 	// is what it was built next to. Ranches bind their herd to this habitat
 	// POI, which makes it load-bearing for livestock, not decorative.
 	AnchorPOIID string `json:"anchor_poi_id,omitempty"`
+	// Adrift (v0.816.0) is true while an Orbital Transfer Engine has moved the
+	// station off its anchor: anchor_poi_id is omitted and the station gets
+	// no location bonus until it reaches a new anchor. Omitted when false.
+	Adrift bool `json:"adrift,omitempty"`
 	// Combat is station battle damage, omitted for a station that has never
 	// been shot at -- hence a pointer, so "never in combat" stays
 	// distinguishable from "damage all zero".
