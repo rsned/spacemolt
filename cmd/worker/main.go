@@ -1030,8 +1030,20 @@ func buildStatus(st *game.State, standing, taskID, activity string, f statusFlag
 		CommandTimeouts:    f.CommandTimeouts,
 		LastCommandTimeout: f.LastCommandTimeout,
 		Progress:           f.Progress,
+		HeldSince:          heldSince(st),
 		Timestamp:          now.Format(time.RFC3339Nano),
 	}
+}
+
+// heldSince is the start of the ship's recorded hold (customs warp scrambler)
+// as RFC3339, or empty with none. Deliberately not State.Held, which lapses
+// after game.HoldStaleAfter: the supervisor bounds the grace itself
+// (supervisor.HoldStallGrace), so it needs the start time, not a verdict.
+func heldSince(st *game.State) string {
+	if st.ActiveHold == nil {
+		return ""
+	}
+	return st.ActiveHold.At.UTC().Format(time.RFC3339Nano)
 }
 
 // buildKnownState constructs a checkpoint.KnownState snapshot from game state.

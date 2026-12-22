@@ -105,7 +105,14 @@ type Status struct {
 	// between systems keeps all four fixed for 15+ minutes (live 2026-11-13 the
 	// stall watchdog restarted ten drifting explorers). Any change counts as
 	// progress. Omitted (0) by an older worker binary.
-	Progress  int64  `json:"progress,omitempty"`
+	Progress int64 `json:"progress,omitempty"`
+	// HeldSince is when the ship's current hold (a customs warp scrambler:
+	// no jump, travel or dock until the inspection ends) started, RFC3339.
+	// Empty when no hold is recorded. The stall watchdog treats a hold start as
+	// progress: live 2026-12 the route and haul fleets had ships quarantined at
+	// customs systems like Miaplacidus for sitting still while being inspected.
+	// Omitted by an older worker binary.
+	HeldSince string `json:"held_since,omitempty"`
 	Timestamp string `json:"timestamp"`
 }
 

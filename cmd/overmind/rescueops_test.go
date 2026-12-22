@@ -143,7 +143,7 @@ func TestPollRescuesArchivesDoneAndReleases(t *testing.T) {
 	sup := supervisor.NewSupervisor(nil, fleet, specs, rescueTestSpawn(&spawned), log.New(io.Discard, "", 0))
 	logger := log.New(io.Discard, "", 0)
 
-	pollRescues(logger, sup, queue, histPath, "haul", t.TempDir(), 0, fleet.Snapshot())
+	pollRescues(logger, sup, queue, histPath, "haul", t.TempDir(), 0, fleet.Snapshot(), nil)
 
 	recs, err := queue.List()
 	if err != nil {
@@ -194,7 +194,7 @@ func TestPollRescuesHoldsOnOpenRecord(t *testing.T) {
 	sup := supervisor.NewSupervisor(nil, fleet, specs, rescueTestSpawn(&spawned), log.New(io.Discard, "", 0))
 	logger := log.New(io.Discard, "", 0)
 
-	pollRescues(logger, sup, queue, histPath, "haul", t.TempDir(), 0, fleet.Snapshot())
+	pollRescues(logger, sup, queue, histPath, "haul", t.TempDir(), 0, fleet.Snapshot(), nil)
 
 	recs, err := queue.List()
 	if err != nil {
@@ -237,7 +237,7 @@ func TestPollRescuesReleasesWithNoRecord(t *testing.T) {
 	sup := supervisor.NewSupervisor(nil, fleet, specs, rescueTestSpawn(&spawned), log.New(io.Discard, "", 0))
 	logger := log.New(io.Discard, "", 0)
 
-	pollRescues(logger, sup, queue, histPath, "haul", t.TempDir(), 0, fleet.Snapshot())
+	pollRescues(logger, sup, queue, histPath, "haul", t.TempDir(), 0, fleet.Snapshot(), nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -275,7 +275,7 @@ func TestPollRescuesFastPathSkipsCorruptQueue(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger := log.New(&logBuf, "", 0)
 
-	pollRescues(logger, sup, queue, histPath, "haul", t.TempDir(), 0, fleet.Snapshot())
+	pollRescues(logger, sup, queue, histPath, "haul", t.TempDir(), 0, fleet.Snapshot(), nil)
 
 	if strings.Contains(logBuf.String(), "queue read") {
 		t.Fatalf("fast path must not read the queue when nothing is quarantined; log = %q", logBuf.String())
@@ -331,7 +331,7 @@ func TestPollRescuesWritesDebtOnRealRescue(t *testing.T) {
 	sup := supervisor.NewSupervisor(nil, fleet, specs, rescueTestSpawn(&spawned), log.New(io.Discard, "", 0))
 	logger := log.New(io.Discard, "", 0)
 
-	pollRescues(logger, sup, queue, histPath, "haul", agentsDir, 1000, fleet.Snapshot())
+	pollRescues(logger, sup, queue, histPath, "haul", agentsDir, 1000, fleet.Snapshot(), nil)
 
 	debts, err := rescue.LoadDebts(agentsDir, "salvager-10")
 	if err != nil || len(debts) != 1 || debts[0].Recipient != "shipside_assist_haven" || debts[0].Credits != 1000 {
@@ -362,7 +362,7 @@ func TestPollRescuesNoDebtForTowOrManual(t *testing.T) {
 	sup := supervisor.NewSupervisor(nil, fleet, specs, rescueTestSpawn(&spawned), log.New(io.Discard, "", 0))
 	logger := log.New(io.Discard, "", 0)
 
-	pollRescues(logger, sup, queue, histPath, "haul", agentsDir, 1000, fleet.Snapshot())
+	pollRescues(logger, sup, queue, histPath, "haul", agentsDir, 1000, fleet.Snapshot(), nil)
 
 	if debts, _ := rescue.LoadDebts(agentsDir, "trader-1"); len(debts) != 0 {
 		t.Fatalf("no-rescuer record must owe no fee, got %+v", debts)
@@ -412,7 +412,7 @@ func TestPollRescuesNoDebtWhenArchiveFails(t *testing.T) {
 	sup := supervisor.NewSupervisor(nil, fleet, specs, rescueTestSpawn(&spawned), log.New(io.Discard, "", 0))
 	logger := log.New(io.Discard, "", 0)
 
-	pollRescues(logger, sup, queue, histPath, "haul", agentsDir, 1000, fleet.Snapshot())
+	pollRescues(logger, sup, queue, histPath, "haul", agentsDir, 1000, fleet.Snapshot(), nil)
 
 	if debts, _ := rescue.LoadDebts(agentsDir, "salvager-10"); len(debts) != 0 {
 		t.Fatalf("archive failure must not write a fee debt (double-charge guard), got %+v", debts)
@@ -457,5 +457,107 @@ func TestOnQuarantineSkipsRescueForHealthyTank(t *testing.T) {
 	warnRescueExhausted(log.New(&alert, "", 0), byID["miningbot_0018"])
 	if !strings.Contains(alert.String(), "no rescue was sent") {
 		t.Errorf("alert = %q, want the no-rescue-sent wording", alert.String())
+	}
+}
+
+// stallRetryFixture quarantines one agent with a "no fuel rescue" record filed
+// age ago and runs one pollRescues + Tick. It returns the fleet, spawn count
+// and history lines.
+func stallRetryFixture(t *testing.T, rec rescue.Record, age time.Duration, retry *stallRetry) (*supervisor.Fleet, int32, []string) {
+	t.Helper()
+	dir := t.TempDir()
+	queuePath := filepath.Join(dir, "q.json")
+	queue := rescue.NewQueue(queuePath)
+	histPath := filepath.Join(dir, "history.jsonl")
+	now := time.Date(2026, 12, 22, 18, 0, 0, 0, time.UTC)
+	rec.RequestedAt = now.Add(-age).Format(time.RFC3339)
+	writeQueueRecords(t, queuePath, []rescue.Record{rec})
+	retry.now = func() time.Time { return now }
+
+	fleet := supervisor.NewFleet()
+	fleet.ApplyHello(control.Hello{AgentID: rec.AgentID, Role: "hauler"}, 1, time.Now())
+	fleet.ApplyStatus(rec.AgentID, control.Status{}, time.Now())
+	fleet.Quarantine(rec.AgentID, rec.Reason)
+
+	var spawned atomic.Int32
+	specs := []supervisor.WorkerSpec{{AgentID: rec.AgentID}}
+	sup := supervisor.NewSupervisor(nil, fleet, specs, rescueTestSpawn(&spawned), log.New(io.Discard, "", 0))
+	pollRescues(log.New(io.Discard, "", 0), sup, queue, histPath, "haul", t.TempDir(), 0, fleet.Snapshot(), retry)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sup.Tick(ctx)
+	return fleet, spawned.Load(), historyLines(t, histPath)
+}
+
+func stallOnlyRecord(id string) rescue.Record {
+	return rescue.Record{
+		AgentID: id, Fleet: "haul", Status: rescue.StatusFailed,
+		Reason: "stalled: 3 futile stall-restarts without progress",
+		Fuel:   110, MaxFuel: 110,
+		Error:  noFuelRescuePrefix + ": tank 110/110 is not low, so the stall is not a fuel problem",
+	}
+}
+
+func TestPollRescuesAutoRetriesStallAfterCooldown(t *testing.T) {
+	retry := newStallRetry()
+	fleet, spawned, hist := stallRetryFixture(t, stallOnlyRecord("s1"), StallRetryCooldown+time.Minute, retry)
+	if fleet.IsQuarantined("s1") || spawned != 1 {
+		t.Fatalf("stall-only record past cooldown must release and relaunch (quarantined=%v spawns=%d)", fleet.IsQuarantined("s1"), spawned)
+	}
+	if len(hist) != 1 {
+		t.Fatalf("auto-retried record must be archived, got %d history lines", len(hist))
+	}
+	if got := retry.retries("s1"); got != 1 {
+		t.Fatalf("retries = %d, want 1", got)
+	}
+}
+
+func TestPollRescuesHoldsStallBeforeCooldown(t *testing.T) {
+	fleet, spawned, hist := stallRetryFixture(t, stallOnlyRecord("s2"), StallRetryCooldown-time.Minute, newStallRetry())
+	if !fleet.IsQuarantined("s2") || spawned != 0 || len(hist) != 0 {
+		t.Fatalf("record inside cooldown must stay (quarantined=%v spawns=%d hist=%d)", fleet.IsQuarantined("s2"), spawned, len(hist))
+	}
+}
+
+// Each retry doubles the wait: the second needs 2x the cooldown.
+func TestPollRescuesStallBackoffDoubles(t *testing.T) {
+	retry := newStallRetry()
+	retry.count["s3"] = 1
+	fleet, _, _ := stallRetryFixture(t, stallOnlyRecord("s3"), 2*StallRetryCooldown-time.Minute, retry)
+	if !fleet.IsQuarantined("s3") {
+		t.Fatal("second retry must wait 2x cooldown")
+	}
+	fleet, _, _ = stallRetryFixture(t, stallOnlyRecord("s3"), 2*StallRetryCooldown+time.Minute, retry)
+	if fleet.IsQuarantined("s3") {
+		t.Fatal("second retry past 2x cooldown must release")
+	}
+}
+
+func TestPollRescuesStallRetriesExhausted(t *testing.T) {
+	retry := newStallRetry()
+	retry.count["s4"] = StallRetryMax
+	fleet, spawned, _ := stallRetryFixture(t, stallOnlyRecord("s4"), 72*time.Hour, retry)
+	if !fleet.IsQuarantined("s4") || spawned != 0 {
+		t.Fatal("agent out of auto-retries must stay quarantined for the operator")
+	}
+}
+
+// A rescue that was attempted and failed is not a stall-only record; retrying
+// it would just strand the ship again where assisters already failed.
+func TestPollRescuesNoAutoRetryForFailedRescue(t *testing.T) {
+	rec := rescue.Record{
+		AgentID: "s5", Fleet: "haul", Status: rescue.StatusFailed, Reason: "fuel-dead: stalled",
+		Fuel: 2, MaxFuel: 110, RescueFuel: 108, Attempts: 3, Error: "travel: no route",
+	}
+	fleet, _, _ := stallRetryFixture(t, rec, 72*time.Hour, newStallRetry())
+	if !fleet.IsQuarantined("s5") {
+		t.Fatal("failed fuel rescue must not auto-retry")
+	}
+}
+
+func TestPollRescuesNilRetryDisabled(t *testing.T) {
+	var retry *stallRetry
+	if retry.due(stallOnlyRecord("x")) {
+		t.Fatal("nil tracker must never retry")
 	}
 }

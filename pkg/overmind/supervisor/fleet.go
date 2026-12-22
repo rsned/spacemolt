@@ -193,8 +193,21 @@ func Stalled(info WorkerInfo, now time.Time, stallTimeout time.Duration) bool {
 	if info.LastStatus.Docked || info.LastStatus.Drained || info.LastStatus.Quiesced {
 		return false
 	}
-	return now.Sub(info.LastProgress) > StallTimeoutFor(info, stallTimeout)
+	since, window := info.LastProgress, StallTimeoutFor(info, stallTimeout)
+	if held, err := time.Parse(time.RFC3339Nano, info.LastStatus.HeldSince); err == nil && held.After(since) {
+		since, window = held, window+HoldStallGrace
+	}
+	return now.Sub(since) > window
 }
+
+// HoldStallGrace is the extra stall window a customs hold earns, counted from
+// the hold's start. A held ship cannot jump, travel or dock until the
+// inspection ends, so it shows no progress through no fault of its own, and
+// restarting it cannot end the hold. The grace is bounded rather than an
+// exemption because the hold's end push is usually missed (fleet logs: 74
+// "started" against 1 "ended"), so a stale HeldSince must not mask a real
+// wedge for ever.
+const HoldStallGrace = 30 * time.Minute
 
 // MinerStallFactor multiplies StallTimeout for the miner role, giving a
 // working miner a 90-minute leash against the default 15.

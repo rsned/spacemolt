@@ -151,6 +151,7 @@ func main() {
 	// quarantines take effect before the supervisor launches anyone) ─────────
 	sup.OnQuarantine = makeOnQuarantine(ctx, logger, queue, kb, *fleetName)
 	restoreQuarantine(logger, fleet, queue, *rescueHistPath, *fleetName)
+	stallRetries := newStallRetry()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGHUP)
@@ -231,7 +232,7 @@ func main() {
 			}
 			logFleetSnapshot(logger, snap)
 			recordBalances(ctx, logger, recorder, marketCol, snap, rs.removedList())
-			pollRescues(logger, sup, queue, *rescueHistPath, *fleetName, "data/agents", *rescueFee, snap)
+			pollRescues(logger, sup, queue, *rescueHistPath, *fleetName, "data/agents", *rescueFee, snap, stallRetries)
 		}
 	}
 }

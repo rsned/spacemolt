@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rsned/spacemolt/pkg/knowledge"
 	"github.com/rsned/spacemolt/pkg/overmind/supervisor"
@@ -55,7 +56,7 @@ func makeOnQuarantine(ctx context.Context, logger *log.Logger, queue *rescue.Que
 			// operator alert, but no assister is sent with fuel it does not need.
 			rec.Status = rescue.StatusFailed
 			rec.RescueFuel = 0
-			rec.Error = fmt.Sprintf("no fuel rescue: tank %.0f/%.0f is not low, so the stall is not a fuel problem", st.Fuel, st.MaxFuel)
+			rec.Error = fmt.Sprintf("%s: tank %.0f/%.0f is not low, so the stall is not a fuel problem", noFuelRescuePrefix, st.Fuel, st.MaxFuel)
 		}
 		if ok, err := queue.Enqueue(rec); err != nil {
 			logger.Printf("rescue: enqueue %s: %v", w.AgentID, err)
@@ -122,7 +123,10 @@ func restoreQuarantine(logger *log.Logger, fleet *supervisor.Fleet, queue *rescu
 
 // pollRescues runs each status tick: any of our quarantined workers whose
 // record went done is archived and released for relaunch.
-func pollRescues(logger *log.Logger, sup *supervisor.Supervisor, queue *rescue.Queue, histPath, fleetName, agentsDir string, fee int, snap []supervisor.WorkerInfo) {
+//
+// retry, when non-nil, gives stall-only quarantines (see stallRetry) a
+// backed-off relaunch instead of parking them until an operator clears them.
+func pollRescues(logger *log.Logger, sup *supervisor.Supervisor, queue *rescue.Queue, histPath, fleetName, agentsDir string, fee int, snap []supervisor.WorkerInfo, retry *stallRetry) {
 	quarantined := false
 	for _, w := range snap {
 		if w.Quarantined {
@@ -151,6 +155,17 @@ func pollRescues(logger *log.Logger, sup *supervisor.Supervisor, queue *rescue.Q
 			// Operator deleted the record: treat as manually resolved.
 			logger.Printf("rescue: no record for quarantined %s; releasing", w.AgentID)
 			sup.ReleaseQuarantine(w.AgentID)
+			continue
+		}
+		if rec.Fleet == fleetName && rec.Status == rescue.StatusFailed && retry.due(rec) {
+			if !archiveRescue(logger, queue, histPath, w.AgentID) {
+				continue
+			}
+			n := retry.mark(w.AgentID)
+			forgetExhaustedWarning(w.AgentID)
+			sup.ReleaseQuarantine(w.AgentID)
+			logger.Printf("rescue: %s auto-retry %d/%d: quarantined since %s (%s) with fuel %.0f/%.0f; relaunching",
+				w.AgentID, n, retry.max, rec.RequestedAt, rec.Reason, rec.Fuel, rec.MaxFuel)
 			continue
 		}
 		if rec.Fleet == fleetName && rec.Status == rescue.StatusFailed {
@@ -215,4 +230,85 @@ func archiveRescue(logger *log.Logger, queue *rescue.Queue, histPath, agentID st
 		logger.Printf("rescue: append history: %v", err)
 	}
 	return true
+}
+
+// forgetExhaustedWarning lets warnRescueExhausted speak again for an agent
+// that was released and may be quarantined anew.
+func forgetExhaustedWarning(agentID string) {
+	warnedExhaustedMu.Lock()
+	defer warnedExhaustedMu.Unlock()
+	delete(warnedExhausted, agentID)
+}
+
+// noFuelRescuePrefix opens the Error of a record filed already failed because
+// the tank was not low: the stall-only quarantine that stallRetry retries.
+const noFuelRescuePrefix = "no fuel rescue"
+
+// StallRetryCooldown is how long a stall-only quarantine waits before its
+// first automatic relaunch; each later retry waits twice the one before.
+// StallRetryMax bounds the retries per agent per overmind process, after which
+// the record stays for the operator as before.
+//
+// Why: a stall with fuel in the tank is usually transient -- the connection
+// dropped around a server restart, or a customs hold froze the ship -- and the
+// next fresh login fixes it. Before this, nothing ever released such a record,
+// so 31 agents across 8 fleets sat quarantined for up to three weeks
+// (2026-12-22) until an operator ran rescue-clear by hand.
+const (
+	StallRetryCooldown = 2 * time.Hour
+	StallRetryMax      = 3
+)
+
+// stallRetry tracks automatic relaunches of stall-only quarantines. The counts
+// live in memory: an overmind restart grants a fresh budget, which is at most
+// StallRetryMax extra logins per agent per restart. A nil *stallRetry never
+// retries.
+type stallRetry struct {
+	mu       sync.Mutex
+	count    map[string]int
+	cooldown time.Duration
+	max      int
+	now      func() time.Time
+}
+
+func newStallRetry() *stallRetry {
+	return &stallRetry{count: map[string]int{}, cooldown: StallRetryCooldown, max: StallRetryMax, now: time.Now}
+}
+
+// isStallOnly reports whether rec was filed failed only because the tank was
+// not low (no rescue was ever attempted), as opposed to a fuel rescue that
+// assisters tried and failed.
+func isStallOnly(rec rescue.Record) bool {
+	return rec.Attempts == 0 && strings.HasPrefix(rec.Error, noFuelRescuePrefix)
+}
+
+// due reports whether rec should be relaunched now: stall-only, retries left,
+// and filed at least cooldown<<retries ago.
+func (s *stallRetry) due(rec rescue.Record) bool {
+	if s == nil || !isStallOnly(rec) {
+		return false
+	}
+	filed, err := time.Parse(time.RFC3339, rec.RequestedAt)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.count[rec.AgentID]
+	return n < s.max && s.now().Sub(filed) >= s.cooldown<<n
+}
+
+// mark records one retry for agentID and returns the new count.
+func (s *stallRetry) mark(agentID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.count[agentID]++
+	return s.count[agentID]
+}
+
+// retries is how many times agentID has been auto-retried.
+func (s *stallRetry) retries(agentID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.count[agentID]
 }

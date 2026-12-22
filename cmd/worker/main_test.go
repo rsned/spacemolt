@@ -184,3 +184,19 @@ func TestBuildStatusCarriesProgress(t *testing.T) {
 		t.Fatalf("Progress = %d, want 7", got.Progress)
 	}
 }
+
+// A customs hold is reported as held_since (the hold's start) so the stall
+// watchdog can tell a ship under inspection from a wedged one.
+func TestBuildStatusReportsHold(t *testing.T) {
+	now := time.Date(2026, 12, 22, 18, 0, 0, 0, time.UTC)
+	st := &game.State{}
+	if got := buildStatus(st, "hauler", "", "", statusFlags{Connected: true}, now).HeldSince; got != "" {
+		t.Fatalf("no hold: HeldSince = %q, want empty", got)
+	}
+	at := now.Add(-7 * time.Minute)
+	st.ActiveHold = &game.ActiveHold{Source: "customs", At: at}
+	got := buildStatus(st, "hauler", "", "", statusFlags{Connected: true}, now).HeldSince
+	if want := at.Format(time.RFC3339Nano); got != want {
+		t.Fatalf("HeldSince = %q, want %q", got, want)
+	}
+}

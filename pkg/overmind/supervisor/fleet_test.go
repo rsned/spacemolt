@@ -327,3 +327,38 @@ func TestStallTimeoutForPipelineMiner(t *testing.T) {
 		}
 	}
 }
+
+// A customs hold freezes the ship (no jump, travel or dock) until the
+// inspection ends, so a held worker shows no progress through no fault of its
+// own. The hold start counts as progress and earns HoldStallGrace on top of the
+// normal window; it is bounded, because the hold's end push is usually missed
+// and a lingering HeldSince must not hide a real wedge forever.
+func TestStalledCustomsHold(t *testing.T) {
+	now := time.Unix(100000, 0)
+	stall := 15 * time.Minute
+	held := func(since time.Duration) WorkerInfo {
+		return WorkerInfo{
+			LastProgress: now.Add(-3 * time.Hour),
+			LastStatus: control.Status{
+				System:    "miaplacidus",
+				HeldSince: now.Add(-since).UTC().Format(time.RFC3339Nano),
+			},
+		}
+	}
+	if Stalled(held(20*time.Minute), now, stall) {
+		t.Error("ship held 20min ago is inside window+grace; must not be stalled")
+	}
+	if !Stalled(held(stall+HoldStallGrace+time.Minute), now, stall) {
+		t.Error("hold older than window+grace must not exempt a wedged ship")
+	}
+	// A hold older than the last real progress says nothing new.
+	w := held(4 * time.Hour)
+	if !Stalled(w, now, stall) {
+		t.Error("hold that predates the last progress must not reset the clock")
+	}
+	bad := held(time.Minute)
+	bad.LastStatus.HeldSince = "not-a-time"
+	if !Stalled(bad, now, stall) {
+		t.Error("unparseable HeldSince must be ignored")
+	}
+}
