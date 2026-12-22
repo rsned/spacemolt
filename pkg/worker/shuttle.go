@@ -101,6 +101,10 @@ type ShuttleDeps struct {
 	// unverified one is treated as closed and its fares are declined. nil
 	// disables the check entirely (older callers, tests).
 	Access *StationAccess
+	// AvoidSystemsPath is the operator avoid list ("" -> DefaultAvoidSystemsPath).
+	// Avoided systems are blocked like strongholds: no boarding for them, and an
+	// aboard passenger bound there is not routable.
+	AvoidSystemsPath string
 }
 
 func shuttleNow(deps ShuttleDeps) time.Time {
@@ -248,7 +252,7 @@ func Shuttle(ctx context.Context, deps ShuttleDeps) error {
 	}
 	graph := navigation.JumpGraphFromConnections(conns)
 	nameToID := buildNameToID(systems)
-	strongholdByID := shuttleBlockedStrongholds(deps.Client.GetState(), systems)
+	strongholdByID := shuttleBlockedSystems(deps.Client.GetState(), systems, deps.AvoidSystemsPath)
 
 	ranked := rankShuttleDestinations(resp.Waiting, current, graph, nameToID, strongholdByID, maxJumps, out, deps.Access)
 	if len(ranked) == 0 {
@@ -300,7 +304,7 @@ func deliverAboardPassengers(ctx context.Context, deps ShuttleDeps, out io.Write
 	}
 	graph := navigation.JumpGraphFromConnections(conns)
 	nameToID := buildNameToID(systems)
-	strongholdByID := shuttleBlockedStrongholds(deps.Client.GetState(), systems)
+	strongholdByID := shuttleBlockedSystems(deps.Client.GetState(), systems, deps.AvoidSystemsPath)
 
 	target, urgentTicks, routable := mostUrgentAboardDestination(resp.Passengers, current, graph, nameToID, strongholdByID, maxJumps, deps.Access)
 	if !routable {
@@ -774,7 +778,7 @@ func rankShuttleDestinations(waiting []serverapi.StationPassenger, current strin
 	for _, c := range agg {
 		if strongholdByID[c.system] {
 			if !loggedStronghold[c.system] {
-				fmt.Fprintf(out, "shuttle: skipping stronghold destination %s (%s)\n", c.sysName, c.station) //nolint:errcheck
+				fmt.Fprintf(out, "shuttle: skipping blocked destination %s (%s): stronghold or avoided system\n", c.sysName, c.station) //nolint:errcheck
 				loggedStronghold[c.system] = true
 			}
 			continue
@@ -870,6 +874,28 @@ func shuttleDeliver(ctx context.Context, deps ShuttleDeps, out io.Writer, c shut
 // the pirate unlock (johnny_cab was given it to take the high-paying
 // stronghold fares). The autopilot's own stronghold gate makes the same call
 // for the route itself.
+// shuttleBlockedSystems is every system the shuttle must not deliver to: the
+// blocked strongholds plus the operator avoid list (matched by system id or
+// display name, as route steps are). Avoided systems apply whatever the
+// agent's pirate standing: on 2026-12-21/22 johnnycab carried a fare for
+// Mebsuta (SCRG turf) it could never route to and retried ~4,400 times while
+// boarding nobody else.
+func shuttleBlockedSystems(st *game.State, systems []knowledge.System, avoidPath string) map[string]bool {
+	blocked := shuttleBlockedStrongholds(st, systems)
+	avoid := loadAvoidSystems(avoidPath)
+	if len(avoid) == 0 {
+		return blocked
+	}
+	for _, s := range systems {
+		_, byID := avoid[strings.ToLower(s.ID)]
+		_, byName := avoid[strings.ToLower(s.Name)]
+		if (byID && s.ID != "") || (byName && s.Name != "") {
+			blocked[s.ID] = true
+		}
+	}
+	return blocked
+}
+
 func shuttleBlockedStrongholds(st *game.State, systems []knowledge.System) map[string]bool {
 	blocked := make(map[string]bool, len(systems))
 	if smugglingUnlocked(st) {
