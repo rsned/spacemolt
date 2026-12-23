@@ -337,7 +337,7 @@ var supported = map[string]bool{
 	"explore": true, "scan": true, "haul": true, "shuttle": true, "assist": true, "missions": true,
 	"tow": true, "hunt": true, "pathfinder_sweep": true, "frontier_explore": true, "collect_gifts": true,
 	"mine": true, "mine_qty": true, "mine_qty_at": true, "pipeline_mine": true, "deliver": true, "deliver_tour": true, "buy_directed": true, "unlock_gifting": true, "craft_node": true, "craft": true,
-	"fit_drones": true, "fit_check": true, "refit_trip": true, "launch_drones": true,
+	"fit_drones": true, "fit_check": true, "refit_trip": true, "launch_drones": true, "recall_drones": true, "drones": true, "drone_collect": true, "withdraw": true, "script_drones": true,
 	"refuel": true, "repair": true, "deposit_all": true, "faction_deposit": true, "faction_deposit_all": true, "faction_restock": true, "faction_withdraw": true, "announce": true, "capture_craft_queue": true, "sell_all": true, "sell_ore": true, "craft_stock": true,
 	"view_market": true, "facilities": true, "kb_update": true,
 	"update_market": true, "capture_fuel": true, "capture_profile": true,
@@ -845,6 +845,45 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 		_, err := d.FitCheck(ctx, bayItem)
 		return err
 
+	case "withdraw":
+		// ITEM QTY from this agent's own storage at the docked station into the
+		// hold, so several items can ride one `deliver ... cargo ...` trip.
+		if len(args) != 2 {
+			return fmt.Errorf("withdraw: want ITEM QTY, got %v", args)
+		}
+		qty, err := strconv.Atoi(args[1])
+		if err != nil || qty < 1 {
+			return fmt.Errorf("withdraw: bad qty %q", args[1])
+		}
+		return d.WithdrawOwn(ctx, args[0], qty)
+
+	case "recall_drones":
+		// No args recalls every deployed drone; an optional id recalls just one.
+		var droneID string
+		if len(args) >= 1 {
+			droneID = args[0]
+		}
+		return d.RecallDrones(ctx, droneID)
+
+	case "drones":
+		return d.ShowDrones(ctx)
+
+	case "drone_collect":
+		// SYSTEM POI ITEM TO RECIPIENT: fly to the drones' POI once most are
+		// full, wait for the TRANSFER hand-off, deliver the haul (deliver's TO
+		// and RECIPIENT). A not-yet-full set is a quiet no-op.
+		if len(args) != 5 {
+			return fmt.Errorf("drone_collect: want SYSTEM POI ITEM TO RECIPIENT, got %v", args)
+		}
+		return d.DroneCollect(ctx, args[0], args[1], args[2], args[3], args[4])
+
+	case "script_drones":
+		// SCRIPT: a bare data/scripts/drones name (no .ds), uploaded to every drone.
+		if len(args) != 1 {
+			return fmt.Errorf("script_drones: want SCRIPT, got %v", args)
+		}
+		return d.ScriptDrones(ctx, args[0])
+
 	case "launch_drones":
 		// No args deploys every loaded drone; an optional id deploys just one.
 		var droneID string
@@ -928,7 +967,13 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 	case "get_status":
 		return d.Client.GetStatus(ctx)
 	case "get_system":
-		return d.Client.GetSystem(ctx)
+		// Logs the raw reply too, so an operator can see which POIs this agent
+		// can see (hidden POIs are listed only once discovered).
+		if err := d.Client.GetSystem(ctx); err != nil {
+			return err
+		}
+		fmt.Fprintf(d.Out, "get_system: %s\n", d.Client.GetRawJSON("system")) //nolint:errcheck
+		return nil
 	case "get_cargo":
 		return d.Client.GetCargo(ctx)
 	case "view_market":

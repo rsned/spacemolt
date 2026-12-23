@@ -442,21 +442,102 @@ func (d *WorkerDispatch) FitDrones(ctx context.Context, script string, bays, dro
 // because the drones ARE already deployed at that point: the launch succeeded
 // and only the agent's own position needs fixing, which is the opposite of what
 // a bare error here would suggest.
+//
+// An agent already in open space (say, refused a dock) deploys where it floats
+// and stays undocked: undocking it again fails "not_docked".
 func (d *WorkerDispatch) LaunchDrones(ctx context.Context, droneID string) error {
 	all := droneID == ""
-	if err := d.Client.Undock(ctx); err != nil {
-		return fmt.Errorf("launch_drones: undock before deploy: %w", err)
+	wasDocked := d.isDocked()
+	if wasDocked {
+		if err := d.Client.Undock(ctx); err != nil {
+			return fmt.Errorf("launch_drones: undock before deploy: %w", err)
+		}
 	}
 	if err := d.Client.DeployDrone(ctx, droneID, all); err != nil {
 		return fmt.Errorf("launch_drones: deploy: %w", err)
 	}
-	if err := d.Client.Dock(ctx); err != nil {
-		return fmt.Errorf("launch_drones: re-dock after deploy (drones ARE deployed; agent is adrift): %w", err)
+	if wasDocked {
+		if err := d.Client.Dock(ctx); err != nil {
+			return fmt.Errorf("launch_drones: re-dock after deploy (drones ARE deployed; agent is adrift): %w", err)
+		}
 	}
 	target := "all loaded drone(s)"
 	if !all {
 		target = droneID
 	}
 	fmt.Fprintf(d.Out, "launch_drones: deployed %s\n", target) //nolint:errcheck
+	return nil
+}
+
+// isDocked reports the client's last known docked state.
+func (d *WorkerDispatch) isDocked() bool {
+	st := d.Client.GetState()
+	return st != nil && st.IsDocked()
+}
+
+// RecallDrones brings deployed drones back into the bay: droneID empty recalls
+// all of them. It is the first half of moving a drone post -- retaliate-only
+// drones have no MOVE, so they stay at the POI they were launched at until
+// recalled, however far the host flies. Same undock/re-dock shape as
+// LaunchDrones.
+func (d *WorkerDispatch) RecallDrones(ctx context.Context, droneID string) error {
+	all := droneID == ""
+	wasDocked := d.isDocked()
+	if wasDocked {
+		if err := d.Client.Undock(ctx); err != nil {
+			return fmt.Errorf("recall_drones: undock before recall: %w", err)
+		}
+	}
+	if err := d.Client.RecallDrone(ctx, droneID, all); err != nil {
+		return fmt.Errorf("recall_drones: recall: %w", err)
+	}
+	if wasDocked {
+		if err := d.Client.Dock(ctx); err != nil {
+			return fmt.Errorf("recall_drones: re-dock after recall (drones ARE recalled; agent is adrift): %w", err)
+		}
+	}
+	target := "all drones"
+	if !all {
+		target = droneID
+	}
+	fmt.Fprintf(d.Out, "recall_drones: recalled %s\n", target) //nolint:errcheck
+	return nil
+}
+
+// ShowDrones writes the raw get_drones roster to the worker log, so an
+// operator can see each drone's state and position without a play_as session.
+func (d *WorkerDispatch) ShowDrones(ctx context.Context) error {
+	if err := d.Client.GetDrones(ctx); err != nil {
+		return fmt.Errorf("drones: get_drones: %w", err)
+	}
+	fmt.Fprintf(d.Out, "drones: %s\n", d.Client.GetRawJSON("drones")) //nolint:errcheck
+	return nil
+}
+
+// ScriptDrones uploads the named data/scripts/drones template to every drone on
+// the roster, deployed or in the bay: a retarget with no refit. Drones keep
+// what they carry; a full drone acts on the new script's cargo_full branch.
+func (d *WorkerDispatch) ScriptDrones(ctx context.Context, script string) error {
+	body, err := loadDroneScript("", script, d.Client.GetState())
+	if err != nil {
+		return fmt.Errorf("script_drones: %w", err)
+	}
+	if err = d.Client.GetDrones(ctx); err != nil {
+		return fmt.Errorf("script_drones: get_drones: %w", err)
+	}
+	ids, err := droneIDsFromRoster(d.Client.GetRawJSON("drones"), "")
+	if err != nil {
+		return fmt.Errorf("script_drones: %w", err)
+	}
+	if len(ids) == 0 {
+		return fmt.Errorf("script_drones: no drones on the roster")
+	}
+	for _, id := range ids {
+		if err := d.Client.UploadDroneScript(ctx, id, body); err != nil {
+			return fmt.Errorf("script_drones: upload to drone %s: %w", id, err)
+		}
+		settle(ctx, game.SleepQuick)
+	}
+	fmt.Fprintf(d.Out, "script_drones: %q uploaded to %d drone(s)\n", script, len(ids)) //nolint:errcheck
 	return nil
 }

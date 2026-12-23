@@ -69,6 +69,11 @@ type deliverFakeClient struct {
 	// answers like the live server ("cargo_full: ... Need 5700 but only 1900
 	// available").
 	itemSize map[string]int
+
+	// stockFirst checks the stock before the hold space, as the live server
+	// did on 2026-12-23: an oversized withdraw is refused for stock first,
+	// and only the stock-sized retry is refused for space.
+	stockFirst bool
 }
 
 type depositCall struct {
@@ -92,6 +97,9 @@ func (f *deliverFakeClient) FactionWithdrawItems(_ context.Context, itemID strin
 func (f *deliverFakeClient) WithdrawItems(ctx context.Context, itemID string, quantity float64) error {
 	f.calls = append(f.calls, fmt.Sprintf("withdraw:%s:%.0f", itemID, quantity))
 	avail := f.storageStock[itemID]
+	if f.stockFirst && f.atomicWithdraw && quantity > avail {
+		return fmt.Errorf("insufficient_storage: Storage only has %.0f x %s. Use 'view_storage' to check.", avail, itemID)
+	}
 	if size := f.itemSize[itemID]; size > 0 && f.state != nil {
 		need := int(quantity) * size
 		free := int(f.state.Ship.CargoCapacity - f.state.Ship.CargoUsed)
@@ -483,6 +491,42 @@ func TestDeliverBulkyItemWithdrawFitsTheHold(t *testing.T) {
 	}
 	if got := client.storageStock["quantum_fragments"]; got != 0 {
 		t.Fatalf("source storage left = %v, want 0", got)
+	}
+}
+
+// TestDeliverBulkyItemShortStockThenFitsTheHold: 2026-12-23, craftsman-4
+// asked for 2,201 tritium_ice (2 space each) into a 1,957 hold at a source
+// holding 1,223. The server refused the stock first ("Storage only has
+// 1223"), deliver retried with 1,223, the server refused that for space
+// ("Need 2446 but only 1957"), and deliver reported the source empty.
+// The stock-sized retry must still be cut to what fits.
+func TestDeliverBulkyItemShortStockThenFitsTheHold(t *testing.T) {
+	kb := newDeliverTestKB(t)
+	agentsDir := t.TempDir()
+	writeDeliverCreds(t, agentsDir, "craftsman-3", "Artisan 'Ace' Anderson")
+
+	client := &deliverFakeClient{
+		fakeClient:     &fakeClient{state: &game.State{Ship: game.Ship{CargoCapacity: 1957}}},
+		storageStock:   map[string]float64{"tritium_ice": 1223},
+		itemSize:       map[string]int{"tritium_ice": 2},
+		atomicWithdraw: true,
+		stockFirst:     true,
+	}
+	d := NewWorkerDispatch(client, kb, nil, io.Discard)
+	d.AgentID = "craftsman-4"
+	d.AgentsDir = agentsDir
+
+	_ = d.Deliver(context.Background(), "tritium_ice", 2201, "from_base", "to_base", "craftsman-3")
+	var gifted float64
+	for _, g := range client.giftCalls {
+		q, _ := g["quantity"].(float64)
+		if q*2 > 1957 {
+			t.Fatalf("gift of %v units exceeds the hold (%v)", q, client.giftCalls)
+		}
+		gifted += q
+	}
+	if gifted != 1223 {
+		t.Fatalf("gifted %v, want all 1223 in stock (%+v; calls %v)", gifted, client.giftCalls, client.calls)
 	}
 }
 

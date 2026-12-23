@@ -418,26 +418,27 @@ func (d *WorkerDispatch) deliverWithdraw(ctx context.Context, itemID string, wan
 	if werr != nil && !isShortSupplyErr(werr) {
 		return 0, false, false, fmt.Errorf("deliver: withdraw %s at %s: %w", itemID, baseLabel, werr)
 	}
-	// free counts cargo space, not units: a bulky item (quantum_fragments
-	// take 3 each) overfills it and the server refuses the whole withdraw,
-	// naming the space needed. Retry for the units that fit.
-	if fit, ok := unitsThatFit(werr, want); ok {
-		if fit <= 0 {
-			return before, false, true, nil
+	// The server refuses an oversized withdraw outright, for either of two
+	// reasons, and names the limit: free counts cargo space, not units, so a
+	// bulky item (quantum_fragments take 3 each) overfills it ("Need 5700 but
+	// only 1900 available"); or the stock is smaller ("Storage only has 1222
+	// x pirate_moonshine"). Retry for the limit named. Either can follow the
+	// other: on 2026-12-23 a 1,957 tritium_ice ask was refused for stock
+	// (1,223), and the 1,223 retry for space (2 each), so loop. Each retry
+	// asks strictly less, and two limits need at most two retries.
+	for range 3 {
+		if fit, ok := unitsThatFit(werr, want); ok {
+			if fit <= 0 {
+				return before, false, true, nil
+			}
+			fmt.Fprintf(d.Out, "deliver: %s is bulky; %d units fit the hold (asked %d) — withdrawing that\n", itemID, fit, want) //nolint:errcheck
+			want = fit
+		} else if have, ok := storageOnlyHas(werr); ok && have > 0 && have < want {
+			fmt.Fprintf(d.Out, "deliver: %s at %s holds %d of %d wanted — withdrawing that\n", itemID, baseLabel, have, want) //nolint:errcheck
+			want = have
+		} else {
+			break
 		}
-		fmt.Fprintf(d.Out, "deliver: %s is bulky; %d units fit the hold (asked %d) — withdrawing that\n", itemID, fit, want) //nolint:errcheck
-		want = fit
-		werr = withdraw(want)
-		if werr != nil && !isShortSupplyErr(werr) {
-			return 0, false, false, fmt.Errorf("deliver: withdraw %s at %s: %w", itemID, baseLabel, werr)
-		}
-	}
-	// The server refuses an oversized withdraw outright and names the stock
-	// ("Storage only has 1222 x pirate_moonshine"); take that much instead
-	// of reporting the source empty.
-	if have, ok := storageOnlyHas(werr); ok && have > 0 && have < want {
-		fmt.Fprintf(d.Out, "deliver: %s at %s holds %d of %d wanted — withdrawing that\n", itemID, baseLabel, have, want) //nolint:errcheck
-		want = have
 		werr = withdraw(want)
 		if werr != nil && !isShortSupplyErr(werr) {
 			return 0, false, false, fmt.Errorf("deliver: withdraw %s at %s: %w", itemID, baseLabel, werr)
@@ -558,4 +559,25 @@ func (d *WorkerDispatch) agentsDir() string {
 		return d.AgentsDir
 	}
 	return DefaultAgentsDir
+}
+
+// WithdrawOwn moves qty of itemID from this agent's storage at the docked
+// station into the hold. It loads a multi-item trip: withdraw each item, then
+// run `deliver ITEM QTY cargo TO RECIPIENT` per item; the first deliver flies
+// the whole hold and the rest hand over on arrival.
+func (d *WorkerDispatch) WithdrawOwn(ctx context.Context, itemID string, qty int) error {
+	if !d.isDocked() {
+		return fmt.Errorf("withdraw: not docked")
+	}
+	if err := d.Client.WithdrawItems(ctx, itemID, float64(qty)); err != nil {
+		return fmt.Errorf("withdraw %d %s: %w", qty, itemID, err)
+	}
+	// The withdraw lands a tick later; refresh the hold so the next deliver
+	// counts it.
+	settle(ctx, game.SleepTick)
+	if err := d.Client.GetCargo(ctx); err != nil {
+		return fmt.Errorf("withdraw: get_cargo: %w", err)
+	}
+	fmt.Fprintf(d.Out, "withdraw: %d %s now aboard (requested %d)\n", cargoCount(d.Client.GetState(), itemID), itemID, qty) //nolint:errcheck
+	return nil
 }
