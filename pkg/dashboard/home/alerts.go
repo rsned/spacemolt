@@ -37,7 +37,15 @@ type Alert struct {
 	Severity               int // 3 critical, 2 warning, 1 notice
 	Subject, Problem, Link string
 	DataAt                 time.Time // age of the data behind it; zero = unknown
+	// NoExpiry keeps the alert past AlertExpiry: for stale-data alerts an old
+	// DataAt is the problem itself, not a sign it has gone away.
+	NoExpiry bool
 }
+
+// AlertExpiry drops alerts whose data is older than this (operator
+// 2026-12-22: fleets restart more often than weekly, so a problem still live
+// after a week re-raises itself with fresh data; week-old rows were noise).
+const AlertExpiry = 7 * 24 * time.Hour
 
 // Provider produces alerts from one source.
 type Provider func(ctx context.Context, s Sources, store *assets.Store) ([]Alert, error)
@@ -79,7 +87,12 @@ func RunProviders(ctx context.Context, s Sources, store *assets.Store, ps []Prov
 		if err != nil {
 			log.Printf("dashboard/home: alert provider: %v", err)
 		}
-		all = append(all, a...)
+		for _, x := range a {
+			if !x.NoExpiry && !x.DataAt.IsZero() && s.now().Sub(x.DataAt) > AlertExpiry {
+				continue
+			}
+			all = append(all, x)
+		}
 	}
 	return all
 }
@@ -360,7 +373,7 @@ func staleData(ctx context.Context, s Sources, store *assets.Store) ([]Alert, er
 		}
 		if !ok || now.Sub(b.At) > staleAfter {
 			out = append(out, Alert{Severity: staleSeverity(now, b.At, ok), Subject: id,
-				Problem: "stale data: station snapshot " + staleAge(now, b.At, ok), Link: stationsLink, DataAt: b.At})
+				Problem: "stale data: station snapshot " + staleAge(now, b.At, ok), Link: stationsLink, DataAt: b.At, NoExpiry: true})
 		}
 	}
 	var at sql.NullString
@@ -371,7 +384,7 @@ func staleData(ctx context.Context, s Sources, store *assets.Store) ([]Alert, er
 	t := parseTime(at.String)
 	if !at.Valid || now.Sub(t) > staleAfter {
 		out = append(out, Alert{Severity: staleSeverity(now, t, at.Valid), Subject: "faction storage",
-			Problem: "stale data: storage snapshot " + staleAge(now, t, at.Valid), Link: stationsLink, DataAt: t})
+			Problem: "stale data: storage snapshot " + staleAge(now, t, at.Valid), Link: stationsLink, DataAt: t, NoExpiry: true})
 	}
 	return out, nil
 }

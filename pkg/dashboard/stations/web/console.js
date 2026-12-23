@@ -106,7 +106,27 @@ const TREND_HOURS = 48;
 
 const $ = id => document.getElementById(id);
 const stage = $('stage');
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+// Without WebGL (GPU process crashed or blocklisted) WebGLRenderer throws.
+// Before this guard that throw killed the whole module, so the console sat on
+// CONNECTING and never fetched its readings. Fall back to a do-nothing
+// renderer: the hologram is blank but the vitals, bars and upkeep still load.
+function makeRenderer() {
+  try {
+    return { r: new THREE.WebGLRenderer({ antialias: true, alpha: true }), ok: true };
+  } catch (err) {
+    console.warn('hologram disabled: no WebGL', err);
+    const el = document.createElement('canvas');
+    return { ok: false, r: {
+      domElement: el,
+      setPixelRatio() {},
+      setSize(w, h) { el.style.width = `${w}px`; el.style.height = `${h}px`; },
+      render() {},
+    } };
+  }
+}
+const made = makeRenderer();
+const renderer = made.r;
+const webgl = made.ok;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(stage.clientWidth, stage.clientHeight);
 stage.prepend(renderer.domElement);
@@ -189,7 +209,7 @@ async function loadModel(id) {
   scene.add(model.group);
   rebuildShells();
   buildTags();
-  showMsg('');
+  showMsg(webgl ? '' : 'HOLOGRAM OFF · this browser has WebGL disabled');
   console.info(`station-console: loaded ${id}, ${model.zoneIdx.length} edge vertices`);
 }
 

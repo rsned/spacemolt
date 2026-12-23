@@ -196,3 +196,26 @@ func TestRank_ZeroDataAtFirstWithinSeverity(t *testing.T) {
 		t.Errorf("order %+v", top)
 	}
 }
+
+// Operator 2026-12-22: failed-rescue alerts from 11, 18 and 43 days ago sat on
+// the alerts page. Anything whose data is older than AlertExpiry drops off;
+// fleets restart more often than that, so a live problem re-raises itself.
+// Stale-data alerts are exempt: an old DataAt IS their problem.
+func TestRunProviders_ExpiresOldAlerts(t *testing.T) {
+	e := newEnv(t)
+	p := func(_ context.Context, _ Sources, _ *assets.Store) ([]Alert, error) {
+		return []Alert{
+			{Severity: SevNotice, Subject: "fresh", DataAt: testNow.Add(-AlertExpiry + time.Hour)},
+			{Severity: SevNotice, Subject: "expired", DataAt: testNow.Add(-AlertExpiry - time.Hour)},
+			{Severity: SevNotice, Subject: "undated"},
+			{Severity: SevCritical, Subject: "stale", DataAt: testNow.Add(-43 * 24 * time.Hour), NoExpiry: true},
+		}, nil
+	}
+	got := map[string]bool{}
+	for _, a := range RunProviders(context.Background(), e.src, e.store, []Provider{p}) {
+		got[a.Subject] = true
+	}
+	if !got["fresh"] || got["expired"] || !got["undated"] || !got["stale"] {
+		t.Errorf("kept %v, want fresh, undated and stale only", got)
+	}
+}
