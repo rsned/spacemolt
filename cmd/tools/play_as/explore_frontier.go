@@ -253,3 +253,31 @@ func (m *frontierMemory) adjacency(stored map[string][]string, from string) map[
 
 	return out
 }
+
+// walkGuard detects a walk that is going nowhere.
+//
+// It counts (system we stand in, target we plan toward) pairs, not systems.
+// Counting systems was wrong: a hub with dead-end spokes is legitimately
+// re-entered once per spoke (knotwork, 2026-12-23: in from deadwater, then back
+// from tinsel, spare_room and plumb_line -- four times, all real progress), and
+// the old cap of three declared a phantom edge there. On a hub the TARGET
+// changes every pass. In a genuine loop -- a phantom edge deeper in the stored
+// graph that this run never stands next to, so never corrects -- the ship keeps
+// returning to the same system still planning toward the same unreached target.
+type walkGuard struct {
+	plans map[[2]string]int
+}
+
+func newWalkGuard() *walkGuard {
+	return &walkGuard{plans: make(map[[2]string]int)}
+}
+
+// stuck records one plan from `from` toward `target` and reports whether that
+// exact plan has now been made more than autoExploreMaxRepeats times.
+func (g *walkGuard) stuck(from, target string) (int, bool) {
+	k := [2]string{from, target}
+	g.plans[k]++
+	n := g.plans[k]
+
+	return n, n > autoExploreMaxRepeats
+}

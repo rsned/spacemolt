@@ -21,11 +21,12 @@ const (
 	// cargo fuel_cells between system hops while NOT docked at a station.
 	autoExploreLowFuelPct = 30.0
 
-	// autoExploreMaxRevisits bounds how often one system may be chosen as the
-	// next hop in a single run before the walk is declared stuck. Three allows
-	// a legitimate there-and-back-again through a corridor hub; a fourth is a
-	// cycle.
-	autoExploreMaxRevisits = 3
+	// autoExploreMaxRepeats bounds how often the walk may stand in one system
+	// planning toward one target before it is declared stuck (see walkGuard).
+	// A correction learned along the way can legitimately send the route back
+	// through the same system for the same target, so a repeat or two is
+	// allowed; a fourth is a cycle.
+	autoExploreMaxRepeats = 3
 )
 
 // autoExplore drives a tour across multiple systems, running a full explore
@@ -111,12 +112,12 @@ func autoExplore(client game.GameClient, ctx context.Context, parts []string, fo
 	systemsExplored := 0
 	currentSystemName := state.System.Name
 	mem := newFrontierMemory()
-	// hopCount detects a walk that is going nowhere. The frontier memory
+	// guard detects a walk that is going nowhere. The frontier memory
 	// should prevent it, but a phantom edge deeper in the stored graph — in a
 	// system this run never stands in, so never corrects — can still form a
 	// longer cycle. Burning 200 hops on one is worse than stopping and saying
 	// so.
-	hopCount := map[string]int{}
+	guard := newWalkGuard()
 
 	// Collect raw responses for non-styled formats
 	var allResponses []json.RawMessage
@@ -209,18 +210,21 @@ func autoExplore(client game.GameClient, ctx context.Context, parts []string, fo
 		}
 
 		// Pick next system.
-		next, reason := pickNextSystem(ctx, state, visited, mem)
+		next, target, reason := pickNextSystem(ctx, state, visited, mem)
 		if next == "" {
 			if format == formatStyled {
 				fmt.Printf("\n🛑 Stopping: %s\n", reason)
 			}
 			break
 		}
-		hopCount[next]++
-		if hopCount[next] > autoExploreMaxRevisits {
+		here := state.System.ID
+		if here == "" {
+			here = state.CurrentSystem
+		}
+		if n, stuck := guard.stuck(here, target); stuck {
 			if format == formatStyled {
-				fmt.Printf("\n🛑 Stopping: the walk keeps returning to %s (%d times) — %s.\n",
-					next, hopCount[next], reason)
+				fmt.Printf("\n🛑 Stopping: planned %s -> %s %d times without arriving — %s.\n",
+					here, target, n, reason)
 				fmt.Printf("   That means the target is reachable only over a connection the\n")
 				fmt.Printf("   server does not honor: a phantom edge in the stored graph.\n")
 				fmt.Printf("   Survey the systems on that route to correct it, or explore from elsewhere.\n")
@@ -405,15 +409,17 @@ func refuelFromCargoIfLow(client game.GameClient, ctx context.Context, format ou
 //
 // Falling back to the old immediate-neighbour behaviour when the KB is
 // unavailable is deliberate: an explorer with no graph should still explore.
-func pickNextSystem(ctx context.Context, state *game.State, visited map[string]bool, mem *frontierMemory) (string, string) {
+func pickNextSystem(ctx context.Context, state *game.State, visited map[string]bool, mem *frontierMemory) (hop, target, reason string) {
 	connections := state.System.Connections
 	if len(connections) == 0 {
-		return "", "no connections from current system"
+		return "", "", "no connections from current system"
 	}
 
 	adjacency, elig, err := loadFrontier(ctx, visited)
 	if err != nil {
-		return pickNearestUnvisitedNeighbor(connections, visited)
+		hop, reason = pickNearestUnvisitedNeighbor(connections, visited)
+
+		return hop, hop, reason
 	}
 
 	// The live reply is AUTHORITATIVE for the current system — not merely
@@ -433,13 +439,15 @@ func pickNextSystem(ctx context.Context, state *game.State, visited map[string]b
 
 	hop, target, jumps, ok := nextHopToward(adjacency, from, elig)
 	if !ok {
-		return pickNearestUnvisitedNeighbor(connections, visited)
+		hop, reason = pickNearestUnvisitedNeighbor(connections, visited)
+
+		return hop, hop, reason
 	}
 	if target == hop {
-		return hop, "nearest unsurveyed system"
+		return hop, target, "nearest unsurveyed system"
 	}
 
-	return hop, fmt.Sprintf("toward %s (%d jumps)", target, jumps)
+	return hop, target, fmt.Sprintf("toward %s (%d jumps)", target, jumps)
 }
 
 // pickNearestUnvisitedNeighbor is the fallback for when the connection graph
