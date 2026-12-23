@@ -248,3 +248,22 @@ func TestRefitMiningUndocked(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A fit list after the class replaces the Archimedes default (operator
+// 2026-12-23: cobble miners drop pulse_laser_i and take a cargo_expander_iii,
+// keeping their mining_laser_i).
+func TestRefitMiningCustomFitCobble(t *testing.T) {
+	fc, d, _ := newRefitDispatchClass(t, "cobble", mods("mining_laser_i", "pulse_laser_i"), true)
+	if err := d.RefitMining(context.Background(), "cobble", "mining_laser_i", "cargo_expander_iii"); err != nil {
+		t.Fatal(err)
+	}
+	if countCalls(fc.calls, "uninstall_mod:pulse_laser_i#1") != 1 {
+		t.Fatalf("pulse laser not stripped: %v", fc.calls)
+	}
+	if countCalls(fc.calls, "uninstall_mod:mining_laser_i#0") != 0 {
+		t.Fatalf("kept laser stripped: %v", fc.calls)
+	}
+	if countCalls(fc.calls, "install_mod:cargo_expander_iii") != 1 || countCalls(fc.calls, "install_mod:mining_laser_i") != 0 {
+		t.Fatalf("installs wrong: %v", fc.calls)
+	}
+}

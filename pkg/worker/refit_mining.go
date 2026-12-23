@@ -54,7 +54,11 @@ func planMiningRefit(installed []installedModule, want []string) (strip []instal
 //
 // A missing part fails naming the item; what installed stays, so a re-run
 // after restocking finishes the job.
-func (d *WorkerDispatch) RefitMining(ctx context.Context, class string) error {
+//
+// fit, when given, replaces miningFit (e.g. a cobble keeping its
+// mining_laser_i and adding a cargo_expander_iii); modules not in it are
+// stripped.
+func (d *WorkerDispatch) RefitMining(ctx context.Context, class string, fit ...string) error {
 	if st := d.Client.GetState(); st == nil || !st.IsDocked() {
 		return errors.New("refit_mining: not docked")
 	}
@@ -77,7 +81,10 @@ func (d *WorkerDispatch) RefitMining(ctx context.Context, class string) error {
 	if err != nil {
 		return fmt.Errorf("refit_mining: %w", err)
 	}
-	return d.applyFit(ctx, "refit_mining", installed, miningFit, true)
+	if len(fit) == 0 {
+		fit = miningFit
+	}
+	return d.applyFit(ctx, "refit_mining", installed, fit, true)
 }
 
 // applyFit fits the docked ship from installed to want: strip what want does

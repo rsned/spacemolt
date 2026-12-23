@@ -478,9 +478,9 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 		return err
 	case "refit_mining":
 		if len(args) < 1 {
-			return fmt.Errorf("refit_mining: want CLASS (the hull to fit, e.g. archimedes), got %v", args)
+			return fmt.Errorf("refit_mining: want CLASS [MODULE...] (the hull to fit, e.g. archimedes; modules replace the default Archimedes fit), got %v", args)
 		}
-		return d.RefitMining(ctx, args[0])
+		return d.RefitMining(ctx, args[0], args[1:]...)
 	case "refit_keep":
 		// refit_keep [EXTRA_MODULE...]: refit_ship to current class specs,
 		// then restore the old fit plus the extras and the old hold.
