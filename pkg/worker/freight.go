@@ -345,7 +345,7 @@ func freightCandidate(ctx context.Context, deps MissionDeps, in freightInputs, o
 	if best == nil {
 		return nil, "no freight cleared the gate"
 	}
-	fmt.Fprintf(out, "freight: best %s to %s, %d hops, net %.0f\n", best.Contract.ID, best.DestBaseID, best.Hops, best.Net) //nolint:errcheck
+	fmt.Fprintf(out, "freight: best %s to %s, %d hops, net %.0f, shipper %q\n", best.Contract.ID, best.DestBaseID, best.Hops, best.Net, freightShipperLabel(&best.Contract)) //nolint:errcheck
 	return best, ""
 }
 
@@ -469,7 +469,7 @@ func freightAccept(ctx context.Context, deps MissionDeps, cand *freightCand, hel
 		fmt.Fprintf(out, "freight: %s infeasible (%s); returning\n", id, reason) //nolint:errcheck
 		return nil, freightReturn(ctx, deps, out, c, cand, "returned_infeasible", reason)
 	}
-	fmt.Fprintf(out, "freight: accepted %s to %s (reward deadline tick %d, deliverable until %d)\n", id, c.DestinationBaseID, c.DeadlineTick, withNew[len(withNew)-1].deliverableUntil()) //nolint:errcheck
+	fmt.Fprintf(out, "freight: accepted %s to %s (reward deadline tick %d, deliverable until %d), shipper %q\n", id, c.DestinationBaseID, c.DeadlineTick, withNew[len(withNew)-1].deliverableUntil(), freightShipperLabel(&c)) //nolint:errcheck
 	// Remember the held contract in cross-pass memory: the board read never
 	// shows our own in_transit contracts, so this is what reconcile resumes
 	// from if the trip is interrupted mid-session.
@@ -1381,4 +1381,17 @@ func missionNavToBase(ctx context.Context, deps MissionDeps, destBaseID string) 
 		return fmt.Errorf("router returned no system for %s", destBaseID)
 	}
 	return deps.nav(ctx, destSystem, destBaseID, nil)
+}
+
+// freightShipperLabel names a contract's shipper for the freight log: the
+// display name when the server sends one, else kind:id, else "unknown".
+func freightShipperLabel(c *serverapi.ShipmentContract) string {
+	switch {
+	case c.Shipper == nil:
+		return "unknown"
+	case c.Shipper.Name != "":
+		return c.Shipper.Name
+	default:
+		return c.Shipper.Kind + ":" + c.Shipper.ID
+	}
 }

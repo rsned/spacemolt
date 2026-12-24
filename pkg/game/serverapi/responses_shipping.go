@@ -11,6 +11,7 @@ package serverapi
 type ShipmentActor struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
+	Name string `json:"name,omitempty"` // display name, e.g. "Santa's Logistics Network" (v0.831.0)
 }
 
 // ShipmentContract is a freight contract. Deadlines are ticks (DeadlineTick,
