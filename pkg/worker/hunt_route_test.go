@@ -304,3 +304,85 @@ func TestHuntAutopilotAvoidsRepeaterSystems(t *testing.T) {
 		t.Fatalf("second leg: err %v, ticker %q", err, ap.ExtraAvoid["ticker"])
 	}
 }
+
+// Grounds are ranked on the graph Autopilot will fly: a system on the
+// operator avoid list is no hop, so a ground behind it counts the detour (or
+// is unreachable), not the blocked short way. pirate-13 took a "17 jump"
+// Northwick ground on 2026-12-23 that flew 36 jumps around HR 8832/Taygeta.
+// Not parallel: it swaps huntAvoidSystemsPath.
+func TestHuntJumpsFromCountsAvoidListDetours(t *testing.T) {
+	huntRepeaterCache.reset()
+	old := huntAvoidSystemsPath
+	huntAvoidSystemsPath = writeAvoidSystems(t, `{"systems":{"HR_8832":"Rainbow Leviathan"}}`)
+	t.Cleanup(func() { huntAvoidSystemsPath = old })
+	ctx := context.Background()
+	kb := knowledge.NewMemoryKB()
+	sys := func(id string, conns ...string) {
+		t.Helper()
+		var cs []knowledge.SystemConnection
+		for _, c := range conns {
+			cs = append(cs, knowledge.SystemConnection{SystemID: c})
+		}
+		if err := kb.RememberSystem(ctx, knowledge.System{ID: id, PoliceLevel: 55, LastVisitedTick: 1, Connections: cs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sys("a", "hr_8832", "d")
+	sys("hr_8832", "a", "c")
+	sys("c", "hr_8832", "e")
+	sys("d", "a", "f")
+	sys("f", "d", "e")
+	sys("e", "f", "c")
+	hops := huntJumpsFrom(ctx, kb, "a", huntPolicedMinLevel)
+	if hops == nil {
+		t.Fatal("no hop counter")
+	}
+	if got := hops("c"); got != 4 {
+		t.Errorf("hops(c) = %d, want 4 (a-d-f-e-c around the avoided hr_8832, not 2 through it)", got)
+	}
+	if got := hops("hr_8832"); got >= 0 {
+		t.Errorf("hops(hr_8832) = %d, want unreachable (avoided)", got)
+	}
+	// A ship already in an avoided system can still leave it.
+	if out := huntJumpsFrom(ctx, kb, "hr_8832", huntPolicedMinLevel); out == nil || out("c") != 1 {
+		t.Errorf("leaving the avoided system: hops(c) wrong")
+	}
+}
+
+func TestHuntBarredSystemsMergesRepeatersAndAvoidList(t *testing.T) {
+	huntRepeaterCache.reset()
+	old := huntAvoidSystemsPath
+	huntAvoidSystemsPath = writeAvoidSystems(t, `{"systems":{"Taygeta":"Rainbow Leviathan"}}`)
+	t.Cleanup(func() { huntAvoidSystemsPath = old })
+	kb := repeaterKB{Base: huntNeedKBFixture(t).Base, systems: map[string]string{"ticker": "repeater_pane x7"}}
+	got := huntBarredSystems(context.Background(), kb)
+	if !strings.Contains(got["ticker"], "repeater") || got["taygeta"] == "" {
+		t.Fatalf("barred = %v, want ticker (repeaters) and taygeta (avoid list)", got)
+	}
+	// The cached repeater map is not written through.
+	if _, leaked := huntRepeaterSystems(context.Background(), kb)["taygeta"]; leaked {
+		t.Fatal("avoid-list entry leaked into the repeater cache")
+	}
+}
+
+// Hunter legs fly the hunter avoid list when it exists and fall back to the
+// fleet-wide list when it is missing. Not parallel: it swaps
+// huntAvoidSystemsPath.
+func TestHuntAutopilotUsesTheHunterAvoidList(t *testing.T) {
+	huntRepeaterCache.reset()
+	old := huntAvoidSystemsPath
+	t.Cleanup(func() { huntAvoidSystemsPath = old })
+	huntAvoidSystemsPath = writeAvoidSystems(t, `{"systems":{"gloaming":"monoliths"}}`)
+	deps := HuntDeps{KB: huntNeedKBFixture(t).Base, AgentID: "pirate-13"}
+	ap, err := huntAutopilot(context.Background(), deps, io.Discard, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ap.AvoidSystemsPath != huntAvoidSystemsPath {
+		t.Errorf("AvoidSystemsPath = %q, want the hunter list %q", ap.AvoidSystemsPath, huntAvoidSystemsPath)
+	}
+	huntAvoidSystemsPath = t.TempDir() + "/missing.json"
+	if got := huntAvoidPath(); got != DefaultAvoidSystemsPath {
+		t.Errorf("missing hunter list: path = %q, want the fleet-wide %q", got, DefaultAvoidSystemsPath)
+	}
+}

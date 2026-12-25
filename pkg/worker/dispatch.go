@@ -659,9 +659,14 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 		if d.Market != nil {
 			fuelPriceAt = buildFuelPriceAt(ctx, d.Market)
 		}
+		var sortieJumps func(ctx context.Context, itemID string) (float64, bool)
+		if d.Assets != nil {
+			sortieJumps = huntSortieJumpsFrom(d.Assets, time.Now)
+		}
 		bi := buildinfo.Get()
 		return Hunt(ctx, HuntDeps{
 			FuelPriceAt: fuelPriceAt,
+			SortieJumps: sortieJumps,
 			Client:      d.Client, KB: d.KB, Out: d.Out, AgentID: d.AgentID,
 			Decider: huntdecide.Recorder{
 				Inner: huntdecide.Explorer{Inner: huntRules{}, Epsilon: d.HuntExplore},

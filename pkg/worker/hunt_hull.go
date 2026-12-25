@@ -115,7 +115,7 @@ func huntNearestRepairStation(ctx context.Context, kb knowledge.Base, from, exce
 	if err != nil {
 		return "", ""
 	}
-	graph := huntPolicedGraph(conns, systems, from, false, floor, huntRepeaterSystems(ctx, kb))
+	graph := huntPolicedGraph(conns, systems, from, false, floor, huntBarredSystems(ctx, kb))
 	ids := make([]string, 0, len(systems))
 	for _, s := range systems {
 		ids = append(ids, s.ID)

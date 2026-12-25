@@ -49,7 +49,7 @@ func huntRearmRoute(ctx context.Context, deps HuntDeps, fromSystem string, ammoI
 	if homeSys != "" {
 		homePOI = huntStationPOI(ctx, deps.KB, deps.HomeStation)
 	}
-	graph := huntPolicedGraph(conns, systems, fromSystem, homeSys == huntHomeSystem, huntPoliceFloor(deps), huntRepeaterSystems(ctx, deps.KB))
+	graph := huntPolicedGraph(conns, systems, fromSystem, homeSys == huntHomeSystem, huntPoliceFloor(deps), huntBarredSystems(ctx, deps.KB))
 
 	var cands []huntRearmCandidate
 	if deps.Sellers != nil {

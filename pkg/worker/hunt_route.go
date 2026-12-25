@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
+	"os"
 	"reflect"
 	"sync"
 	"time"
@@ -55,7 +57,7 @@ func huntPolicedGraph(conns []knowledge.Connection, systems []knowledge.System, 
 // cloverfield itself is left off the set (the hop into it and hunting in it),
 // for legs whose destination is home or the home grounds only.
 func huntAutopilot(ctx context.Context, deps HuntDeps, out io.Writer, home bool) (AutopilotDeps, error) {
-	ap := AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB, FuelPriceAt: deps.FuelPriceAt, PassDearPumps: true}
+	ap := AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB, FuelPriceAt: deps.FuelPriceAt, PassDearPumps: true, AvoidSystemsPath: huntAvoidPath()}
 	if deps.KB == nil {
 		return ap, fmt.Errorf("no knowledge base to check the route's policing")
 	}
@@ -74,6 +76,43 @@ func huntAutopilot(ctx context.Context, deps HuntDeps, out io.Writer, home bool)
 		ap.ExtraAvoid[id] = "repeaters: " + why
 	}
 	return ap, nil
+}
+
+// huntAvoidSystemsPath is the hunters' own avoid list, in the same format as
+// DefaultAvoidSystemsPath and re-read on every check. Hunters fly armed and
+// flee ambushes, so they skip the fleet-wide list's leviathan systems, which
+// were added for haulers and miners (operator 2026-12-23). A var so tests can
+// point it at a temp file.
+var huntAvoidSystemsPath = "data/overmind/hunt-avoid-systems.json"
+
+// huntAvoidPath is the avoid list hunter legs fly by: huntAvoidSystemsPath,
+// or the fleet-wide DefaultAvoidSystemsPath when that file is missing, so a
+// lost hunter list never opens every system.
+func huntAvoidPath() string {
+	if _, err := os.Stat(huntAvoidSystemsPath); err == nil {
+		return huntAvoidSystemsPath
+	}
+	return DefaultAvoidSystemsPath
+}
+
+// huntBarredSystems is every system a hunter leg refuses to hop into: the
+// recent repeater systems (huntRepeaterSystems) plus the hunter avoid list
+// (huntAvoidPath). Ground ranking counts hops on a graph without them, so a
+// ground's jump count is the route Autopilot will really fly; before
+// 2026-12-23 the avoid list was left out and pirate-13 took a "17 jump"
+// ground that flew 36 around HR 8832 and Taygeta.
+func huntBarredSystems(ctx context.Context, kb knowledge.Base) map[string]string {
+	rep := huntRepeaterSystems(ctx, kb)
+	avoid := loadAvoidSystems(huntAvoidPath())
+	if len(avoid) == 0 {
+		return rep
+	}
+	out := make(map[string]string, len(rep)+len(avoid))
+	maps.Copy(out, avoid)
+	for id, why := range rep {
+		out[id] = "repeaters: " + why
+	}
+	return out
 }
 
 // huntRepeaterWindow is how far back a repeater sighting keeps a system off

@@ -159,7 +159,7 @@ func huntDecisionJumps(ctx context.Context, deps HuntDeps, from string) (toStati
 		return -1, -1
 	}
 	homeSys := huntHomeStationSystem(ctx, deps.KB, deps.HomeStation, systems)
-	graph := huntPolicedGraph(conns, systems, from, homeSys == huntHomeSystem, huntPoliceFloor(deps), huntRepeaterSystems(ctx, deps.KB))
+	graph := huntPolicedGraph(conns, systems, from, homeSys == huntHomeSystem, huntPoliceFloor(deps), huntBarredSystems(ctx, deps.KB))
 
 	var targets []string
 	stationSys, _ := huntNearestRepairStation(ctx, deps.KB, from, "", huntPoliceFloor(deps))

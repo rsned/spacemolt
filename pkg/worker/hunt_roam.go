@@ -440,7 +440,7 @@ func huntRoamAfterDry(ctx context.Context, deps HuntDeps, out io.Writer, who str
 	}
 	// Distances on the routes a hunter may fly: policed, plus the final hop
 	// into cloverfield for the home check (never through it).
-	graph := huntPolicedGraph(conns, systems, current, true, huntPoliceFloor(deps), huntRepeaterSystems(ctx, deps.KB))
+	graph := huntPolicedGraph(conns, systems, current, true, huntPoliceFloor(deps), huntBarredSystems(ctx, deps.KB))
 
 	roam := huntLoadRoam(deps, out)
 	if st.Doc && st.CurrentPOI != huntHomePOI && huntDryBoardWaiting(deps, out, who, &roam, st.CurrentPOI) {
@@ -564,7 +564,7 @@ func huntTravelToHomeGround(ctx context.Context, deps HuntDeps, out io.Writer, e
 		return "", fmt.Errorf("connections: %w", err)
 	}
 	// Home grounds are counted out from cloverfield over policed jumps.
-	graph := huntPolicedGraph(conns, systems, huntHomeSystem, true, huntPolicedMinLevel, huntRepeaterSystems(ctx, deps.KB))
+	graph := huntPolicedGraph(conns, systems, huntHomeSystem, true, huntPolicedMinLevel, huntBarredSystems(ctx, deps.KB))
 	for _, sys := range huntHomeGrounds(graph, systems) {
 		skip := slices.Clone(exclude)
 		for {

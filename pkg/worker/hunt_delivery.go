@@ -341,7 +341,7 @@ func huntJumpsFrom(ctx context.Context, kb knowledge.Base, from string, floor in
 	if err != nil {
 		return nil
 	}
-	graph := huntPolicedGraph(conns, systems, from, false, floor, huntRepeaterSystems(ctx, kb))
+	graph := huntPolicedGraph(conns, systems, from, false, floor, huntBarredSystems(ctx, kb))
 	ids := make([]string, 0, len(systems))
 	for _, s := range systems {
 		ids = append(ids, s.ID)
@@ -480,12 +480,14 @@ func huntNeedJob(ctx context.Context, deps HuntDeps, out io.Writer, who string, 
 			fmt.Fprintf(out, "hunt: skip need %s (%s): no policed ground within %d jump(s) where %s was seen at the last look (%d claimed by other hunters)\n", e.MissionID, e.Title, radius, strings.Join(n.Species, "/"), len(claimed)) //nolint:errcheck
 			continue
 		}
-		// One trip: out to the ground and on to the delivery base, both
-		// counted from here as huntPickNeed counts them.
+		// The trip out to the ground and on to the delivery base, both
+		// counted from here as huntPickNeed counts them, or the fleet's
+		// measured sortie length for the item when that is longer.
 		if jg, jt := jumps(n.GroundSystem), jumps(n.SystemID); jg >= 0 && jt >= 0 {
-			if cost := huntNeedFuelCost(deps, jg+jt); !huntNeedPays(n.Reward, cost) {
+			j := huntNeedTripJumps(ctx, deps, n.ItemID, jg+jt)
+			if cost := huntNeedFuelCost(deps, j); !huntNeedPays(n.Reward, cost) {
 				fmt.Fprintf(out, "hunt: skip need %s (%s): %d cr does not clear %.1fx the ~%d cr of fuel for %d jump(s)\n", //nolint:errcheck
-					e.MissionID, e.Title, n.Reward, huntNeedRewardMargin, cost, jg+jt)
+					e.MissionID, e.Title, n.Reward, huntNeedRewardMargin, cost, j)
 				continue
 			}
 		}

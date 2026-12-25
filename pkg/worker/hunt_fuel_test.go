@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rsned/spacemolt/pkg/assets"
 	"github.com/rsned/spacemolt/pkg/knowledge"
 )
 
@@ -159,5 +161,118 @@ func TestHuntNeedFuelCostUsesTheStationPrice(t *testing.T) {
 	deps.FuelPriceAt = func(string) (float64, bool) { return 3, true }
 	if !huntNeedPays(614, huntNeedFuelCost(deps, 11)) {
 		t.Error("614 cr clears 11 jumps of fuel at 3 a unit")
+	}
+}
+
+type fakeSortieReader struct {
+	calls int
+	stats map[string]assets.NeedSortieStat
+	err   error
+}
+
+func (f *fakeSortieReader) NeedSortieJumps(context.Context, time.Time) (map[string]assets.NeedSortieStat, error) {
+	f.calls++
+	return f.stats, f.err
+}
+
+// A need is priced on the longer of its one trip and the fleet's measured
+// sortie length for the item. pirate-10's 2,507 cr Krypton Bladder need on
+// 2026-12-24: 20 jumps priced at 19 fuel a jump and 3 cr a unit is 1,140 cr
+// and passes the 1.5x margin; the measured ~40 jumps is 2,280 cr and fails.
+func TestHuntNeedTripJumpsUsesTheMeasuredSortie(t *testing.T) {
+	r := &fakeSortieReader{stats: map[string]assets.NeedSortieStat{
+		"krypton_bladder": {Samples: 111, MeanJumps: 39.6},
+		"grazer_hide":     {Samples: 3, MeanJumps: 60},
+		"whale_oil":       {Samples: 147, MeanJumps: 5.5},
+	}}
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	deps := HuntDeps{SortieJumps: huntSortieJumpsFrom(r, func() time.Time { return now })}
+	ctx := context.Background()
+	if got := huntNeedTripJumps(ctx, deps, "krypton_bladder", 20); got != 40 {
+		t.Errorf("krypton: %d jumps, want the measured 40", got)
+	}
+	if got := huntNeedTripJumps(ctx, deps, "whale_oil", 12); got != 12 {
+		t.Errorf("whale_oil: %d jumps, want the longer one-trip 12", got)
+	}
+	if got := huntNeedTripJumps(ctx, deps, "grazer_hide", 8); got != 8 {
+		t.Errorf("grazer_hide on 3 samples: %d jumps, want the one trip 8", got)
+	}
+	if got := huntNeedTripJumps(ctx, HuntDeps{}, "krypton_bladder", 20); got != 20 {
+		t.Errorf("no measurements: %d jumps, want 20", got)
+	}
+	if r.calls != 1 {
+		t.Errorf("ledger read %d times within the TTL, want 1", r.calls)
+	}
+	if huntNeedPays(2507, int(math.Ceil(float64(40*19)*3))) {
+		t.Error("2,507 cr should not clear 1.5x the fuel of 40 jumps at 19/jump, 3 cr/unit")
+	}
+	if !huntNeedPays(2507, int(math.Ceil(float64(20*19)*3))) {
+		t.Error("2,507 cr should clear the one-trip 20 jumps (the old, wrong answer)")
+	}
+}
+
+// A failed ledger read keeps the last good measurements, and the cache
+// refreshes after huntSortieTTL.
+func TestHuntSortieJumpsFromKeepsTheLastGoodRead(t *testing.T) {
+	r := &fakeSortieReader{stats: map[string]assets.NeedSortieStat{"krypton_bladder": {Samples: 10, MeanJumps: 40}}}
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	f := huntSortieJumpsFrom(r, func() time.Time { return now })
+	ctx := context.Background()
+	if j, ok := f(ctx, "krypton_bladder"); !ok || j != 40 {
+		t.Fatalf("first read: %v %v", j, ok)
+	}
+	r.stats, r.err = nil, errors.New("database is locked")
+	now = now.Add(huntSortieTTL)
+	if j, ok := f(ctx, "krypton_bladder"); !ok || j != 40 || r.calls != 2 {
+		t.Fatalf("after a failed refresh: %v %v (calls %d), want the last good 40", j, ok, r.calls)
+	}
+}
+
+// The leg check counts jumps on the graph hunters fly. Open map: home-x-g is
+// 2 jumps out and 2 back, (2+2+2)x8 = 48 fuel, inside a 60 tank. x is on
+// the hunter avoid list, so the leg really flies home-d1-d2-d3-g and back:
+// (4+4+2)x8 = 80, beyond the tank, and the leg is refused before it strands
+// the ship. Not parallel: it swaps huntAvoidSystemsPath.
+func TestHuntFuelGateCountsTheFlownDetour(t *testing.T) {
+	huntRepeaterCache.reset()
+	old := huntAvoidSystemsPath
+	huntAvoidSystemsPath = writeAvoidSystems(t, `{"systems":{"x":"Rainbow Leviathan"}}`)
+	t.Cleanup(func() { huntAvoidSystemsPath = old })
+	ctx := context.Background()
+	kb := knowledge.NewMemoryKB()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sys := func(id string, conns ...string) {
+		t.Helper()
+		var cs []knowledge.SystemConnection
+		for _, c := range conns {
+			cs = append(cs, knowledge.SystemConnection{SystemID: c})
+		}
+		must(kb.RememberSystem(ctx, knowledge.System{ID: id, PoliceLevel: 55, LastVisitedTick: 1, Connections: cs}))
+	}
+	sys("home", "x", "d1")
+	sys("x", "home", "g")
+	sys("d1", "home", "d2")
+	sys("d2", "d1", "d3")
+	sys("d3", "d2", "g")
+	sys("g", "x", "d3")
+	must(kb.RememberPOI(ctx, knowledge.POI{ID: "home_station", SystemID: "home", Type: "station"}))
+	must(kb.RememberBase(ctx, knowledge.SpaceBase{ID: "home_station", POIID: "home_station", PublicAccess: true, Empire: "solarian", Services: map[string]bool{"refuel": true}}))
+	must(kb.RememberPOI(ctx, knowledge.POI{ID: "g_belt", SystemID: "g", Type: "asteroid_belt"}))
+
+	f := newHuntNeedFake(t, "gauntlet", huntFakeOpts{})
+	f.state.Fuel, f.state.MaxFuel, f.state.Doc = 60, 60, true
+	f.state.System.ID, f.state.CurrentPOI = "home", "home_station"
+	deps := huntNeedDeps(f, kb, &strings.Builder{})
+	need, out, back, ok := huntFuelNeed(ctx, deps, "home", "g")
+	if !ok || out != 4 || back != 4 || need != 80 {
+		t.Fatalf("huntFuelNeed = %d (out %d, back %d, ok %v), want 80 (4 out, 4 back)", need, out, back, ok)
+	}
+	if err := huntFuelGateTo(deps, "g", "g_belt"); !errors.Is(err, errHuntOutOfFuelRange) {
+		t.Fatalf("a 60 tank cannot fly the 80-fuel detour; got %v", err)
 	}
 }

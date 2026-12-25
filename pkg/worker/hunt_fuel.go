@@ -10,8 +10,10 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/rsned/spacemolt/pkg/assets"
 	"github.com/rsned/spacemolt/pkg/game"
 	"github.com/rsned/spacemolt/pkg/knowledge"
 	"github.com/rsned/spacemolt/pkg/navigation"
@@ -82,6 +84,64 @@ func huntFuelUnitPrice(deps HuntDeps) float64 {
 	return huntFuelDefaultUnitPrice
 }
 
+// huntNeedTripJumps is the jumps a need's fuel is priced on: the one trip
+// out to its ground and on to the delivery (trip), or the fleet's measured
+// mean for the item when that is longer. A sortie searches ground after
+// ground; on 2026-12-23..24 Krypton Bladder needs flew ~40 jumps on average
+// (pirate-13 ~100) against a one-trip estimate near 20, and pirate-10's
+// Junkyard Dog, at 19 fuel a jump, spent ~150k on fuel to earn 27k.
+func huntNeedTripJumps(ctx context.Context, deps HuntDeps, itemID string, trip int) int {
+	if deps.SortieJumps == nil || itemID == "" {
+		return trip
+	}
+	if mean, ok := deps.SortieJumps(ctx, itemID); ok && mean > float64(trip) {
+		return int(math.Ceil(mean))
+	}
+	return trip
+}
+
+// needSortieReader is the assets.Store read behind huntSortieJumpsFrom.
+type needSortieReader interface {
+	NeedSortieJumps(ctx context.Context, since time.Time) (map[string]assets.NeedSortieStat, error)
+}
+
+const (
+	// huntSortieWindow is how far back the measured sortie lengths reach.
+	huntSortieWindow = 7 * 24 * time.Hour
+	// huntSortieTTL is how long one read of them is reused (the query
+	// takes ~2.5s on the live ledger).
+	huntSortieTTL = time.Hour
+	// huntSortieMinSamples is the fewest completed needs an item's mean
+	// needs before it is trusted.
+	huntSortieMinSamples = 5
+)
+
+// huntSortieJumpsFrom is a HuntDeps.SortieJumps over r, read at most once per
+// huntSortieTTL. A failed read keeps the last good one (or none).
+func huntSortieJumpsFrom(r needSortieReader, now func() time.Time) func(ctx context.Context, itemID string) (float64, bool) {
+	var (
+		mu    sync.Mutex
+		at    time.Time
+		stats map[string]assets.NeedSortieStat
+	)
+	return func(ctx context.Context, itemID string) (float64, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		t := now()
+		if at.IsZero() || t.Sub(at) >= huntSortieTTL {
+			if got, err := r.NeedSortieJumps(ctx, t.Add(-huntSortieWindow)); err == nil {
+				stats = got
+			}
+			at = t
+		}
+		st, ok := stats[itemID]
+		if !ok || st.Samples < huntSortieMinSamples {
+			return 0, false
+		}
+		return st.MeanJumps, true
+	}
+}
+
 // huntNeedPays reports whether reward clears fuelCost by
 // huntNeedRewardMargin.
 func huntNeedPays(reward, fuelCost int) bool {
@@ -108,11 +168,19 @@ func huntNearestFuelStation(ctx context.Context, kb knowledge.Base, from string)
 	if kb == nil || from == "" {
 		return "", "", 0, false
 	}
-	systems, err := kb.GetSystems(ctx)
+	conns, err := kb.GetConnections(ctx)
 	if err != nil {
 		return "", "", 0, false
 	}
-	conns, err := kb.GetConnections(ctx)
+	return huntNearestFuelStationOn(ctx, kb, navigation.JumpGraphFromConnections(conns), from)
+}
+
+// huntNearestFuelStationOn is huntNearestFuelStation over graph.
+func huntNearestFuelStationOn(ctx context.Context, kb knowledge.Base, graph navigation.JumpGraph, from string) (systemID, poiID string, jumps int, ok bool) {
+	if kb == nil || from == "" {
+		return "", "", 0, false
+	}
+	systems, err := kb.GetSystems(ctx)
 	if err != nil {
 		return "", "", 0, false
 	}
@@ -120,7 +188,7 @@ func huntNearestFuelStation(ctx context.Context, kb knowledge.Base, from string)
 	for _, s := range systems {
 		ids = append(ids, s.ID)
 	}
-	dist := navigation.BFSJumps(navigation.JumpGraphFromConnections(conns), from, ids)
+	dist := navigation.BFSJumps(graph, from, ids)
 	dist[from] = 0
 	slices.SortFunc(ids, func(a, b string) int {
 		return cmp.Or(cmp.Compare(dist[a], dist[b]), strings.Compare(a, b))
@@ -143,21 +211,30 @@ func huntNearestFuelStation(ctx context.Context, kb knowledge.Base, from string)
 }
 
 // huntFuelNeed is the fuel a leg to systemID wants: the jumps out, the jumps
-// from there to the nearest pump, and the reserve. ok is false when the KB
-// cannot say (unknown position, no route, no pump known), which never blocks.
+// from there to the nearest pump, and the reserve. Both legs are counted on
+// the graph hunters actually fly (huntPolicedGraph: policed, no repeater or
+// avoid-list systems); counted on the open map, detours made legs longer
+// than the tank on 2026-12-24 and pirate-10 needed 15 tanker rescues in a
+// day. ok is false when the KB cannot say (unknown position, no route, no
+// pump known), which never blocks.
 func huntFuelNeed(ctx context.Context, deps HuntDeps, from, systemID string) (need, out, back int, ok bool) {
 	conns, err := deps.KB.GetConnections(ctx)
 	if err != nil {
 		return 0, 0, 0, false
 	}
+	systems, err := deps.KB.GetSystems(ctx)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	floor, barred := huntPoliceFloor(deps), huntBarredSystems(ctx, deps.KB)
 	if from != systemID {
-		d := navigation.BFSJumps(navigation.JumpGraphFromConnections(conns), from, []string{systemID})[systemID]
+		d := navigation.BFSJumps(huntPolicedGraph(conns, systems, from, false, floor, barred), from, []string{systemID})[systemID]
 		if d >= navigation.RouteInf {
 			return 0, 0, 0, false
 		}
 		out = d
 	}
-	_, _, back, ok = huntNearestFuelStation(ctx, deps.KB, systemID)
+	_, _, back, ok = huntNearestFuelStationOn(ctx, deps.KB, huntPolicedGraph(conns, systems, systemID, false, floor, barred), systemID)
 	if !ok {
 		return 0, 0, 0, false
 	}

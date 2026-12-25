@@ -236,6 +236,10 @@ type HuntDeps struct {
 	// the empire's fuel tax). nil leaves refuelling price-blind: no cheap-pump
 	// top-ups, and routes refuel on the tank threshold alone.
 	FuelPriceAt FuelPriceAt
+	// SortieJumps is the fleet's measured mean jumps per completed creature
+	// need for an item (huntSortieJumpsFrom). nil, or ok false, leaves the
+	// need-pay check on its one-trip estimate.
+	SortieJumps func(ctx context.Context, itemID string) (jumps float64, ok bool)
 	// MaxDifficulty caps admissible mission difficulty (0 -> huntDefaultMaxDifficulty).
 	MaxDifficulty int
 	// WildlifeOnly restricts accepted missions to the wildlife-cull allowlist
@@ -2759,7 +2763,7 @@ func huntRecoverToStation(ctx context.Context, deps HuntDeps, out io.Writer, cur
 	// (Civitas), each with a real station nearby.
 	if fsys, fpoi, hops, ok := huntNearestFuelStation(ctx, deps.KB, current); ok {
 		fmt.Fprintf(out, "hunt: relocating to %s/%s (%d jump(s))\n", fsys, fpoi, hops) //nolint:errcheck
-		if err := Autopilot(ctx, AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB, FuelPriceAt: deps.FuelPriceAt, PassDearPumps: true}, fsys, fpoi); err != nil {
+		if err := Autopilot(ctx, AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB, FuelPriceAt: deps.FuelPriceAt, PassDearPumps: true, AvoidSystemsPath: huntAvoidPath()}, fsys, fpoi); err != nil {
 			return fmt.Errorf("relocation transit: %w", err)
 		}
 		if err := deps.Client.Dock(ctx); err != nil {
@@ -2787,7 +2791,7 @@ func huntRecoverToStation(ctx context.Context, deps HuntDeps, out io.Writer, cur
 		name = dest.SystemID
 	}
 	fmt.Fprintf(out, "hunt: relocating to %s (%s/%s, %d jump(s))\n", name, dest.SystemID, station, dest.Hops) //nolint:errcheck
-	if err := Autopilot(ctx, AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB, FuelPriceAt: deps.FuelPriceAt, PassDearPumps: true}, dest.SystemID, station); err != nil {
+	if err := Autopilot(ctx, AutopilotDeps{Client: deps.Client, Out: out, KB: deps.KB, FuelPriceAt: deps.FuelPriceAt, PassDearPumps: true, AvoidSystemsPath: huntAvoidPath()}, dest.SystemID, station); err != nil {
 		return fmt.Errorf("relocation transit: %w", err)
 	}
 	if err := deps.Client.Dock(ctx); err != nil {
