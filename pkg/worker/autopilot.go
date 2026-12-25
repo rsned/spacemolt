@@ -584,6 +584,9 @@ func autopilotTravelToPOI(ctx context.Context, client game.GameClient, out io.Wr
 		fmt.Fprintf(out, "  Already at %s; no travel needed\n", targetPOI) //nolint:errcheck
 		return nil
 	}
+	if err := destinationBattleCheck(ctx, client, out, targetPOI); err != nil {
+		return err
+	}
 	fmt.Fprintf(out, "Traveling to POI: %s...\n", targetPOI) //nolint:errcheck
 	waitOutRestart(ctx, out, client)
 	waitOutHold(ctx, out, client)

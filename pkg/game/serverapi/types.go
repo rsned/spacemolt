@@ -588,6 +588,9 @@ type Base struct {
 	MarketFeeBps       int `json:"market_fee_bps,omitempty"`
 	RefuelPriceEach    int `json:"refuel_price_each,omitempty"`
 	RepairPricePerHull int `json:"repair_price_per_hull,omitempty"`
+	// RentPerDayByLevel is the owner-set daily rent per tenant facility by level
+	// (index 0 = level 1; levels above 4 use the level-4 entry; 0 = default).
+	RentPerDayByLevel []int `json:"rent_per_day_by_level,omitempty"`
 	// MobileBase is the faction mobile-base archetype and movement state,
 	// omitted for ordinary stations.
 	//

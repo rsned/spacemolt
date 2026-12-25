@@ -4817,10 +4817,19 @@ type nearbyPlayer struct {
 	SecondaryColor string `json:"secondary_color,omitempty"`
 }
 
-// nearbyPirate is a parsed pirate from a get_nearby response.
+// nearbyPirate is a parsed pirate from a get_nearby response. PirateID is
+// what attack (and a drone's ATTACK) takes: a pirate's name is not a valid
+// target (live 2026-12-24), so the formatter prints the id in full.
 type nearbyPirate struct {
-	Name string `json:"name"`
-	Tier string `json:"tier,omitempty"`
+	PirateID  string `json:"pirate_id"`
+	Name      string `json:"name"`
+	Tier      string `json:"tier,omitempty"`
+	IsBoss    bool   `json:"is_boss,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Hull      int    `json:"hull"`
+	MaxHull   int    `json:"max_hull"`
+	Shield    int    `json:"shield"`
+	MaxShield int    `json:"max_shield"`
 }
 
 // nearbyCreature is a parsed wildlife creature from a get_nearby response.
@@ -4863,14 +4872,7 @@ func formatNearby(raw []byte) string {
 
 	writePlayerTable(&b, resp.Nearby)
 
-	fmt.Fprintf(&b, "\nPirates:  %d\n", resp.PirateCount)
-	for _, p := range resp.Pirates {
-		tier := p.Tier
-		if tier == "" {
-			tier = "normal"
-		}
-		fmt.Fprintf(&b, "  %s (%s)\n", p.Name, tier)
-	}
+	writePirateTable(&b, resp.PirateCount, resp.Pirates)
 
 	writeCreatureTable(&b, resp.CreatureCount, resp.Creatures)
 	writeRepeaterTable(&b, resp.RepeaterCount, resp.Repeaters)

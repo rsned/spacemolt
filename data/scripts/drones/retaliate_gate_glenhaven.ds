@@ -1,0 +1,40 @@
+// ATTACK takes a pirate_id, not a name (name -> invalid_target, 2026-12-24).
+//   e0002176d9190fea3dd8255ffd26747e = Commandant Voss
+//   10bbdee6c6fd7f63f9ff66a63f9fc235 = Stalwart
+//   1c22f8973e0ab0858a350de40c78abd1 = Ironhold
+//   7624b24cefb95a3bdf39dbce5c01b8f4 = Fortress
+//   921ccd115f4895f83412a7d97d9dfddc = Decimator
+//   1f0e0ad061253d3feeeec63e75acfb2b = Vanguard-Prime
+// Glenhaven gate drone defense (operator 12-18), retaliate only: never starts a fight.
+// 12-18: the drones sat out a pirate battle at the gate because non-allied
+// players (looter, CombatDummy4) were parked at the POI, so enemy_nearby() held
+// them every tick. With no player present "nearest" can only be a pirate; with
+// one present we name the pirates instead, since a named ATTACK cannot pull in a
+// bystander. Names: pirates seen at our gates (Stalwart died at this gate 12-18).
+IF in_battle()
+  IF hull_pct() < 30
+    RETREAT
+  ELSE IF pirate_nearby()
+    IF enemy_nearby()
+      IF tick() % 6 == 0
+        ATTACK "10bbdee6c6fd7f63f9ff66a63f9fc235"
+      ELSE IF tick() % 6 == 1
+        ATTACK "1c22f8973e0ab0858a350de40c78abd1"
+      ELSE IF tick() % 6 == 2
+        ATTACK "7624b24cefb95a3bdf39dbce5c01b8f4"
+      ELSE IF tick() % 6 == 3
+        ATTACK "921ccd115f4895f83412a7d97d9dfddc"
+      ELSE IF tick() % 6 == 4
+        ATTACK "1f0e0ad061253d3feeeec63e75acfb2b"
+      ELSE
+        ATTACK "e0002176d9190fea3dd8255ffd26747e"
+      END
+    ELSE
+      ATTACK "nearest"
+    END
+  ELSE
+    STANCE "fire"
+  END
+ELSE
+  WAIT
+END

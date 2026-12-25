@@ -86,3 +86,29 @@ func TestFormatNearbyNoRepeatersNoHeading(t *testing.T) {
 		t.Errorf("repeater heading printed with none:\n%s", out)
 	}
 }
+
+// Pirates are attacked by pirate_id, not name ("attack Spearpoint-3" →
+// invalid_target, live 2026-12-24), so get_nearby must print the id the way the
+// repeater table does, with hull/shield and boss/status context.
+const liveNearbyWithPirates = `{"count":0,"nearby":[],"pirate_count":2,"pirates":[{"faction":"pirate_voss","faction_name":"Commandant Voss","hull":200,"is_boss":false,"max_hull":200,"max_shield":140,"name":"Spearpoint-3","pirate_id":"2245ea70e7c70560c5d86c2cae7d93aa","shield":140,"status":"patrolling","tier":"raider"},{"faction":"pirate_voss","hull":5000,"is_boss":true,"max_hull":5000,"max_shield":3000,"name":"Commandant Voss","pirate_id":"e0002176d9190fea3dd8255ffd26747e","shield":2500,"status":"in_combat","tier":"boss"}],"poi_id":"9934e3e748b6ac9ded0aa190e1ee2fcd"}`
+
+func TestFormatNearbyShowsPirateIDs(t *testing.T) {
+	out := formatNearby([]byte(liveNearbyWithPirates))
+	for _, want := range []string{
+		"Pirates:  2",
+		"Spearpoint-3",
+		"raider",
+		"hull 200/200",
+		"shield 140/140",
+		"2245ea70e7c70560c5d86c2cae7d93aa",
+		"Commandant Voss",
+		"BOSS",
+		"shield 2500/3000",
+		"e0002176d9190fea3dd8255ffd26747e",
+		"in_combat",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("formatNearby output missing %q:\n%s", want, out)
+		}
+	}
+}

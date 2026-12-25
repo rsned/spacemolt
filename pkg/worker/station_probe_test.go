@@ -467,3 +467,9 @@ func TestProbeSkipsStationsAlreadyKnownGone(t *testing.T) {
 		t.Fatalf("wrong station surveyed: %+v", got[0])
 	}
 }
+
+// GetSystem: no battle data; the destination battle check reads none and proceeds.
+func (c *probeFakeClient) GetSystem(context.Context) error { return nil }
+
+// GetRawJSON: the probe fake stores no raw replies.
+func (c *probeFakeClient) GetRawJSON(string) []byte { return nil }

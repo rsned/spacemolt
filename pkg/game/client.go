@@ -4423,6 +4423,16 @@ func (c *Client) clearBattleOnRefusalLocked(payload map[string]any) {
 	if c.state.BattleState != nil {
 		c.state.BattleState.IsParticipant = false
 	}
+	// "…and broke away to <POI name>": the flee moved the ship to another POI
+	// (v0.767.0) and the frame names it only by display name, with no
+	// location_update push (live 2026-12-24, miningbot_0031). Forget the old
+	// POI so the next move travels instead of assuming it is already there.
+	if strings.Contains(msg, "broke away") {
+		c.state.CurrentPOI = ""
+		c.state.System.ShipPOI = ""
+		c.state.Player.CurrentPOI = ""
+		c.state.Doc = false
+	}
 }
 
 func (c *Client) parseErrorAction(payload map[string]any) {

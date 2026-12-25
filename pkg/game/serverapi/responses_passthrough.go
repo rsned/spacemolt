@@ -264,6 +264,7 @@ type StationConfigResponse struct {
 	MarketFeeBps       int               `json:"market_fee_bps,omitempty"`
 	RefuelPriceEach    int               `json:"refuel_price_each,omitempty"`
 	RepairPricePerHull int               `json:"repair_price_per_hull,omitempty"`
+	RentPerDayByLevel  []int             `json:"rent_per_day_by_level,omitempty"` // owner-set daily rent per tenant facility by level (index 0 = level 1)
 	// ContrabandMode is "default" (the general contraband rules apply) or
 	// "custom" (ContrabandItems replaces them at this player-owned station or
 	// mobile base). Empire customs are unaffected either way.

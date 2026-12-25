@@ -77,3 +77,50 @@ func TestHandleResponse_InBattleErrorKeepsInBattle(t *testing.T) {
 		t.Error("an in_battle refusal cleared InBattle")
 	}
 }
+
+// A successful flee moves the ship to another POI (v0.767.0). Live 2026-12-24:
+// miningbot_0031 got "You have disengaged from battle and broke away to
+// Glenhaven Ice Belt." with no location_update push, kept CurrentPOI on the
+// station it fled, skipped every travel as "already there", and retried a dock
+// with no station under it every 40s. The POI is unknown after a break-away,
+// so it is cleared: the next move travels instead of assuming arrival.
+func TestHandleResponse_BreakAwayClearsCurrentPOI(t *testing.T) {
+	for _, typ := range []string{protocol.TypeError, protocol.TypeActionError} {
+		c := NewClient("wss://test.example.com", "u", "t", nil)
+		c.SetDebugLogging(false)
+		c.mu.Lock()
+		c.state.InBattle = true
+		c.state.CurrentPOI = "9934e3e748b6ac9ded0aa190e1ee2fcd"
+		c.state.System.ShipPOI = "9934e3e748b6ac9ded0aa190e1ee2fcd"
+		c.state.Player.CurrentPOI = "9934e3e748b6ac9ded0aa190e1ee2fcd"
+		c.state.Doc = true
+		c.mu.Unlock()
+
+		c.handleResponse(protocol.Response{Type: typ, Payload: map[string]any{
+			"message": "You have disengaged from battle and broke away to Glenhaven Ice Belt.",
+		}})
+
+		c.mu.Lock()
+		if c.state.CurrentPOI != "" || c.state.System.ShipPOI != "" || c.state.Player.CurrentPOI != "" {
+			t.Errorf("%s: POI still %q/%q/%q after break-away", typ, c.state.CurrentPOI, c.state.System.ShipPOI, c.state.Player.CurrentPOI)
+		}
+		if c.state.Doc {
+			t.Errorf("%s: still docked after break-away", typ)
+		}
+		c.mu.Unlock()
+	}
+
+	// A plain disengage (no break-away) keeps the POI.
+	c := NewClient("wss://test.example.com", "u", "t", nil)
+	c.SetDebugLogging(false)
+	c.mu.Lock()
+	c.state.InBattle = true
+	c.state.CurrentPOI = "here"
+	c.mu.Unlock()
+	c.handleResponse(protocol.Response{Type: protocol.TypeError, Payload: map[string]any{"message": "You have disengaged from battle."}})
+	c.mu.Lock()
+	if c.state.CurrentPOI != "here" {
+		t.Errorf("plain disengage cleared CurrentPOI")
+	}
+	c.mu.Unlock()
+}

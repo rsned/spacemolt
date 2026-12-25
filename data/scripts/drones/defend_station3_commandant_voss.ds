@@ -1,0 +1,35 @@
+// ATTACK takes a pirate_id, not a name (name -> invalid_target, 2026-12-24).
+//   e0002176d9190fea3dd8255ffd26747e = Commandant Voss
+// Station #3 (Alhena) drone defense, trucker-129's 5 combat drones (operator 12-12).
+// Each Voss resident focuses ONE named fighter of the Voss Redoubt fleet:
+//   trucker-08 Ironhold, trucker-123 Stalwart, trucker-128 Vanguard-Prime,
+//   trucker-129 Commandant Voss. The rest of the roster is non-combat fodder.
+// PIRATES ONLY (operator): ATTACK "nearest" picks a non-allied PLAYER first, so
+// it is used only when enemy_nearby() is false -- then it can only hit a pirate.
+// With any other player at the POI, the drones attack their named fighter only.
+// Named ATTACK on an NPC is unverified (guide documents players) and a missing
+// target fails silently, so it alternates with "nearest" by tick parity.
+// No MOVE: the drones hold the POI they are deployed at (the station's POI).
+IF in_battle()
+  IF hull_pct() < 30
+    RETREAT
+  ELSE IF enemy_nearby()
+    ATTACK "e0002176d9190fea3dd8255ffd26747e"
+  ELSE IF tick() % 2 == 0
+    ATTACK "e0002176d9190fea3dd8255ffd26747e"
+  ELSE IF pirate_nearby()
+    ATTACK "nearest"
+  ELSE
+    STANCE "fire"
+  END
+ELSE IF pirate_nearby()
+  IF enemy_nearby()
+    ATTACK "e0002176d9190fea3dd8255ffd26747e"
+  ELSE IF tick() % 2 == 0
+    ATTACK "e0002176d9190fea3dd8255ffd26747e"
+  ELSE
+    ATTACK "nearest"
+  END
+ELSE
+  WAIT
+END

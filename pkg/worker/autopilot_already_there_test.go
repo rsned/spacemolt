@@ -70,7 +70,11 @@ func TestTravelToPOIUnknownLocationStillTravels(t *testing.T) {
 	if err := autopilotTravelToPOI(context.Background(), fc, io.Discard, "voss_redoubt"); err != nil {
 		t.Fatalf("travel: %v", err)
 	}
-	if len(fc.calls) == 0 || !strings.HasPrefix(fc.calls[0], "travel:") {
+	var traveled bool
+	for _, c := range fc.calls {
+		traveled = traveled || strings.HasPrefix(c, "travel:")
+	}
+	if !traveled {
 		t.Fatalf("unknown location must still attempt travel, got %v", fc.calls)
 	}
 }
