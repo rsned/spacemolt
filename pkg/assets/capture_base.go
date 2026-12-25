@@ -41,6 +41,9 @@ type BaseSnapshot struct {
 	RoleFacility      string
 	CategoryModifiers string
 	RoleEffects       string
+	// DegradedServices (v0.832.1) is the raw degraded_services JSON: each
+	// built service short of upkeep -> its condition text ("" when none).
+	DegradedServices string
 }
 
 // BaseSnapshotFrom decodes a raw get_base reply. ok is false when the reply
@@ -85,6 +88,7 @@ func BaseSnapshotFrom(raw []byte) (BaseSnapshot, bool) {
 		} `json:"specialization"`
 		CategoryModifiers json.RawMessage `json:"category_modifiers"`
 		RoleEffects       json.RawMessage `json:"role_effects"`
+		DegradedServices  json.RawMessage `json:"degraded_services"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &r) != nil || r.Base.ID == "" {
 		return BaseSnapshot{}, false
@@ -109,6 +113,10 @@ func BaseSnapshotFrom(raw []byte) (BaseSnapshot, bool) {
 		BatteryCapacity: r.Power.BatteryCapacity, BatteryStored: r.Power.BatteryStored,
 		FuelReserve: fuel, FuelCapacity: fuelCap,
 		CategoryModifiers: rawOrEmpty(r.CategoryModifiers), RoleEffects: rawOrEmpty(r.RoleEffects),
+		DegradedServices: rawOrEmpty(r.DegradedServices),
+	}
+	if snap.DegradedServices == "{}" {
+		snap.DegradedServices = ""
 	}
 	if sp := r.Specialization; sp != nil {
 		snap.Role, snap.RoleTier, snap.RoleFacility = sp.Role, sp.Tier, sp.FacilityName
@@ -131,13 +139,13 @@ func (s *Store) InsertBaseSnapshot(ctx context.Context, agentID string, b BaseSn
 			weapon_dps, weapon_reach, armor, satisfaction_pct, dining_points, leisure_points, tourism_revenue,
 			life_support_supply, life_support_demand, power_supply, power_draw, battery_capacity,
 			battery_stored, fuel_reserve, fuel_capacity, role, role_tier, role_facility,
-			category_modifiers, role_effects, captured_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			category_modifiers, role_effects, degraded_services, captured_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		b.BaseID, agentID, b.Condition, b.Hull, b.MaxHull, b.Shield, b.MaxShield,
 		b.WeaponDPS, b.WeaponReach, b.Armor, b.SatisfactionPct, b.DiningPoints, b.LeisurePoints, b.TourismRevenue,
 		b.LifeSupportSupply, b.LifeSupportDemand, b.PowerSupply, b.PowerDraw, b.BatteryCapacity,
 		b.BatteryStored, b.FuelReserve, b.FuelCapacity, b.Role, b.RoleTier, b.RoleFacility,
-		b.CategoryModifiers, b.RoleEffects, rfc3339(now))
+		b.CategoryModifiers, b.RoleEffects, b.DegradedServices, rfc3339(now))
 	if err != nil {
 		return fmt.Errorf("assets: insert base snapshot %s: %w", b.BaseID, err)
 	}

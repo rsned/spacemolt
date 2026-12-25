@@ -3,12 +3,14 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/rsned/spacemolt/pkg/game/serverapi"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/rsned/spacemolt/pkg/assets"
 	"github.com/rsned/spacemolt/pkg/game"
+	"github.com/rsned/spacemolt/pkg/game/serverapi"
 	"github.com/rsned/spacemolt/pkg/stationstate"
 )
 
@@ -78,8 +80,10 @@ func formatBase(raw, facilityRaw []byte) string {
 		} `json:"base"`
 		Repairs *serverapi.StationRepairResponse `json:"repairs"`
 		// The faction fuel bunker; an outpost keeps its fuel only here.
-		FactionFuelReserve  int64 `json:"faction_fuel_reserve"`
-		FactionFuelCapacity int64 `json:"faction_fuel_capacity"`
+		FactionFuelReserve  int64             `json:"faction_fuel_reserve"`
+		FactionFuelCapacity int64             `json:"faction_fuel_capacity"`
+		Services            []string          `json:"services"`
+		DegradedServices    map[string]string `json:"degraded_services"`
 	}
 	_ = json.Unmarshal(unwrapActionResult(raw), &named)
 	name := named.Base.Name
@@ -134,6 +138,7 @@ func formatBase(raw, facilityRaw []byte) string {
 		}
 		fmt.Fprintln(&b, colorize(line, "red"))
 	}
+	writeDegradedServices(&b, named.Services, named.DegradedServices)
 	if named.Repairs != nil {
 		for _, f := range named.Repairs.Facilities {
 			fmt.Fprintf(&b, "  Repair    %s: %s\n", firstNonEmpty(f.Name, f.DefinitionID), repairStatusText(f))
@@ -230,4 +235,22 @@ func repairStatusText(f serverapi.StationRepairEntry) string {
 		return "damaged"
 	}
 	return strings.ReplaceAll(f.Status, "_", " ")
+}
+
+// writeDegradedServices prints one line per service short of upkeep
+// (v0.832.1 degraded_services), sorted by name. A service missing from the
+// services list is offline until its upkeep is supplied.
+func writeDegradedServices(b *strings.Builder, services []string, degraded map[string]string) {
+	names := make([]string, 0, len(degraded))
+	for name := range degraded {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		state := ""
+		if !slices.Contains(services, name) {
+			state = " OFFLINE"
+		}
+		fmt.Fprintln(b, colorize(fmt.Sprintf("  Degraded  %s%s: %s", name, state, degraded[name]), "yellow"))
+	}
 }

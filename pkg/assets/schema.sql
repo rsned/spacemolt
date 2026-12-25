@@ -487,6 +487,8 @@ CREATE TABLE IF NOT EXISTS base_snapshots (
     role_facility       TEXT    NOT NULL DEFAULT '',
     category_modifiers  TEXT    NOT NULL DEFAULT '',
     role_effects        TEXT    NOT NULL DEFAULT '',
+    -- v0.832.1 get_base degraded_services JSON ('' when none is short)
+    degraded_services   TEXT    NOT NULL DEFAULT '',
     captured_at         TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_base_snapshots_base ON base_snapshots(base_id, captured_at);

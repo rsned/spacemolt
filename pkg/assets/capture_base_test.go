@@ -85,3 +85,35 @@ func TestBaseSnapshotFrom_StationRole(t *testing.T) {
 		t.Errorf("no-role snapshot = %+v", plain)
 	}
 }
+
+// v0.832.1: get_base degraded_services maps each service short of upkeep to
+// its condition text; the column keeps it as JSON, ” when none is short.
+func TestBaseSnapshotFrom_DegradedServices(t *testing.T) {
+	raw := `{"base":{"id":"cj"},"services":{"market":true},
+"degraded_services":{"repair":"Three bays dark.","missions":"Board unlit."}}`
+	got, ok := BaseSnapshotFrom([]byte(raw))
+	if !ok {
+		t.Fatal("ok = false")
+	}
+	if got.DegradedServices != `{"missions":"Board unlit.","repair":"Three bays dark."}` &&
+		got.DegradedServices != `{"repair":"Three bays dark.","missions":"Board unlit."}` {
+		t.Errorf("degraded = %q", got.DegradedServices)
+	}
+	healthy, _ := BaseSnapshotFrom([]byte(`{"base":{"id":"x"}}`))
+	if healthy.DegradedServices != "" {
+		t.Errorf("healthy degraded = %q, want empty", healthy.DegradedServices)
+	}
+
+	st := openTestStore(t)
+	ctx := context.Background()
+	if err := st.InsertBaseSnapshot(ctx, "a1", got, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var col string
+	if err := st.db.QueryRowContext(ctx, `SELECT degraded_services FROM base_snapshots WHERE base_id='cj'`).Scan(&col); err != nil {
+		t.Fatal(err)
+	}
+	if col != got.DegradedServices {
+		t.Errorf("stored %q, want %q", col, got.DegradedServices)
+	}
+}

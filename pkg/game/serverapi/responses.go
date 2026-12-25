@@ -150,12 +150,16 @@ type GetMapResponse struct {
 
 // GetBaseResponse wraps the response from get_base command.
 type GetBaseResponse struct {
-	Action    string            `json:"action,omitempty"`
-	Base      *Base             `json:"base"`
-	Services  []string          `json:"services"`
-	Condition *StationHealth    `json:"condition,omitempty"`
-	POI       POI               `json:"poi,omitempty"`
-	Resources []ResourceDisplay `json:"resources,omitempty"`
+	Action   string   `json:"action,omitempty"`
+	Base     *Base    `json:"base"`
+	Services []string `json:"services"`
+	// DegradedServices (v0.832.1): each built service short of upkeep ->
+	// its condition text. One missing from Services is offline until
+	// supplied. Omitted when none is short.
+	DegradedServices map[string]string `json:"degraded_services,omitempty"`
+	Condition        *StationHealth    `json:"condition,omitempty"`
+	POI              POI               `json:"poi,omitempty"`
+	Resources        []ResourceDisplay `json:"resources,omitempty"`
 	// v0.767.0 station roles: the working role facility, the recipe
 	// categories this station changes, and what the role facility does.
 	Specialization    *StationSpecialization    `json:"specialization,omitempty"`

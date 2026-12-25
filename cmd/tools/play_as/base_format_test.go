@@ -152,3 +152,21 @@ func TestFormatBase_FactionBunker(t *testing.T) {
 		t.Fatalf("no bunker line without faction_fuel_capacity:\n%s", got)
 	}
 }
+
+// v0.832.1, Beid 12-25: degraded_services lists each service short of upkeep;
+// one missing from services (refuel here) is offline until supplied.
+func TestFormatBase_DegradedServices(t *testing.T) {
+	raw := `{"base":{"id":"b7ecd9b1ce7c2689d73d4f15f30dd134","name":"Jim Bob's Backwater Shack"},
+"condition":{"condition":"operational","satisfaction_pct":80},
+"degraded_services":{"refuel":"The seals are going.","storage":"Seals are leaking."},
+"services":["crafting","market","salvage_yard","storage"]}`
+	got := formatBase([]byte(raw), nil)
+	for _, want := range []string{"Degraded  refuel OFFLINE: The seals are going.", "Degraded  storage: Seals are leaking."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(formatBase([]byte(cjBaseReply), nil), "Degraded") {
+		t.Error("healthy base shows a Degraded line")
+	}
+}
