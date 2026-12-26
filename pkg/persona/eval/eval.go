@@ -56,6 +56,10 @@ type Result struct {
 	Outcome     string
 	Detail      string // error text for model_error, timeout and setup_error
 	Latency     time.Duration
+	// Output is the model's raw answer, and the token counts its usage, for
+	// every case that got one.
+	Output                    string
+	InputTokens, OutputTokens int
 }
 
 // Case is one situation in the corpus.
@@ -196,7 +200,8 @@ func Run(ctx context.Context, cases []Case, models []model.Model, load func(id s
 			if r.pass {
 				s.ExpectPass++
 			}
-			add(c, r.outcome, "", lat)
+			rep.Results = append(rep.Results, Result{Case: c.Name, Model: m.Name(), Outcome: r.outcome, Latency: lat,
+				Output: resp.Text, InputTokens: resp.InputTokens, OutputTokens: resp.OutputTokens})
 		}
 		if answered > 0 {
 			s.MeanLatency = total / time.Duration(answered)

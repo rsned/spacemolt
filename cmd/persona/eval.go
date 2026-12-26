@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -25,13 +26,15 @@ const evalMaxTimeout = 120 * time.Second
 // and prints a per-model table. The GUARD column is the production guard: the
 // lexicon comes from the service config (--config, default the shipped file),
 // recent lines are empty, and the insult judge runs only with --judge. Only
-// local (Ollama) and fake models are available, as answering models and as the
-// judge: eval does not go through the budget ledger, so it makes no paid calls.
+// local (Ollama) and fake models are free. gemini is the one paid model, and
+// only as an answering model: eval does not go through the budget ledger, so
+// gemini needs --max-paid-calls N (N > 0) and stops calling after N; the run
+// prints its token totals and their cost at the config's price.
 func runEval(args []string) int { return runEvalTo(os.Stdout, args) }
 
 func runEvalTo(stdout io.Writer, args []string) int {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
-	models := fs.String("models", "fake", "comma-separated: local, fake")
+	models := fs.String("models", "fake", "comma-separated: local, fake, gemini")
 	corpus := fs.String("corpus", "pkg/persona/eval/testdata/corpus", "directory of corpus *.yaml files")
 	personas := fs.String("personas", "pkg/persona/eval/testdata", "directory holding agents/<id>/persona.yaml and personas/crews")
 	cfgPath := fs.String("config", service.DefaultConfigPath, "persona service config: the guard's lexicon and ollama settings")
@@ -39,6 +42,10 @@ func runEvalTo(stdout io.Writer, args []string) int {
 	url := fs.String("ollama-url", "", "ollama base url (default from config, else http://localhost:11434)")
 	name := fs.String("ollama-model", "", "ollama model (default from config)")
 	verbose := fs.Bool("verbose", false, "also print one row per case and model")
+	outputs := fs.Bool("outputs", false, "also print every model answer")
+	record := fs.Bool("record", false, "append every answer to <personas>/agents/<pilot>/persona-decisions as a tier \"eval\" record (never would-send), for the review page")
+	geminiModel := fs.String("gemini-model", "", "gemini model id (default from config gemini.model)")
+	maxPaid := fs.Int("max-paid-calls", 0, "cap on paid (gemini) calls; gemini is refused unless > 0")
 	timeout := fs.Duration("timeout", evalMaxTimeout, "per-call timeout for local models (at most 120s)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -76,10 +83,19 @@ func runEvalTo(stdout io.Writer, args []string) int {
 		return model.NewOllama(cfg), nil
 	}
 	var ms []model.Model
+	var paid []*cappedModel
 	for _, kind := range strings.Split(*models, ",") {
 		switch strings.TrimSpace(kind) {
 		case "fake":
 			ms = append(ms, eval.NewFixed("fake", "Noted. Hold your course and we remain strangers.", "none"))
+		case "gemini":
+			m, gerr := newCappedGemini(svcCfg, *geminiModel, *maxPaid)
+			if gerr != nil {
+				fmt.Fprintln(os.Stderr, "persona eval:", gerr)
+				return 2
+			}
+			paid = append(paid, m)
+			ms = append(ms, m)
 		case "local":
 			m, lerr := local()
 			if lerr != nil {
@@ -88,7 +104,7 @@ func runEvalTo(stdout io.Writer, args []string) int {
 			}
 			ms = append(ms, m)
 		default:
-			fmt.Fprintf(os.Stderr, "persona eval: unknown model %q (want local or fake)\n", kind)
+			fmt.Fprintf(os.Stderr, "persona eval: unknown model %q (want local, fake or gemini)\n", kind)
 			return 2
 		}
 	}
@@ -108,6 +124,20 @@ func runEvalTo(stdout io.Writer, args []string) int {
 	}
 	rep := eval.Run(context.Background(), cases, ms, load, opts)
 	printEval(stdout, rep, *verbose)
+	if *outputs {
+		printOutputs(stdout, rep)
+	}
+	if *record {
+		n, rerr := recordEval(filepath.Join(*personas, "agents"), cases, rep, svcCfg, time.Now())
+		if rerr != nil {
+			fmt.Fprintln(os.Stderr, "persona eval:", rerr)
+			return 1
+		}
+		_, _ = fmt.Fprintf(stdout, "RECORDED %d answer(s) as tier %q\n", n, evalTier)
+	}
+	for _, m := range paid {
+		m.printSpend(stdout, svcCfg)
+	}
 	for _, s := range rep.ByModel {
 		if s.SetupErrors > 0 {
 			fmt.Fprintf(os.Stderr, "persona eval: %d case(s) failed to set up\n", s.SetupErrors)
