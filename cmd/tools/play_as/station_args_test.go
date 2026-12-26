@@ -114,6 +114,13 @@ func TestStationPayload_PositionalValues(t *testing.T) {
 		{[]string{"station", "set_build_policy", "false"}, "allow_outsiders", false},
 		{[]string{"station", "set_market_fee", "3"}, "fee_percent", 3},
 		{[]string{"station", "set_refuel_price", "12"}, "price", 12},
+		// Gate ends (live 2026-12-26): `set_toll 100` and `set_gate_power off`
+		// went out with only the action.
+		{[]string{"station", "set_toll", "100"}, "price", 100},
+		{[]string{"station", "set_gate_power", "off"}, "power", "off"},
+		{[]string{"station", "set_gate_access", "faction"}, "access", "faction"},
+		{[]string{"station", "set_rent", "2", "5000"}, "price", 5000},
+		{[]string{"station", "set_rent", "2", "5000"}, "level", 2},
 		{[]string{"station", "allow_player", "marketbot_home"}, "player", "marketbot_home"},
 		{[]string{"station", "set_name", "Conjunction", "Junction"}, "name", "Conjunction Junction"},
 		{[]string{"station", "set_contraband", "pirate_moonshine"}, "contraband_items", []string{"pirate_moonshine"}},

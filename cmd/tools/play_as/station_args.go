@@ -24,9 +24,9 @@ func stationParts(parts []string) []string {
 // Parameter types for the station command, from the server's get_commands
 // notes (category "base").
 var (
-	stationTextParams = []string{"action", "name", "description", "service", "access", "player", "faction"}
+	stationTextParams = []string{"action", "name", "description", "service", "access", "player", "faction", "power", "bucket"}
 	stationBoolParams = []string{"public", "allow_outsiders", "auto_buy_fuel"}
-	stationIntParams  = []string{"fee_percent", "price"}
+	stationIntParams  = []string{"fee_percent", "price", "level"}
 )
 
 // stationActionParams lists, per action, the parameters it needs, in the
@@ -52,6 +52,11 @@ var stationActionParams = map[string][]string{
 	"unban":              {"player"},
 	"allow_faction":      {"faction"},
 	"remove_faction":     {"faction"},
+	// Jump gate ends: toll in credits, access public|faction, power on|off|auto.
+	"set_rent":        {"level", "price"},
+	"set_toll":        {"price"},
+	"set_gate_access": {"access"},
+	"set_gate_power":  {"power"},
 }
 
 // stationPayload builds a typed station payload from `station --action <a>

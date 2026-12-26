@@ -2038,6 +2038,11 @@ func facilityPositionalKeys(action string) []string {
 		return []string{"price"}
 	case "buy_listing", "cancel_listing":
 		return []string{"listing_id"}
+	case "faction_fire":
+		// ship:<id>, mine:<type> or poi:<POI ID> (station guns / bombardment).
+		return []string{"target"}
+	case "repair", "dismantle", "faction_dismantle":
+		return []string{"facility_id"}
 	default:
 		return []string{"facility_type"}
 	}
