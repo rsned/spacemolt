@@ -3052,6 +3052,10 @@ type SetStatusResponse struct {
 	Action       string `json:"action"`
 	Username     string `json:"username,omitempty"`
 	NextRenameAt string `json:"next_rename_at,omitempty"`
+	// IdleTowOff is the idle-ship tow setting after the request: true means
+	// automatic tows are off (default false). Message states it in words.
+	IdleTowOff bool   `json:"idle_tow_off"`
+	Message    string `json:"message,omitempty"`
 }
 
 // SetHomeBaseResponse wraps the response from set_home_base command.

@@ -31,6 +31,12 @@ func runMigrations(db *sql.DB) error {
 		{"base_snapshots", "degraded_services", "TEXT NOT NULL DEFAULT ''"},
 		{"facility_snapshots", "upkeep_burn", "TEXT NOT NULL DEFAULT ''"},
 		{"facility_snapshots", "damaged", "INTEGER NOT NULL DEFAULT 0"},
+		{"station_info_snapshots", "gate_online", "INTEGER NOT NULL DEFAULT 0"},
+		{"station_info_snapshots", "gate_closed_reason", "TEXT NOT NULL DEFAULT ''"},
+		{"station_info_snapshots", "gate_cycles_covered", "INTEGER NOT NULL DEFAULT 0"},
+		{"station_info_snapshots", "gate_upkeep_short", "TEXT NOT NULL DEFAULT ''"},
+		{"station_info_snapshots", "partner_cycles_covered", "INTEGER NOT NULL DEFAULT 0"},
+		{"station_info_snapshots", "partner_upkeep_short", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := ensureColumn(db, c.table, c.column, c.colType); err != nil {
 			return err

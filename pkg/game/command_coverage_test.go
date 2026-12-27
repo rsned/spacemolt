@@ -10,6 +10,15 @@ import (
 // ignoredCommands are server commands the client intentionally does not support.
 // Every entry MUST carry a justification; adding one is a deliberate, reviewed act.
 var ignoredCommands = map[string]string{
+	// Local laws and fines (v0.781.0 claims; in the spec since the 12-27
+	// refresh): no worker or play_as caller yet. get_system already decodes
+	// local_laws, which is the read our routing needs.
+	"get_local_laws": "no client caller yet; get_system carries local_laws (2026-12-27)",
+	"get_fines":      "no client caller yet (2026-12-27)",
+	"issue_fine":     "no client caller yet; CRFT publishes no laws (2026-12-27)",
+	"pay_fine":       "no client caller yet (2026-12-27)",
+	"waive_fine":     "no client caller yet; CRFT publishes no laws (2026-12-27)",
+
 	// v0.687.0: player-built jump gates (2.5M per end, faction ManageBases)
 	// and archive interaction are not automated yet; play_as reaches both
 	// through the generic command path.

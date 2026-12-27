@@ -361,41 +361,6 @@ var AllActions = []Action{
 		Preconditions: []Precondition{RequiresDocked, RequiresFaction, RequiresCargoSpace},
 	},
 	{
-		Name: "faction_declare_war", Summary: "Declare war on another faction",
-		Category: "faction", IsMutation: true,
-		Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-	},
-	{
-		Name: "faction_propose_peace", Summary: "Propose peace to a faction you're at war with",
-		Category: "faction", IsMutation: true,
-		Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-	},
-	{
-		Name: "faction_accept_peace", Summary: "Accept a peace proposal",
-		Category: "faction", IsMutation: true,
-		Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-	},
-	{
-		Name: "faction_propose_ally", Summary: "Propose a mutual alliance with another faction",
-		Category: "faction", IsMutation: true,
-		Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-	},
-	{
-		Name: "faction_accept_ally", Summary: "Accept a pending alliance proposal",
-		Category: "faction", IsMutation: true,
-		Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-	},
-	{
-		Name: "faction_remove_ally", Summary: "Dissolve an alliance with another faction",
-		Category: "faction", IsMutation: true,
-		Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-	},
-	{
-		Name: "faction_set_enemy", Summary: "Mark another faction as enemy",
-		Category: "faction", IsMutation: true,
-		Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-	},
-	{
 		Name: "faction_submit_intel", Summary: "Submit system intel to faction's shared map",
 		Category: "faction", IsMutation: true,
 		Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},

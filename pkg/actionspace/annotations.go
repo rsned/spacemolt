@@ -235,27 +235,6 @@ func CommandAnnotations() map[string]Annotation {
 		"faction_withdraw_items": {
 			Preconditions: []Precondition{RequiresDocked, RequiresFaction, RequiresCargoSpace},
 		},
-		"faction_declare_war": {
-			Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-		},
-		"faction_propose_peace": {
-			Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-		},
-		"faction_accept_peace": {
-			Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-		},
-		"faction_propose_ally": {
-			Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-		},
-		"faction_accept_ally": {
-			Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-		},
-		"faction_remove_ally": {
-			Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-		},
-		"faction_set_enemy": {
-			Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
-		},
 		"faction_submit_intel": {
 			Preconditions: []Precondition{RequiresNotInTransit, RequiresFaction},
 		},

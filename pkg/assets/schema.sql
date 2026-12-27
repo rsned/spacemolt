@@ -521,7 +521,9 @@ CREATE INDEX IF NOT EXISTS idx_facility_snapshots_base ON facility_snapshots(bas
 -- station_info_snapshots: one row per capture_station_info pass (`station
 -- info` at one of our stations): access, fees, contraband and gate config.
 -- raw keeps the whole reply. Like base/facility snapshots it is pruned to
--- StationVitalsTTL per station on every capture.
+-- StationVitalsTTL per station on every capture. gate_* columns are filled
+-- only at a jump-gate end (v0.833.0 closed_reason + partner_upkeep);
+-- *_upkeep_short are JSON {item_id: units per cycle}, '' when nothing is short.
 CREATE TABLE IF NOT EXISTS station_info_snapshots (
     base_id               TEXT    NOT NULL,
     agent_id              TEXT    NOT NULL DEFAULT '',
@@ -532,7 +534,13 @@ CREATE TABLE IF NOT EXISTS station_info_snapshots (
     market_fee_bps        INTEGER NOT NULL DEFAULT 0,
     refuel_price_each     INTEGER NOT NULL DEFAULT 0,
     repair_price_per_hull INTEGER NOT NULL DEFAULT 0,
-    raw                   TEXT    NOT NULL DEFAULT ''
+    raw                   TEXT    NOT NULL DEFAULT '',
+    gate_online           INTEGER NOT NULL DEFAULT 0,
+    gate_closed_reason    TEXT    NOT NULL DEFAULT '',
+    gate_cycles_covered   INTEGER NOT NULL DEFAULT 0,
+    gate_upkeep_short     TEXT    NOT NULL DEFAULT '',
+    partner_cycles_covered INTEGER NOT NULL DEFAULT 0,
+    partner_upkeep_short  TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_station_info_snapshots_base ON station_info_snapshots(base_id, captured_at);
 

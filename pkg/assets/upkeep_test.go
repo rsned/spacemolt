@@ -113,6 +113,47 @@ func TestStationInfoFrom(t *testing.T) {
 	}
 }
 
+// v0.833.0: a jump gate's station info says why it is closed and what the far
+// end holds. Both must land in queryable columns, not only in raw.
+func TestStationInfo_GateClosedReasonAndPartnerUpkeep(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	raw := `{"action":"info","base_id":"g","gate":{"built":true,"closed_reason":"To Luminous Frame is wrecked",
+		"online":false,"partner_upkeep":{"upkeep_cycles_covered":0,"upkeep_short":{"circuit_board":0.5}},
+		"upkeep_cycles_covered":79,"upkeep_short":{"fuel_cell":5}}}`
+	si, ok := StationInfoFrom([]byte(raw))
+	if !ok || si.Gate == nil {
+		t.Fatalf("si=%+v ok=%v", si, ok)
+	}
+	if err := st.InsertStationInfo(ctx, "a", si, time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	var online, cycles, pCycles int
+	var reason, short, pShort string
+	if err := st.db.QueryRow(`SELECT gate_online, gate_closed_reason, gate_cycles_covered, gate_upkeep_short,
+		partner_cycles_covered, partner_upkeep_short FROM station_info_snapshots WHERE base_id='g'`).
+		Scan(&online, &reason, &cycles, &short, &pCycles, &pShort); err != nil {
+		t.Fatal(err)
+	}
+	if online != 0 || reason != "To Luminous Frame is wrecked" || cycles != 79 || short != `{"fuel_cell":5}` ||
+		pCycles != 0 || pShort != `{"circuit_board":0.5}` {
+		t.Fatalf("online=%d reason=%q cycles=%d short=%s pCycles=%d pShort=%s", online, reason, cycles, short, pCycles, pShort)
+	}
+
+	// A station without a gate leaves the gate columns empty.
+	plain, _ := StationInfoFrom([]byte(`{"base_id":"s"}`))
+	if err := st.InsertStationInfo(ctx, "a", plain, time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.db.QueryRow(`SELECT gate_closed_reason, gate_upkeep_short, partner_upkeep_short
+		FROM station_info_snapshots WHERE base_id='s'`).Scan(&reason, &short, &pShort); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "" || short != "" || pShort != "" {
+		t.Fatalf("plain station: reason=%q short=%q pShort=%q", reason, short, pShort)
+	}
+}
+
 func TestStationUpkeepReport_UsesStorageAndTank(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
