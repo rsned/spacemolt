@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -17,7 +18,13 @@ const maxHoldingLocs = 5
 // storage, is Fleet. It returns an error, never an empty map, when the
 // database cannot be read.
 func LoadSpikeHoldings(ctx context.Context, assetsPath string, items []string) (map[string]SpikeHoldings, error) {
-	u := url.URL{Scheme: "file", Path: assetsPath, RawQuery: "mode=ro"}
+	// A relative path would become "file://data/assets.db", whose first
+	// segment SQLite reads as a URI authority and refuses to open.
+	abs, err := filepath.Abs(assetsPath)
+	if err != nil {
+		return nil, fmt.Errorf("open assets db: %w", err)
+	}
+	u := url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, fmt.Errorf("open assets db: %w", err)

@@ -80,6 +80,24 @@ func TestLoadSpikeHoldingsCargoAndFormatting(t *testing.T) {
 	}
 }
 
+// The scanner passes the relative default "data/assets.db". Built straight
+// into a file: URL that became "file://data/assets.db", whose "data" SQLite
+// reads as a URI authority and refuses ("out of memory" from the driver), so
+// every spike pass failed from 2026-12-04.
+func TestLoadSpikeHoldingsRelativePath(t *testing.T) {
+	path := buildAssetsDB(t)
+	dir := filepath.Dir(path)
+	t.Chdir(filepath.Dir(dir))
+	rel := filepath.Join(filepath.Base(dir), "assets.db")
+	got, err := LoadSpikeHoldings(context.Background(), rel, []string{"x"})
+	if err != nil {
+		t.Fatalf("relative path %q: %v", rel, err)
+	}
+	if got["x"].Operator != 933 {
+		t.Errorf("operator = %v, want 933", got["x"].Operator)
+	}
+}
+
 func TestLoadSpikeHoldingsMissingFileErrors(t *testing.T) {
 	got, err := LoadSpikeHoldings(context.Background(), filepath.Join(t.TempDir(), "nope.db"), []string{"x"})
 	if err == nil || got != nil {
