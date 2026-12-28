@@ -37,6 +37,17 @@ package pnl
 //
 // ship.repair carries no base_id, so own-station handling applies to it only
 // if a base_id ever appears; today every repair books as external.
+//
+// Sales tax is charged once per buy order. Up to 2026-12-22 20:34Z the log
+// repeated the order's sales_tax on every fill of a multi-fill buy (1,244
+// such groups since 2026-11-01, none carrying an order_id); from 2026-12-23
+// 02:39Z the tax sits on one fill and the others carry 0. Balances confirm
+// once per order: e97bc9ac 2026-12-07 leaves a residual of +95,943 counting
+// tax per fill and -2,300 counting it once per order (its neighbouring days
+// show a -3.7k to -4.6k unlogged drain); 4db53d16 2026-11-22 gives +203,839
+// against -7,200. No field tells the repeated fills apart, so Classify books
+// each fill's tax and the roll must keep only one tax_sales entry per
+// SalesTaxOrderKey.
 
 import (
 	"encoding/json"
@@ -251,6 +262,19 @@ func Classify(ev Event, w World) (entries []Entry, out []Output, recognised bool
 		}
 	}
 	return nil, nil, true
+}
+
+// SalesTaxOrderKey returns the key that identifies one buy order's sales tax.
+// Fills of a single order share the player, the second, the base, the item and
+// the sales_tax value. ok is false for anything but a buyer fill with non-zero
+// sales_tax. The roll books the tax_sales entry of only the first event per
+// key; on logs from 2026-12-23 on, the key never repeats.
+func SalesTaxOrderKey(ev Event) (key string, ok bool) {
+	if ev.Type != "trading.exchange_fill" || ev.Data["role"] != "buyer" || num(ev, "sales_tax") == 0 {
+		return "", false
+	}
+	return ev.PlayerID + "|" + ev.At.UTC().Format(time.RFC3339) + "|" + ev.Data["base_id"] + "|" +
+		ev.Data["item_id"] + "|" + ev.Data["sales_tax"], true
 }
 
 // num parses a data field; missing or unparseable is 0.

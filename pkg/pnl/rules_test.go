@@ -270,3 +270,46 @@ func TestClassifyBadMaterials(t *testing.T) {
 	e := ev(t, "faction.facility_built", `{"cost":"100","materials":"not json"}`)
 	classifyCase(t, e, []Entry{{Account: AccountTreasury, Bucket: BucketCapexFacilities, Counterparty: CounterpartyExternal, Amount: -100}}, nil, true)
 }
+
+// Before 2026-12-23 a multi-fill buy repeated the order's sales_tax on every
+// fill (payloads from player b5c93aa7 at 2026-12-22T00:58:57Z). Classify books
+// each fill's tax; the fills share one SalesTaxOrderKey so the roll keeps one.
+func TestClassifyRepeatedSalesTaxSharesOrderKey(t *testing.T) {
+	fills := []string{
+		`{"base_id":"grand_exchange_station","item_id":"weapon_core","price":"381","quantity":"39","role":"buyer","sales_tax":"171","source":"spot","total":"14859"}`,
+		`{"base_id":"grand_exchange_station","item_id":"weapon_core","price":"381","quantity":"1","role":"buyer","sales_tax":"171","source":"spot","total":"381"}`,
+		`{"base_id":"grand_exchange_station","item_id":"weapon_core","price":"381","quantity":"5","role":"buyer","sales_tax":"171","source":"spot","total":"1905"}`,
+	}
+	keys := map[string]bool{}
+	for _, f := range fills {
+		e := ev(t, "trading.exchange_fill", f)
+		entries, _, _ := Classify(e, testWorld())
+		if len(entries) != 2 || entries[1] != ext(BucketTaxSales, -171) {
+			t.Errorf("entries %+v, want purchases + tax_sales -171", entries)
+		}
+		k, ok := SalesTaxOrderKey(e)
+		if !ok {
+			t.Fatalf("no key for %s", f)
+		}
+		keys[k] = true
+	}
+	if len(keys) != 1 {
+		t.Errorf("got %d order keys, want 1: %v", len(keys), keys)
+	}
+
+	other := ev(t, "trading.exchange_fill", `{"base_id":"grand_exchange_station","item_id":"weapon_core","price":"381","quantity":"6","role":"buyer","sales_tax":"114","source":"spot","total":"2286"}`)
+	if k, _ := SalesTaxOrderKey(other); keys[k] {
+		t.Errorf("a different order shares key %q", k)
+	}
+	for _, d := range []string{
+		`{"item_id":"weapon_core","role":"buyer","sales_tax":"0","total":"381"}`,
+		`{"item_id":"weapon_core","role":"seller","total":"381"}`,
+	} {
+		if _, ok := SalesTaxOrderKey(ev(t, "trading.exchange_fill", d)); ok {
+			t.Errorf("key for untaxed fill %s", d)
+		}
+	}
+	if _, ok := SalesTaxOrderKey(ev(t, "ship.commissioned", `{"cost":"100","sales_tax":"5"}`)); ok {
+		t.Error("key for a non-fill event")
+	}
+}
