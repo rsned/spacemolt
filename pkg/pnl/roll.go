@@ -18,6 +18,21 @@ const trailingDays = 2
 // fleetOther is the fleet of an agent missing from RollOptions.FleetOf.
 const fleetOther = "other"
 
+// isPlayerBaseID reports whether id looks like a player-built base: 32
+// lowercase hex characters. Our agents also build public facilities at empire
+// stations (word ids such as voss_redoubt_station), which are not ours.
+func isPlayerBaseID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // RollOptions configures LoadWorld and Roll.
 type RollOptions struct {
 	FleetOf     map[string]string // agent id -> fleet, from balances.FleetsFromDir
@@ -100,7 +115,7 @@ WHERE event_type IN ('faction.facility_built', 'faction.facility_upgraded') ORDE
 			return err
 		}
 		data, _ := decodeData(dataJSON) // a malformed event names no station
-		if base, faction := data["base_id"], w.Actors[pid].FactionID; base != "" && faction != "" {
+		if base, faction := data["base_id"], w.Actors[pid].FactionID; isPlayerBaseID(base) && faction != "" {
 			w.OwnStations[base] = faction
 		}
 		return nil

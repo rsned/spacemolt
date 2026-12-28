@@ -205,13 +205,13 @@ func TestRollStoresCashAndReadings(t *testing.T) {
 
 func TestRollDerivesOwnStations(t *testing.T) {
 	a, s := newAssets(t), newTestStore(t)
-	a.add(t, "p1", "faction.facility_built", "2026-12-24T10:00:00Z", `{"base_id":"B","cost":"1000","materials":"[]"}`)
-	a.add(t, "p2", "ship.refuel", "2026-12-25T10:00:00Z", `{"base_id":"B","total_cost":"50","tax_amount":"0"}`)
+	a.add(t, "p1", "faction.facility_built", "2026-12-24T10:00:00Z", `{"base_id":"0123456789abcdef0123456789abcdef","cost":"1000","materials":"[]"}`)
+	a.add(t, "p2", "ship.refuel", "2026-12-25T10:00:00Z", `{"base_id":"0123456789abcdef0123456789abcdef","total_cost":"50","tax_amount":"0"}`)
 	w, err := LoadWorld(context.Background(), a.db, rollOpts())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.OwnStations["B"] != "F" {
+	if w.OwnStations["0123456789abcdef0123456789abcdef"] != "F" {
 		t.Fatalf("own stations = %v", w.OwnStations)
 	}
 	mustRoll(t, a, s, rollOpts())
@@ -286,6 +286,29 @@ func TestDecodeData(t *testing.T) {
 	for k, v := range want {
 		if got[k] != v {
 			t.Fatalf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+}
+
+func TestLoadWorldOwnStationsOnlyPlayerBases(t *testing.T) {
+	a := newAssets(t)
+	hex := "c976fa7df53c87f9616165d7d411b41a"
+	a.add(t, "p1", "faction.facility_built", "2026-12-24T10:00:00Z", `{"base_id":"voss_redoubt_station","cost":"10"}`)
+	a.add(t, "p1", "faction.facility_upgraded", "2026-12-24T11:00:00Z", `{"base_id":"`+hex+`","cost":"10"}`)
+	a.add(t, "p1", "faction.facility_built", "2026-12-24T12:00:00Z", `{"base_id":"C976FA7DF53C87F9616165D7D411B41A","cost":"10"}`)
+	opt := rollOpts()
+	opt.OwnStations = map[string]string{"grand_exchange_station": "G"}
+	w, err := LoadWorld(context.Background(), a.db, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{hex: "F", "grand_exchange_station": "G"}
+	if len(w.OwnStations) != len(want) {
+		t.Fatalf("own stations = %v, want %v", w.OwnStations, want)
+	}
+	for k, v := range want {
+		if w.OwnStations[k] != v {
+			t.Fatalf("own stations = %v, want %v", w.OwnStations, want)
 		}
 	}
 }
