@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"time"
 )
@@ -188,12 +189,8 @@ func rollRange(ctx context.Context, assets *sql.DB, st *Store, w World, from, to
 	if err != nil {
 		return err
 	}
-	lower := from
-	if from != "" {
-		lower = dayBefore(from) + "T23:59:59Z"
-	}
 	rows, err := assets.QueryContext(ctx, `SELECT player_id, event_type, created_at, data_json FROM action_log_events
-WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_id`, lower, upper)
+WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_id`, from, upper)
 	if err != nil {
 		return fmt.Errorf("read action log: %w", err)
 	}
@@ -208,13 +205,11 @@ WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_i
 	// advance flushes days until acc is the accumulator for day.
 	advance := func(day string) error {
 		for acc != nil && acc.day < day {
-			c, err := acc.flush(ctx, st, res, true)
-			if err != nil {
+			if err := acc.flush(ctx, st, res); err != nil {
 				return err
 			}
 			next, _ := time.Parse(dayLayout, acc.day)
 			acc = newAcc(next.AddDate(0, 0, 1).Format(dayLayout))
-			acc.takeCarry(c)
 		}
 		if acc == nil {
 			acc = newAcc(day)
@@ -224,18 +219,6 @@ WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_i
 	if from != "" {
 		if err := advance(from); err != nil {
 			return err
-		}
-	}
-	// The query starts one second before from: station payments of that
-	// second (the day before, not rolled) may pair with from's first second.
-	var before *dayAcc
-	if from != "" {
-		before = newDayAcc(dayBefore(from), w)
-	}
-	handBefore := func() {
-		if before != nil {
-			acc.takeCarry(carry{costs: before.costs, mirrors: before.mirrors})
-			before = nil
 		}
 	}
 	for rows.Next() {
@@ -248,20 +231,13 @@ WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_i
 			continue // unparseable timestamp: the event cannot be placed on a day
 		}
 		day := at.Format(dayLayout)
-		if day > to {
+		if day > to || (acc != nil && day < acc.day) {
 			continue
 		}
 		data, err := decodeData(dataJSON)
 		if err != nil {
 			data = map[string]string{}
 		}
-		if acc != nil && day < acc.day {
-			if before != nil && day == before.day && lastSecond(at) {
-				before.notePayment(Event{PlayerID: pid, Type: typ, At: at, Data: data})
-			}
-			continue
-		}
-		handBefore()
 		if acc == nil && first != "" && first < day {
 			// A full roll starts at the earliest closing balance when that comes first.
 			if err := advance(first); err != nil {
@@ -279,18 +255,10 @@ WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_i
 	if acc == nil {
 		return nil // full range with no events
 	}
-	handBefore()
 	if err := advance(to); err != nil {
 		return err
 	}
-	_, ferr := acc.flush(ctx, st, res, false)
-	return ferr
-}
-
-// dayBefore returns the day before day ("2006-01-02").
-func dayBefore(day string) string {
-	t, _ := time.Parse(dayLayout, day)
-	return t.AddDate(0, 0, -1).Format(dayLayout)
+	return acc.flush(ctx, st, res)
 }
 
 // closingBalances reads the session.daily_balance readings that close the
@@ -384,19 +352,6 @@ type payment struct {
 	used   bool
 }
 
-// carry is what one day hands the next: its last-second station payments and
-// unpaired station_revenue records, which may pair across midnight.
-type carry struct {
-	costs   map[string][]*payment
-	mirrors []Event
-}
-
-// lastSecond reports whether t is 23:59:59 UTC.
-func lastSecond(t time.Time) bool {
-	t = t.UTC()
-	return t.Hour() == 23 && t.Minute() == 59 && t.Second() == 59
-}
-
 func newDayAcc(day string, w World) *dayAcc {
 	return &dayAcc{day: day, w: w, rows: map[rowKey]*Row{}, prod: map[prodKey]*ProdRow{},
 		taxSeen: map[string]bool{}, costs: map[string][]*payment{}}
@@ -431,60 +386,37 @@ func (d *dayAcc) notePayment(ev Event) bool {
 	return false
 }
 
-// takeCarry adds the previous day's last-second payments and records.
-func (d *dayAcc) takeCarry(c carry) {
-	for pid, ps := range c.costs {
-		d.costs[pid] = append(d.costs[pid], ps...)
+// settleMirrors pairs the day's station_revenue records with its station
+// payments, per player and in time order: each record takes the earliest
+// unused payment of an equal amount within one second of it, and a record
+// left without one is booked as the payment itself. Payments are always
+// booked. Pairing never crosses midnight, so a day's rows depend on that day
+// alone; a record and its payment on either side of midnight are both booked
+// (rare, and tens of credits).
+func (d *dayAcc) settleMirrors(res *RollResult) {
+	sort.SliceStable(d.mirrors, func(i, j int) bool { return d.mirrors[i].At.Before(d.mirrors[j].At) })
+	for _, ps := range d.costs {
+		sort.SliceStable(ps, func(i, j int) bool { return ps[i].at.Before(ps[j].at) })
 	}
-	d.mirrors = append(c.mirrors, d.mirrors...)
-}
-
-// pair marks and returns true when a payment absorbs the record ev: an unused
-// payment of the same player in the same second, else one within one second
-// with an equal amount.
-func (d *dayAcc) pair(ev Event) bool {
-	amount, _, _ := StationPayment(ev)
-	ps := d.costs[ev.PlayerID]
-	for _, p := range ps {
-		if !p.used && p.at.Equal(ev.At) {
-			p.used = true
-			return true
+	for _, ev := range d.mirrors {
+		if !d.pair(ev) {
+			d.book(ev, res)
 		}
 	}
-	for _, p := range ps {
-		if dt := p.at.Sub(ev.At); !p.used && dt >= -time.Second && dt <= time.Second && p.amount == amount {
+	d.mirrors = nil
+}
+
+// pair marks the earliest unused payment of ev's player with ev's amount
+// within one second of ev, and reports whether there was one.
+func (d *dayAcc) pair(ev Event) bool {
+	amount, _, _ := StationPayment(ev)
+	for _, p := range d.costs[ev.PlayerID] {
+		if dt := p.at.Sub(ev.At); !p.used && p.amount == amount && dt >= -time.Second && dt <= time.Second {
 			p.used = true
 			return true
 		}
 	}
 	return false
-}
-
-// settleMirrors books each held station_revenue record that no payment
-// absorbs. With handOn, records and unused payments of the day's last second
-// go to the returned carry instead, to pair with the next day's first second.
-func (d *dayAcc) settleMirrors(res *RollResult, handOn bool) carry {
-	c := carry{costs: map[string][]*payment{}}
-	for _, ev := range d.mirrors {
-		switch {
-		case d.pair(ev):
-		case handOn && lastSecond(ev.At):
-			c.mirrors = append(c.mirrors, ev)
-		default:
-			d.book(ev, res)
-		}
-	}
-	d.mirrors = nil
-	if handOn {
-		for pid, ps := range d.costs {
-			for _, p := range ps {
-				if !p.used && lastSecond(p.at) {
-					c.costs[pid] = append(c.costs[pid], p)
-				}
-			}
-		}
-	}
-	return c
 }
 
 func (d *dayAcc) book(ev Event, res *RollResult) {
@@ -537,9 +469,9 @@ func (d *dayAcc) book(ev Event, res *RollResult) {
 }
 
 // flush settles the held station_revenue records and replaces the day in
-// the store. With handOn (another day follows) it returns the carry for it.
-func (d *dayAcc) flush(ctx context.Context, st *Store, res *RollResult, handOn bool) (carry, error) {
-	c := d.settleMirrors(res, handOn)
+// the store.
+func (d *dayAcc) flush(ctx context.Context, st *Store, res *RollResult) error {
+	d.settleMirrors(res)
 	data := DayData{Treasury: d.treasury, Cash: make(map[string]float64, len(d.cash))}
 	for _, r := range d.rows {
 		data.Rows = append(data.Rows, *r)
@@ -551,14 +483,14 @@ func (d *dayAcc) flush(ctx context.Context, st *Store, res *RollResult, handOn b
 		data.Cash[pid] = c.balance
 	}
 	if err := st.ReplaceDay(ctx, d.day, data); err != nil {
-		return c, fmt.Errorf("replace day %s: %w", d.day, err)
+		return fmt.Errorf("replace day %s: %w", d.day, err)
 	}
 	if res.From == "" {
 		res.From = d.day
 	}
 	res.To = d.day
 	res.Days++
-	return c, nil
+	return nil
 }
 
 // addReadings stores the current treasury of every faction profile.

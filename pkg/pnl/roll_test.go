@@ -3,6 +3,7 @@ package pnl
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"testing"
@@ -425,24 +426,107 @@ func TestRollStationRevenuePairsWithinOneSecond(t *testing.T) {
 	}
 }
 
-func TestRollStationRevenuePairsAcrossMidnight(t *testing.T) {
+// Pairing stays within a UTC day: a record and its refuel on either side of
+// midnight both book (the documented limit).
+func TestRollStationRevenueMidnightBooksBoth(t *testing.T) {
 	a, s := newAssets(t), newTestStore(t)
 	mirrorAt(t, a, "2026-12-24T23:59:59Z", "1950")
 	refuelAt(t, a, "2026-12-25T00:00:00Z", "1950")
 	mustRoll(t, a, s, rollOpts())
-	got := fuelByDay(t, s)
-	if got["2026-12-24"] != 0 || got["2026-12-25"] != -1950 {
-		t.Fatalf("fuel by day = %v, want only -1950 on 2026-12-25", got)
+	if got := fuelByDay(t, s); got["2026-12-24"] != -1950 || got["2026-12-25"] != -1950 {
+		t.Fatalf("fuel by day = %v, want -1950 on each day", got)
 	}
+}
 
-	// A refuel at the last second of the day before an incremental roll's
-	// range still pairs with a record in the range's first second.
-	a2, s2 := newAssets(t), newTestStore(t)
-	refuelAt(t, a2, "2026-12-24T23:59:59Z", "50")
-	mirrorAt(t, a2, "2026-12-25T00:00:00Z", "50")
-	mustRoll(t, a2, s2, rollOpts())
-	mustRoll(t, a2, s2, rollOpts()) // incremental: from 2026-12-25
-	if got := fuelByDay(t, s2); got["2026-12-24"] != -50 || got["2026-12-25"] != 0 {
-		t.Fatalf("fuel by day = %v, want -50 on 2026-12-24 only", got)
+func fuelTotal(t *testing.T, s *Store) float64 {
+	t.Helper()
+	var total float64
+	for _, v := range fuelByDay(t, s) {
+		total += v
+	}
+	return total
+}
+
+func TestRollStationRevenuePairing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		events func(*testing.T, *assetsFixture)
+		want   float64
+	}{
+		{"trailing records", func(t *testing.T, a *assetsFixture) {
+			refuelAt(t, a, "2026-12-25T10:00:00Z", "100")
+			mirrorAt(t, a, "2026-12-25T10:00:01Z", "100")
+			refuelAt(t, a, "2026-12-25T10:00:01Z", "100")
+			mirrorAt(t, a, "2026-12-25T10:00:02Z", "100")
+		}, -200},
+		{"leading records", func(t *testing.T, a *assetsFixture) {
+			mirrorAt(t, a, "2026-12-25T10:00:00Z", "100")
+			refuelAt(t, a, "2026-12-25T10:00:01Z", "100")
+			mirrorAt(t, a, "2026-12-25T10:00:01Z", "100")
+			refuelAt(t, a, "2026-12-25T10:00:02Z", "100")
+		}, -200},
+		{"one refuel, two records", func(t *testing.T, a *assetsFixture) {
+			refuelAt(t, a, "2026-12-25T10:00:00Z", "100")
+			mirrorAt(t, a, "2026-12-25T10:00:00Z", "100")
+			mirrorAt(t, a, "2026-12-25T10:00:01Z", "100")
+		}, -200},
+		{"same second, different amounts", func(t *testing.T, a *assetsFixture) {
+			refuelAt(t, a, "2026-12-25T10:00:00Z", "34")
+			mirrorAt(t, a, "2026-12-25T10:00:00Z", "50")
+		}, -84},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, s := newAssets(t), newTestStore(t)
+			tc.events(t, a)
+			mustRoll(t, a, s, rollOpts())
+			if got := fuelTotal(t, s); got != tc.want {
+				t.Fatalf("fuel = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Rolling the same days again, or only the later day, reproduces every sum.
+func TestRollStationRevenueIdempotent(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	refuelAt(t, a, "2026-12-26T23:59:58Z", "100")
+	mirrorAt(t, a, "2026-12-26T23:59:59Z", "100")
+	mirrorAt(t, a, "2026-12-26T23:59:59Z", "70")  // fallback
+	mirrorAt(t, a, "2026-12-27T00:00:00Z", "100") // across midnight: books
+	refuelAt(t, a, "2026-12-27T00:00:00Z", "40")
+	mirrorAt(t, a, "2026-12-27T00:00:01Z", "40")
+	sums := func() string {
+		var out string
+		rows, err := s.DB().Query("SELECT day, bucket, SUM(amount), SUM(events) FROM ledger GROUP BY day, bucket ORDER BY day, bucket")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var day, bucket string
+			var amount float64
+			var events int
+			if err := rows.Scan(&day, &bucket, &amount, &events); err != nil {
+				t.Fatal(err)
+			}
+			out += fmt.Sprintf("%s %s %v %d; ", day, bucket, amount, events)
+		}
+		return out
+	}
+	mustRoll(t, a, s, rollOpts())
+	want := sums()
+	if got := fuelTotal(t, s); got != -100-70-100-40 {
+		t.Fatalf("fuel = %v, want -310", got)
+	}
+	mustRoll(t, a, s, rollOpts()) // incremental, both days again
+	if got := sums(); got != want {
+		t.Fatalf("after a re-roll:\n got %s\nwant %s", got, want)
+	}
+	if err := s.SetState(context.Background(), State{LastDay: "2026-12-29", RulesVersion: RulesVersion}); err != nil {
+		t.Fatal(err)
+	}
+	mustRoll(t, a, s, RollOptions{FleetOf: rollOpts().FleetOf, Now: rollNow}) // from 2026-12-27: only the later day
+	if got := sums(); got != want {
+		t.Fatalf("after rolling the later day alone:\n got %s\nwant %s", got, want)
 	}
 }

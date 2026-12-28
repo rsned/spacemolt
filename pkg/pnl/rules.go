@@ -77,9 +77,9 @@ package pnl
 // 2026-12-21..24 paid ~49k a day with residuals of about -49k, and from
 // 2026-12-25 00:27 the same payments come with a ship.refuel. Classify books
 // a self-paid station_revenue as a station payment (refuel -> fuel, repair ->
-// repairs, otherwise service_fees); the roll drops it when a cost event of
-// the same player sits in the same second, or within one second with an
-// equal amount (StationPayment), across midnight too.
+// repairs, otherwise service_fees); the roll drops it when it pairs with a
+// cost event of the same player and an equal amount within one second, on
+// the same UTC day (StationPayment; see dayAcc.settleMirrors).
 
 import (
 	"encoding/json"
@@ -90,9 +90,9 @@ import (
 // RulesVersion changes whenever Classify's output for a stored event changes,
 // so the roll knows to rebuild. 2: cash rows hold the day's closing balance
 // (the next day's session.daily_balance), not its opening one. 3: customs
-// fines, the fixer debt events and self-paid station_revenue. 4: station
-// revenue also pairs within one second on an equal amount, across midnight.
-const RulesVersion = 4
+// fines, the fixer debt events and self-paid station_revenue. 5: station
+// revenue pairs only on an equal amount within one second, within one day.
+const RulesVersion = 5
 
 // Accounts.
 const (
