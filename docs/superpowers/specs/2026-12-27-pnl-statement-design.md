@@ -132,8 +132,14 @@ A new SQLite file `data/pnl.db`, written only by the roll job.
   timestamp. `capture_faction` runs once a day per faction at scattered times,
   so a treasury residual is computed between two actual readings, against the
   treasury-account events that fall between those two timestamps, never by
-  assuming a midnight balance. History starts when the job first runs; it
-  cannot be backfilled. (Author's call: no worker or schedule change.)
+  assuming a midnight balance. `faction_profile` history starts when the job
+  first runs. Older readings come from the station record sets
+  (`data/stations/*/events.jsonl`, written by `play_as --record-dir`): the
+  treasury in a member's `faction_info` reply, and the balance returned by a
+  credit deposit, a credit withdrawal or a treasury-paid ship licence. The
+  roll reads them on every run (`pnl-roll --station-records`, default
+  `data/stations`). Only CRFT has such readings, from 2026-10-25. (Author's
+  call: no worker or schedule change.)
 - `cash(day, player_id, balance)`: the day's closing balance. A
   `session.daily_balance` dated D is logged at the start of D and reflects all
   of D-1, so it is stored as D-1's closing.

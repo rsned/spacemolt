@@ -1081,7 +1081,14 @@ func (c *Client) GetActionLog(ctx context.Context, payload map[string]any) error
 	}
 	// get_action_log returns type=ok with "entries" array; request_id
 	// correlation makes the payload-shape classifier redundant.
-	h, err := c.Submit(ctx, msg, WithAckOnly(), WithTimeout(SleepMedium))
+	// A faction-wide read (faction_id set) scans every member's events and
+	// took 7s on an old range of a 612,000-entry log (2026-12-28); a player's
+	// own log answers well inside SleepMedium.
+	timeout := SleepMedium
+	if _, ok := payload["faction_id"]; ok {
+		timeout = SleepLong
+	}
+	h, err := c.Submit(ctx, msg, WithAckOnly(), WithTimeout(timeout))
 	if err == nil {
 		_, err = c.await(ctx, h)
 	}

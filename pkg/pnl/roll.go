@@ -43,7 +43,10 @@ func isPlayerBaseID(id string) bool {
 type RollOptions struct {
 	FleetOf     map[string]string // agent id -> fleet, from balances.FleetsFromDir
 	OwnStations map[string]string // config override, merged over the derived map
-	Now         time.Time
+	// StationRecords is the directory of station record sets
+	// (<dir>/<station>/events.jsonl) read for past treasury readings; "" skips.
+	StationRecords string
+	Now            time.Time
 }
 
 // RollResult reports what a roll did. From and To are the first and last day
@@ -167,6 +170,11 @@ func Roll(ctx context.Context, assets *sql.DB, st *Store, opt RollOptions) (Roll
 	if err := addReadings(ctx, assets, st); err != nil {
 		return res, err
 	}
+	if opt.StationRecords != "" {
+		if err := addRecordedReadings(ctx, st, w, opt.StationRecords); err != nil {
+			return res, err
+		}
+	}
 	lastDay := state.LastDay
 	if res.To != "" {
 		lastDay = res.To
@@ -189,7 +197,7 @@ func trailingFrom(lastDay string, now time.Time) string {
 	from := last.AddDate(0, 0, -trailingDays)
 	// A week is due at its Monday + 7 days + freezeLag; the oldest week not
 	// yet due starts the Monday after the week holding now - 7d - freezeLag.
-	if open := WeekStart(now.Add(-7*24*time.Hour - freezeLag)).AddDate(0, 0, 7); open.Before(from) {
+	if open := WeekStart(now.Add(-7*24*time.Hour-freezeLag)).AddDate(0, 0, 7); open.Before(from) {
 		from = open
 	}
 	return from.Format(dayLayout)

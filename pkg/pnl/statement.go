@@ -120,7 +120,7 @@ type Statement struct {
 	// which is non-zero only when one side of an internal movement was not
 	// logged. Set only when the treasury is captured.
 	InternalUnmatched float64 `json:"internal_unmatched"`
-	Unexplained    float64 `json:"unexplained"`
+	Unexplained       float64 `json:"unexplained"`
 	// WalletRowsNet is the sum of the scope's wallet-account rows before any
 	// elimination. When the treasury is not captured it is what explains cash:
 	// WalletRowsNet + Unexplained = CashChange.

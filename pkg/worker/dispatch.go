@@ -342,7 +342,7 @@ var supported = map[string]bool{
 	"view_market": true, "facilities": true, "kb_update": true,
 	"update_market": true, "capture_fuel": true, "capture_profile": true,
 	"capture_storage": true, "capture_faction": true, "capture_cargo": true,
-	"capture_action_log": true, "capture_wildlife_attacks": true, "capture_tax": true, "customs_map": true,
+	"capture_action_log": true, "capture_faction_log": true, "capture_wildlife_attacks": true, "capture_tax": true, "customs_map": true,
 	"capture_citizenship": true, "capture_base": true, "pay_credit_requests": true,
 	"capture_facilities": true, "capture_station_passengers": true, "capture_intel": true,
 	"capture_station_info": true,
@@ -1076,6 +1076,22 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 		for _, ev := range res.Alerts {
 			fmt.Fprintln(d.Out, assets.FormatActionLogAlert(d.AgentID, ev)) //nolint:errcheck
 		}
+		return err
+	case "capture_faction_log":
+		// Walks the faction's action log (every member's faction.* events,
+		// among them the treasury's labor and rent) from a per-faction cursor.
+		// An optional since_id seeds a walk that has no cursor yet.
+		var seed int64
+		if len(args) > 0 {
+			n, perr := strconv.ParseInt(args[0], 10, 64)
+			if perr != nil || n < 1 {
+				return fmt.Errorf("capture_faction_log: since_id %q is not a positive integer", args[0])
+			}
+			seed = n
+		}
+		res, err := assets.CaptureFactionLog(ctx, d.Client, d.Assets, seed, time.Now())
+		fmt.Fprintf(d.Out, "capture_faction_log: %d polls, %d fetched, %d stored, cursor %d, caught up %v\n", //nolint:errcheck
+			res.Polls, res.Fetched, res.Inserted, res.Cursor, res.CaughtUp)
 		return err
 	case "customs_map":
 		// Rebuilds data/overmind/customs-monitored.json from the captured

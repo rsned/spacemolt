@@ -30,6 +30,10 @@ const (
 	actionLogFirstSinceID = 1
 )
 
+// actionLogPause is the wait after a full page before the next poll. A
+// variable so tests can walk many pages without waiting.
+var actionLogPause = game.SleepTick
+
 // ActionLogResult reports what one capture pass did.
 type ActionLogResult struct {
 	Polls    int
@@ -95,59 +99,13 @@ func CaptureActionLog(ctx context.Context, client game.GameClient, st *Store, ag
 	if err != nil {
 		return res, err
 	}
-	since := max(cursor.NextSinceID, actionLogFirstSinceID)
-
-	for range actionLogPollsPerRun {
-		payload := map[string]any{
-			"since_id":  since,
-			"page_size": actionLogPageSize,
-		}
-		if err = client.GetActionLog(ctx, payload); err != nil {
-			break
-		}
-		page, ok, derr := ActionLogFrom(client.GetRawJSON("action_log"))
-		if derr != nil || !ok {
-			break
-		}
-		res.Polls++
-		res.Fetched += len(page.Events)
-		for _, e := range page.Events {
-			if AlertEventTypes[e.EventType] {
-				res.Alerts = append(res.Alerts, e)
-			}
-		}
-
-		inserted, ierr := st.InsertActionLogEvents(ctx, playerID, page.Events)
-		if ierr != nil {
-			return res, ierr
-		}
-		res.Inserted += inserted
-
-		next := page.NextSinceID
-		if next <= since {
-			// No usable cursor in the reply: fall back to the highest id seen.
-			// Without this a server that omits next_since_id would re-fetch the
-			// same window every poll for the rest of time.
-			for _, e := range page.Events {
-				if e.EventID > next {
-					next = e.EventID
-				}
-			}
-		}
-		if next <= since {
-			// Nothing new and nothing to advance past: the walk is current.
-			cursor.CaughtUp = true
-			break
-		}
-		since = next
-
-		// A short page means the server had nothing more to give.
-		if len(page.Events) < actionLogPageSize {
-			cursor.CaughtUp = true
-			break
-		}
-		cursor.CaughtUp = false
+	since, caughtUp, werr := walkActionLog(ctx, client, nil, max(cursor.NextSinceID, actionLogFirstSinceID),
+		actionLogPollsPerRun, cursor.CaughtUp, &res,
+		func(evs []ActionLogEvent) (int, error) { return st.InsertActionLogEvents(ctx, playerID, evs) })
+	if werr != nil {
+		return res, werr
 	}
+	cursor.CaughtUp = caughtUp
 
 	cursor.NextSinceID = since
 	cursor.EventsStored += int64(res.Inserted)
@@ -166,6 +124,81 @@ func CaptureActionLog(ctx context.Context, client game.GameClient, st *Store, ag
 	res.Pruned = pruned
 
 	return res, nil
+}
+
+// walkActionLog polls get_action_log forward from since for at most polls
+// round-trips, handing each page to store. filter is merged into every request
+// (the faction log passes faction_id). It returns the cursor to resume from
+// and whether the walk reached the present; caughtUp carries the previous
+// pass's answer through a pass whose first poll fails. Only a store failure is
+// an error: a failed poll ends the pass at the last confirmed position.
+func walkActionLog(ctx context.Context, client game.GameClient, filter map[string]any, since int64, polls int,
+	caughtUp bool, res *ActionLogResult, store func([]ActionLogEvent) (int, error),
+) (int64, bool, error) {
+	for range polls {
+		payload := map[string]any{
+			"since_id":  since,
+			"page_size": actionLogPageSize,
+		}
+		for k, v := range filter {
+			payload[k] = v
+		}
+		if client.GetActionLog(ctx, payload) != nil {
+			return since, caughtUp, nil //nolint:nilerr // a failed poll ends the pass, never fails it
+		}
+		page, ok, derr := ActionLogFrom(client.GetRawJSON("action_log"))
+		if derr != nil || !ok {
+			return since, caughtUp, nil //nolint:nilerr // an unreadable reply ends the pass at the last good position
+		}
+		res.Polls++
+		res.Fetched += len(page.Events)
+		for _, e := range page.Events {
+			if AlertEventTypes[e.EventType] {
+				res.Alerts = append(res.Alerts, e)
+			}
+		}
+
+		inserted, ierr := store(page.Events)
+		if ierr != nil {
+			return since, caughtUp, ierr
+		}
+		res.Inserted += inserted
+
+		next := page.NextSinceID
+		if next <= since {
+			// No usable cursor in the reply: fall back to the highest id seen.
+			// Without this a server that omits next_since_id would re-fetch the
+			// same window every poll for the rest of time.
+			for _, e := range page.Events {
+				if e.EventID > next {
+					next = e.EventID
+				}
+			}
+		}
+		if next <= since {
+			// Nothing new and nothing to advance past: the walk is current.
+			return since, true, nil
+		}
+		since = next
+
+		// A short page means the server had nothing more to give.
+		if len(page.Events) < actionLogPageSize {
+			return since, true, nil
+		}
+		caughtUp = false
+
+		// More history is waiting. Leave the server a tick after each reply
+		// before asking again: a backlog walk is thousands of requests, and one
+		// in flight at a time is still a steady stream without this. A walk
+		// that is current never reaches here.
+		select {
+		case <-ctx.Done():
+			return since, caughtUp, nil
+		case <-time.After(actionLogPause):
+		}
+	}
+
+	return since, caughtUp, nil
 }
 
 // actionLogPlayerID resolves the agent's player id from ambient state, asking

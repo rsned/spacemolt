@@ -47,6 +47,7 @@ type fileConfig struct {
 type options struct {
 	assetsDB, marketDB, kbDB, pnlDB string
 	fleetDir, statements            string
+	stationRecords                  string
 	cfg                             fileConfig
 }
 
@@ -58,6 +59,7 @@ func main() {
 	flag.StringVar(&o.pnlDB, "pnl-db", "data/pnl.db", "Path to the pnl ledger (created if missing)")
 	flag.StringVar(&o.fleetDir, "fleet-dir", "data/overmind", "Directory of *-fleet.yaml files (agent -> fleet)")
 	flag.StringVar(&o.statements, "statements", "data/pnl/statements", "Directory for frozen weekly statements")
+	flag.StringVar(&o.stationRecords, "station-records", "data/stations", `Directory of station record sets read for past treasury readings ("" skips)`)
 	configPath := flag.String("config", "", "Optional yaml: trading_fleets, cost_centers, fleet_names, own_stations")
 	once := flag.Bool("once", false, "Roll and freeze once, then exit (the default)")
 	watch := flag.Bool("watch", false, "Roll now, then every day at 03:00 UTC until SIGINT/SIGTERM")
@@ -160,9 +162,10 @@ func run(ctx context.Context, logger *log.Logger, o options, refreeze string) (e
 
 	now := time.Now()
 	res, err := pnl.Roll(ctx, assets, st, pnl.RollOptions{
-		FleetOf:     balances.FleetsFromDir(o.fleetDir),
-		OwnStations: o.cfg.OwnStations,
-		Now:         now,
+		FleetOf:        balances.FleetsFromDir(o.fleetDir),
+		OwnStations:    o.cfg.OwnStations,
+		StationRecords: o.stationRecords,
+		Now:            now,
 	})
 	if err != nil {
 		return fmt.Errorf("roll: %w", err)

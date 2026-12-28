@@ -314,6 +314,34 @@ CREATE TABLE IF NOT EXISTS action_log_cursor (
     captured_at   TEXT NOT NULL DEFAULT ''
 );
 
+-- A faction's action log, pulled with get_action_log's faction_id filter and
+-- the same since_id cursor: every member's faction.* events in one stream.
+-- APPEND-ONLY and never pruned. It is the only record of the treasury's own
+-- spending (faction.maintenance_paid, faction.rent_paid, faction.rent_received)
+-- and holds build fees and gate foundings whichever member paid them. Kept
+-- apart from action_log_events because the same event also sits in a member's
+-- player log; readers of one table must not meet it twice.
+CREATE TABLE IF NOT EXISTS faction_log_events (
+    faction_id TEXT    NOT NULL,
+    event_id   INTEGER NOT NULL,
+    event_type TEXT    NOT NULL,
+    category   TEXT    NOT NULL DEFAULT '',
+    created_at TEXT    NOT NULL DEFAULT '',
+    data_json  TEXT    NOT NULL DEFAULT '{}',
+    PRIMARY KEY (faction_id, event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_faction_log_events_time ON faction_log_events(faction_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_faction_log_events_type ON faction_log_events(event_type, created_at);
+
+-- One row per faction: where the faction-log walk has reached.
+CREATE TABLE IF NOT EXISTS faction_log_cursor (
+    faction_id    TEXT PRIMARY KEY,
+    next_since_id INTEGER NOT NULL DEFAULT 0,
+    events_stored INTEGER NOT NULL DEFAULT 0,
+    caught_up     INTEGER NOT NULL DEFAULT 0,
+    captured_at   TEXT NOT NULL DEFAULT ''
+);
+
 -- One row per agent: the FORWARD-LOOKING tax position from get_tax_estimate.
 --
 -- The action log records tax after the fact (tax.property_paid / tax.income_paid,

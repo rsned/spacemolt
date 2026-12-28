@@ -9847,7 +9847,7 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 
 	// === ACTION LOG ===
 	case "get_action_log", "action_log":
-		payload, err := parseFlagArgs(parts[1:], "category", "event_type", "faction_id", "page", "page_size")
+		payload, err := parseFlagArgs(parts[1:], "category", "event_type", "faction_id", "page", "page_size", "since_id")
 		if err != nil {
 			return err
 		}
@@ -10158,6 +10158,64 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 		}
 
 		return assets.CaptureStorage(ctx, client, globalAssets, globalAgentID, time.Now())
+	case "capture_action_log":
+		// The worker's capture, for an agent that has no worker: walks the
+		// server's action log forward from the stored cursor into assets.db.
+		if globalAssets == nil {
+			fmt.Println("capture_action_log: no assets DB configured (use --assets-db-path)")
+
+			return nil
+		}
+
+		// One pass is bounded (2,000 events); "all" repeats passes until the
+		// cursor has caught up, for a log that has gone uncaptured for months.
+		all := len(parts) > 1 && parts[1] == "all"
+		for pass := 1; ; pass++ {
+			res, err := assets.CaptureActionLog(ctx, client, globalAssets, globalAgentID, time.Now())
+			for _, ev := range res.Alerts {
+				fmt.Println(assets.FormatActionLogAlert(globalAgentID, ev))
+			}
+			fmt.Printf("capture_action_log pass %d: fetched %d, stored %d, caught up %v\n", pass, res.Fetched, res.Inserted, res.CaughtUp)
+			if err != nil || !all || res.CaughtUp || res.Fetched == 0 {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(game.SleepTick): // pace the passes: this is a months-long backlog, not a live read
+			}
+		}
+	case "capture_faction_log":
+		// The worker's faction-log capture: capture_faction_log [since_id] [all].
+		if globalAssets == nil {
+			fmt.Println("capture_faction_log: no assets DB configured (use --assets-db-path)")
+
+			return nil
+		}
+		var seed int64
+		all := false
+		for _, a := range parts[1:] {
+			if a == "all" {
+				all = true
+			} else if n, perr := strconv.ParseInt(a, 10, 64); perr == nil && n > 0 {
+				seed = n
+			} else {
+				return fmt.Errorf("usage: capture_faction_log [since_id] [all]")
+			}
+		}
+		for pass := 1; ; pass++ {
+			res, err := assets.CaptureFactionLog(ctx, client, globalAssets, seed, time.Now())
+			fmt.Printf("capture_faction_log pass %d: %d polls, fetched %d, stored %d, cursor %d, caught up %v\n",
+				pass, res.Polls, res.Fetched, res.Inserted, res.Cursor, res.CaughtUp)
+			if err != nil || !all || res.CaughtUp || res.Fetched == 0 {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(game.SleepTick):
+			}
+		}
 	case "capture_faction":
 		if globalAssets == nil {
 			fmt.Println("capture_faction: no assets DB configured (use --assets-db-path)")
