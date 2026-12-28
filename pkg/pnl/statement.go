@@ -35,6 +35,7 @@ type Config struct {
 	TradingFleets []string          // default: haul, mb
 	CostCenters   []string          // default: mining, crft-mining, craft, route
 	FleetNames    map[string]string // display names; default: the fleet key
+	FactionTags   map[string]string // faction id -> tag, for frozen file names and titles (FactionTags)
 }
 
 var (
@@ -309,7 +310,7 @@ func Build(ctx context.Context, st *Store, cfg Config, sc Scope, from, to time.T
 		}
 	}
 
-	tr, err := treasury(ctx, st, sc, from, to)
+	tr, err := treasury(ctx, st, sc, from, to, treasuryRows)
 	if err != nil {
 		return s, err
 	}
@@ -689,16 +690,16 @@ type treasuryView struct {
 }
 
 // treasury computes the readings-based figures for every faction in sc that
-// has a reading. A faction is captured when it has a reading at or before
-// from and one in [from, to). Its residual is the sum, over consecutive
+// has a reading or a treasury-account ledger row in the range (the keys of
+// rowFactions). The scope is captured only when each such faction has a
+// reading at or before from and one in [from, to); a scope with neither
+// readings nor treasury rows (the No faction group) is captured with no
+// treasury. Its residual is the sum, over consecutive
 // readings whose later one lies in (R0.At, R1.At], of the balance change less
 // the treasury events in (earlier, later]; that sum telescopes to
 // R1 - R0 - (events in (R0.At, R1.At]). A reading exactly at from is R0 only.
-func treasury(ctx context.Context, st *Store, sc Scope, from, to time.Time) (treasuryView, error) {
+func treasury(ctx context.Context, st *Store, sc Scope, from, to time.Time, rowFactions map[string]float64) (treasuryView, error) {
 	tv := treasuryView{captured: true, balances: map[string]treasuryBalance{}}
-	if !sc.All && sc.FactionID == "" {
-		return tv, nil // the No faction group has no treasury
-	}
 	readings := map[string][]Reading{}
 	err := queryArgs(ctx, st, "SELECT faction_id, captured_at, balance FROM treasury ORDER BY faction_id, captured_at",
 		func(r *sql.Rows) error {
@@ -719,6 +720,13 @@ func treasury(ctx context.Context, st *Store, sc Scope, from, to time.Time) (tre
 		})
 	if err != nil {
 		return tv, fmt.Errorf("read treasury readings: %w", err)
+	}
+
+	for fac := range rowFactions {
+		if _, ok := readings[fac]; !ok { // treasury rows but never a reading
+			tv.captured, tv.balances = false, nil
+			return tv, nil
+		}
 	}
 
 	type window struct{ r0, r1 Reading }

@@ -638,3 +638,28 @@ func TestRunRatesExcludeInterFactionIncome(t *testing.T) {
 		t.Errorf("B income %v (%d events), want 500 external only", dy.Income, dy.IncomeEvents)
 	}
 }
+
+// A faction with treasury rows in the range but no reading at all leaves the
+// scope uncaptured, so its rows do not land in Unexplained.
+func TestBuildTreasuryRowsWithoutReadings(t *testing.T) {
+	f := newFx()
+	const d = "2026-12-23"
+	f.row(d, "a1", "A", "craft", AccountTreasury, BucketJobFees, CounterpartyExternal, "", -500)
+	f.tev("A", d+"T10:00:00Z", -500)
+	f.ext(d, "a1", "A", "craft", BucketSales, 100)
+	f.cash("2026-12-20", "a1", 1000)
+	f.cash("2026-12-27", "a1", 1100)
+	st := f.store(t)
+	for _, sc := range []Scope{scAll, scA} {
+		s := build(t, st, sc)
+		if s.TreasuryCaptured || !slices.Contains(s.Notes, "Treasury: not yet captured") {
+			t.Errorf("%+v: captured %v notes %v", sc, s.TreasuryCaptured, s.Notes)
+		}
+		if !near(s.Unexplained, 0) || s.TreasuryTiming != 0 || !near(s.NetProfit, -400) {
+			t.Errorf("%+v: unexplained %v timing %v net %v", sc, s.Unexplained, s.TreasuryTiming, s.NetProfit)
+		}
+	}
+	if s := build(t, st, scNone); !s.TreasuryCaptured || len(s.Notes) != 0 {
+		t.Errorf("no-faction view: captured %v notes %v", s.TreasuryCaptured, s.Notes)
+	}
+}
