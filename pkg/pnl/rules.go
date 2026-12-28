@@ -56,8 +56,9 @@ import (
 )
 
 // RulesVersion changes whenever Classify's output for a stored event changes,
-// so the roll knows to rebuild.
-const RulesVersion = 1
+// so the roll knows to rebuild. 2: cash rows hold the day's closing balance
+// (the next day's session.daily_balance), not its opening one.
+const RulesVersion = 2
 
 // Accounts.
 const (

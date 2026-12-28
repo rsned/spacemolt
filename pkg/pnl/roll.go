@@ -184,6 +184,10 @@ func rollRange(ctx context.Context, assets *sql.DB, st *Store, w World, from, to
 		return err
 	}
 	upper := end.AddDate(0, 0, 1).Format(dayLayout)
+	closing, first, err := closingBalances(ctx, assets, from, to)
+	if err != nil {
+		return err
+	}
 	rows, err := assets.QueryContext(ctx, `SELECT player_id, event_type, created_at, data_json FROM action_log_events
 WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_id`, from, upper)
 	if err != nil {
@@ -192,6 +196,11 @@ WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_i
 	defer func() { _ = rows.Close() }()
 
 	var acc *dayAcc
+	newAcc := func(day string) *dayAcc {
+		a := newDayAcc(day, w)
+		a.cash = closing[day]
+		return a
+	}
 	// advance flushes days until acc is the accumulator for day.
 	advance := func(day string) error {
 		for acc != nil && acc.day < day {
@@ -199,10 +208,10 @@ WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_i
 				return err
 			}
 			next, _ := time.Parse(dayLayout, acc.day)
-			acc = newDayAcc(next.AddDate(0, 0, 1).Format(dayLayout), w)
+			acc = newAcc(next.AddDate(0, 0, 1).Format(dayLayout))
 		}
 		if acc == nil {
-			acc = newDayAcc(day, w)
+			acc = newAcc(day)
 		}
 		return nil
 	}
@@ -228,6 +237,12 @@ WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_i
 		if err != nil {
 			data = map[string]string{}
 		}
+		if acc == nil && first != "" && first < day {
+			// A full roll starts at the earliest closing balance when that comes first.
+			if err := advance(first); err != nil {
+				return err
+			}
+		}
 		if err := advance(day); err != nil {
 			return err
 		}
@@ -243,6 +258,59 @@ WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_i
 		return err
 	}
 	return acc.flush(ctx, st, res)
+}
+
+// closingBalances reads the session.daily_balance readings that close the
+// days from ("" = the beginning) through to: player id -> balance, by day. A
+// reading dated D is logged at the start of D, after the whole of D-1, so it
+// is D-1's closing balance; to's closing is read from the day after to. The
+// latest reading of a date wins. first is the earliest day found.
+func closingBalances(ctx context.Context, assets *sql.DB, from, to string) (map[string]map[string]cashReading, string, error) {
+	end, err := time.Parse(dayLayout, to)
+	if err != nil {
+		return nil, "", err
+	}
+	out := map[string]map[string]cashReading{}
+	first := ""
+	rows, err := assets.QueryContext(ctx, `SELECT player_id, created_at, data_json FROM action_log_events
+WHERE event_type = 'session.daily_balance' AND created_at >= ? AND created_at < ?`,
+		from, end.AddDate(0, 0, 2).Format(dayLayout))
+	if err != nil {
+		return nil, "", fmt.Errorf("read daily balances: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var pid, createdAt, dataJSON string
+		if err := rows.Scan(&pid, &createdAt, &dataJSON); err != nil {
+			return nil, "", err
+		}
+		at, terr := parseEventTime(createdAt)
+		data, derr := decodeData(dataJSON)
+		date, perr := time.Parse(dayLayout, data["date"])
+		bal, berr := strconv.ParseFloat(data["balance"], 64)
+		if terr != nil || derr != nil || perr != nil || berr != nil {
+			continue // a reading without a time, date or balance closes no day
+		}
+		day := date.AddDate(0, 0, -1).Format(dayLayout)
+		if day < from || day > to {
+			continue
+		}
+		m := out[day]
+		if m == nil {
+			m = map[string]cashReading{}
+			out[day] = m
+		}
+		if prev, ok := m[pid]; !ok || !at.Before(prev.at) {
+			m[pid] = cashReading{at: at, balance: bal}
+		}
+		if first == "" || day < first {
+			first = day
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("read daily balances: %w", err)
+	}
+	return out, first, nil
 }
 
 func parseEventTime(s string) (time.Time, error) {
@@ -269,13 +337,13 @@ type dayAcc struct {
 	rows     map[rowKey]*Row
 	prod     map[prodKey]*ProdRow
 	treasury []TreasuryEvent
-	cash     map[string]cashReading
+	cash     map[string]cashReading // the day's closing balances, from closingBalances
 	taxSeen  map[string]bool // SalesTaxOrderKey values already booked
 }
 
 func newDayAcc(day string, w World) *dayAcc {
 	return &dayAcc{day: day, w: w, rows: map[rowKey]*Row{}, prod: map[prodKey]*ProdRow{},
-		cash: map[string]cashReading{}, taxSeen: map[string]bool{}}
+		taxSeen: map[string]bool{}}
 }
 
 func (d *dayAcc) actor(pid string) Actor {
@@ -286,13 +354,6 @@ func (d *dayAcc) actor(pid string) Actor {
 }
 
 func (d *dayAcc) add(ev Event, res *RollResult) {
-	if ev.Type == "session.daily_balance" && ev.Data["date"] == d.day {
-		if bal, err := strconv.ParseFloat(ev.Data["balance"], 64); err == nil {
-			if prev, ok := d.cash[ev.PlayerID]; !ok || !ev.At.Before(prev.at) {
-				d.cash[ev.PlayerID] = cashReading{at: ev.At, balance: bal}
-			}
-		}
-	}
 	entries, outs, recognised := Classify(ev, d.w)
 	if !recognised {
 		res.Unclassified++

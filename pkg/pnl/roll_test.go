@@ -186,7 +186,8 @@ func TestRollStoresCashAndReadings(t *testing.T) {
 	}
 	mustRoll(t, a, s, rollOpts())
 	var bal float64
-	if err := s.DB().QueryRow("SELECT balance FROM cash WHERE day='2026-12-20' AND player_id='p1'").Scan(&bal); err != nil {
+	// The reading dated the 20th is logged at the start of the 20th: the 19th's closing balance.
+	if err := s.DB().QueryRow("SELECT balance FROM cash WHERE day='2026-12-19' AND player_id='p1'").Scan(&bal); err != nil {
 		t.Fatal(err)
 	}
 	if bal != 500 {
@@ -200,6 +201,50 @@ func TestRollStoresCashAndReadings(t *testing.T) {
 	}
 	if n != 1 || sum != 12345 {
 		t.Fatalf("treasury readings = %d, %v", n, sum)
+	}
+}
+
+// A session.daily_balance dated D is logged around 00:xx UTC on D, after the
+// whole of D-1 (live: a 1,002,966 buy at 03:46 on 2026-12-27 shows first in the
+// reading dated 2026-12-28), so it is D-1's closing balance. Yesterday's
+// closing comes from a reading logged today, outside the days rolled.
+func TestRollCashIsNextDaysReading(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "session.daily_balance", "2026-12-27T00:59:00Z", `{"balance":"22021223","date":"2026-12-27"}`)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-27T03:46:29Z",
+		`{"role":"buyer","base_id":"b","item_id":"frame","total":"1000000","sales_tax":"2966"}`)
+	a.add(t, "p1", "session.daily_balance", "2026-12-28T00:36:15Z", `{"balance":"21018257","date":"2026-12-28"}`)
+	mustRoll(t, a, s, rollOpts())
+	cash := func(day string) float64 {
+		t.Helper()
+		var bal float64
+		if err := s.DB().QueryRow("SELECT balance FROM cash WHERE day=? AND player_id='p1'", day).Scan(&bal); err != nil {
+			t.Fatalf("cash %s: %v", day, err)
+		}
+		return bal
+	}
+	if got := cash("2026-12-26"); got != 22021223 {
+		t.Errorf("closing 2026-12-26 = %v, want 22021223", got)
+	}
+	if got := cash("2026-12-27"); got != 21018257 {
+		t.Errorf("closing 2026-12-27 = %v, want 21018257 (from the reading logged today)", got)
+	}
+	if n, _ := count(t, s, "cash", " WHERE day='2026-12-28'"); n != 0 {
+		t.Errorf("%d cash rows for today, want none", n)
+	}
+
+	// An incremental roll (from 2026-12-25) keeps the closing of the day before its range.
+	a.add(t, "p1", "session.daily_balance", "2026-12-25T00:10:00Z", `{"balance":"7","date":"2026-12-25"}`)
+	a.add(t, "p1", "session.daily_balance", "2026-12-26T00:10:00Z", `{"balance":"22021223","date":"2026-12-26"}`)
+	if err := s.ReplaceDay(context.Background(), "2026-12-24", DayData{Cash: map[string]float64{"p1": 9}}); err != nil {
+		t.Fatal(err)
+	}
+	mustRoll(t, a, s, rollOpts())
+	if got := cash("2026-12-24"); got != 9 {
+		t.Errorf("closing 2026-12-24 = %v, want 9 (the day before the range is left alone)", got)
+	}
+	if got := cash("2026-12-25"); got != 22021223 {
+		t.Errorf("closing 2026-12-25 = %v, want 22021223", got)
 	}
 }
 
