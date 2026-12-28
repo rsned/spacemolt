@@ -1,0 +1,407 @@
+package pnl
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+)
+
+const dayLayout = "2006-01-02"
+
+// trailingDays is how many days before the last rolled day are redone on an
+// incremental roll, so events logged late still land in the ledger.
+const trailingDays = 2
+
+// fleetOther is the fleet of an agent missing from RollOptions.FleetOf.
+const fleetOther = "other"
+
+// RollOptions configures LoadWorld and Roll.
+type RollOptions struct {
+	FleetOf     map[string]string // agent id -> fleet, from balances.FleetsFromDir
+	OwnStations map[string]string // config override, merged over the derived map
+	Now         time.Time
+}
+
+// RollResult reports what a roll did. From and To are the first and last day
+// rolled ("" when nothing was rolled).
+type RollResult struct {
+	Days         int
+	From, To     string
+	Unclassified int
+}
+
+// LoadWorld builds the Classify context from the assets database.
+func LoadWorld(ctx context.Context, assets *sql.DB, opt RollOptions) (World, error) {
+	w := World{Actors: map[string]Actor{}, ByUsername: map[string]string{}, OwnStations: map[string]string{}}
+	addActor := func(pid, agentID, faction string) {
+		if agentID == "" {
+			agentID = pid
+		}
+		fleet, ok := opt.FleetOf[agentID]
+		if !ok || fleet == "" {
+			fleet = fleetOther
+		}
+		w.Actors[pid] = Actor{PlayerID: pid, AgentID: agentID, FactionID: faction, Fleet: fleet}
+	}
+	addName := func(name, pid string) {
+		if name != "" {
+			w.ByUsername[name] = pid
+		}
+	}
+
+	if err := queryEach(ctx, assets, `SELECT a.player_id, a.agent_id, a.username,
+  COALESCE(p.username, ''), COALESCE(p.faction_id, '')
+FROM agents a LEFT JOIN agent_profile p ON p.player_id = a.player_id`, func(r *sql.Rows) error {
+		var pid, agentID, name, profName, faction string
+		if err := r.Scan(&pid, &agentID, &name, &profName, &faction); err != nil {
+			return err
+		}
+		addActor(pid, agentID, faction)
+		addName(name, pid)
+		addName(profName, pid)
+		return nil
+	}); err != nil {
+		return w, fmt.Errorf("load agents: %w", err)
+	}
+
+	if err := queryEach(ctx, assets, `SELECT player_id, username, faction_id FROM agent_profile
+WHERE player_id NOT IN (SELECT player_id FROM agents)`, func(r *sql.Rows) error {
+		var pid, name, faction string
+		if err := r.Scan(&pid, &name, &faction); err != nil {
+			return err
+		}
+		addActor(pid, "", faction)
+		addName(name, pid)
+		return nil
+	}); err != nil {
+		return w, fmt.Errorf("load agent profiles: %w", err)
+	}
+
+	if err := queryEach(ctx, assets, "SELECT DISTINCT player_id FROM action_log_events", func(r *sql.Rows) error {
+		var pid string
+		if err := r.Scan(&pid); err != nil {
+			return err
+		}
+		if _, ok := w.Actors[pid]; !ok {
+			addActor(pid, "", "")
+		}
+		return nil
+	}); err != nil {
+		return w, fmt.Errorf("load event players: %w", err)
+	}
+
+	if err := queryEach(ctx, assets, `SELECT player_id, data_json FROM action_log_events
+WHERE event_type IN ('faction.facility_built', 'faction.facility_upgraded') ORDER BY created_at`, func(r *sql.Rows) error {
+		var pid, dataJSON string
+		if err := r.Scan(&pid, &dataJSON); err != nil {
+			return err
+		}
+		data, _ := decodeData(dataJSON) // a malformed event names no station
+		if base, faction := data["base_id"], w.Actors[pid].FactionID; base != "" && faction != "" {
+			w.OwnStations[base] = faction
+		}
+		return nil
+	}); err != nil {
+		return w, fmt.Errorf("load own stations: %w", err)
+	}
+	for base, faction := range opt.OwnStations {
+		w.OwnStations[base] = faction
+	}
+	return w, nil
+}
+
+// Roll classifies the action log into the ledger, one UTC day at a time,
+// through yesterday. The first run (or a RulesVersion change) rolls from the
+// earliest event; later runs redo the last rolled day and the two before it.
+func Roll(ctx context.Context, assets *sql.DB, st *Store, opt RollOptions) (RollResult, error) {
+	var res RollResult
+	if opt.Now.IsZero() {
+		opt.Now = time.Now()
+	}
+	today := opt.Now.UTC().Truncate(24 * time.Hour)
+	to := today.AddDate(0, 0, -1).Format(dayLayout)
+
+	state, err := st.State(ctx)
+	if err != nil {
+		return res, err
+	}
+	w, err := LoadWorld(ctx, assets, opt)
+	if err != nil {
+		return res, err
+	}
+
+	from := "" // full range: start at the earliest event
+	if state.LastDay != "" && state.RulesVersion == RulesVersion {
+		last, err := time.Parse(dayLayout, state.LastDay)
+		if err != nil {
+			return res, fmt.Errorf("roll state last_day %q: %w", state.LastDay, err)
+		}
+		from = last.AddDate(0, 0, -trailingDays).Format(dayLayout)
+	}
+
+	if from == "" || from <= to {
+		if err := rollRange(ctx, assets, st, w, from, to, &res); err != nil {
+			return res, err
+		}
+	}
+	if err := addReadings(ctx, assets, st); err != nil {
+		return res, err
+	}
+	lastDay := state.LastDay
+	if res.To != "" {
+		lastDay = res.To
+	}
+	if err := st.SetState(ctx, State{LastDay: lastDay, RulesVersion: RulesVersion, FirstRun: opt.Now}); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// rollRange reads every event from from ("" = the beginning) through to in one
+// query ordered by created_at, and replaces each day in the store as soon as
+// its last event has been read. Days without events are replaced with nothing.
+func rollRange(ctx context.Context, assets *sql.DB, st *Store, w World, from, to string, res *RollResult) error {
+	end, err := time.Parse(dayLayout, to)
+	if err != nil {
+		return err
+	}
+	upper := end.AddDate(0, 0, 1).Format(dayLayout)
+	rows, err := assets.QueryContext(ctx, `SELECT player_id, event_type, created_at, data_json FROM action_log_events
+WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_id`, from, upper)
+	if err != nil {
+		return fmt.Errorf("read action log: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var acc *dayAcc
+	// advance flushes days until acc is the accumulator for day.
+	advance := func(day string) error {
+		for acc != nil && acc.day < day {
+			if err := acc.flush(ctx, st, res); err != nil {
+				return err
+			}
+			next, _ := time.Parse(dayLayout, acc.day)
+			acc = newDayAcc(next.AddDate(0, 0, 1).Format(dayLayout), w)
+		}
+		if acc == nil {
+			acc = newDayAcc(day, w)
+		}
+		return nil
+	}
+	if from != "" {
+		if err := advance(from); err != nil {
+			return err
+		}
+	}
+	for rows.Next() {
+		var pid, typ, createdAt, dataJSON string
+		if err := rows.Scan(&pid, &typ, &createdAt, &dataJSON); err != nil {
+			return err
+		}
+		at, err := parseEventTime(createdAt)
+		if err != nil {
+			continue // unparseable timestamp: the event cannot be placed on a day
+		}
+		day := at.Format(dayLayout)
+		if day > to || (acc != nil && day < acc.day) {
+			continue
+		}
+		data, err := decodeData(dataJSON)
+		if err != nil {
+			data = map[string]string{}
+		}
+		if err := advance(day); err != nil {
+			return err
+		}
+		acc.add(Event{PlayerID: pid, Type: typ, At: at, Data: data}, res)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read action log: %w", err)
+	}
+	if acc == nil {
+		return nil // full range with no events
+	}
+	if err := advance(to); err != nil {
+		return err
+	}
+	return acc.flush(ctx, st, res)
+}
+
+func parseEventTime(s string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		t, err = time.Parse("2006-01-02 15:04:05", s)
+	}
+	return t.UTC(), err
+}
+
+type rowKey struct{ player, account, bucket, counterparty, cpFaction, faction string }
+
+type prodKey struct{ player, kind, item string }
+
+type cashReading struct {
+	at      time.Time
+	balance float64
+}
+
+// dayAcc aggregates one day's events.
+type dayAcc struct {
+	day      string
+	w        World
+	rows     map[rowKey]*Row
+	prod     map[prodKey]*ProdRow
+	treasury []TreasuryEvent
+	cash     map[string]cashReading
+	taxSeen  map[string]bool // SalesTaxOrderKey values already booked
+}
+
+func newDayAcc(day string, w World) *dayAcc {
+	return &dayAcc{day: day, w: w, rows: map[rowKey]*Row{}, prod: map[prodKey]*ProdRow{},
+		cash: map[string]cashReading{}, taxSeen: map[string]bool{}}
+}
+
+func (d *dayAcc) actor(pid string) Actor {
+	if a, ok := d.w.Actors[pid]; ok {
+		return a
+	}
+	return Actor{PlayerID: pid, AgentID: pid, Fleet: fleetOther}
+}
+
+func (d *dayAcc) add(ev Event, res *RollResult) {
+	if ev.Type == "session.daily_balance" && ev.Data["date"] == d.day {
+		if bal, err := strconv.ParseFloat(ev.Data["balance"], 64); err == nil {
+			if prev, ok := d.cash[ev.PlayerID]; !ok || !ev.At.Before(prev.at) {
+				d.cash[ev.PlayerID] = cashReading{at: ev.At, balance: bal}
+			}
+		}
+	}
+	entries, outs, recognised := Classify(ev, d.w)
+	if !recognised {
+		res.Unclassified++
+	}
+	dropTax := false
+	if key, ok := SalesTaxOrderKey(ev); ok {
+		dropTax = d.taxSeen[key]
+		d.taxSeen[key] = true
+	}
+	a := d.actor(ev.PlayerID)
+	counted := map[rowKey]bool{}
+	for _, en := range entries {
+		if dropTax && en.Bucket == BucketTaxSales {
+			dropTax = false // only the order's repeated tax entry goes
+			continue
+		}
+		faction := a.FactionID
+		if en.FactionID != "" {
+			faction = en.FactionID
+		}
+		k := rowKey{ev.PlayerID, en.Account, en.Bucket, en.Counterparty, en.CounterpartyFaction, faction}
+		r, ok := d.rows[k]
+		if !ok {
+			r = &Row{Day: d.day, PlayerID: ev.PlayerID, AgentID: a.AgentID, FactionID: faction, Fleet: a.Fleet,
+				Account: en.Account, Bucket: en.Bucket, Counterparty: en.Counterparty, CounterpartyFaction: en.CounterpartyFaction}
+			d.rows[k] = r
+		}
+		r.Amount += en.Amount
+		if !counted[k] {
+			counted[k] = true
+			r.Events++
+		}
+		if en.Account == AccountTreasury && faction != "" {
+			d.treasury = append(d.treasury, TreasuryEvent{FactionID: faction, At: ev.At, Amount: en.Amount})
+		}
+	}
+	for _, o := range outs {
+		k := prodKey{ev.PlayerID, o.Kind, o.ItemID}
+		p, ok := d.prod[k]
+		if !ok {
+			p = &ProdRow{Day: d.day, PlayerID: ev.PlayerID, AgentID: a.AgentID, FactionID: a.FactionID, Fleet: a.Fleet,
+				Kind: o.Kind, ItemID: o.ItemID}
+			d.prod[k] = p
+		}
+		p.Units += o.Units
+	}
+}
+
+func (d *dayAcc) flush(ctx context.Context, st *Store, res *RollResult) error {
+	data := DayData{Treasury: d.treasury, Cash: make(map[string]float64, len(d.cash))}
+	for _, r := range d.rows {
+		data.Rows = append(data.Rows, *r)
+	}
+	for _, p := range d.prod {
+		data.Prod = append(data.Prod, *p)
+	}
+	for pid, c := range d.cash {
+		data.Cash[pid] = c.balance
+	}
+	if err := st.ReplaceDay(ctx, d.day, data); err != nil {
+		return fmt.Errorf("replace day %s: %w", d.day, err)
+	}
+	if res.From == "" {
+		res.From = d.day
+	}
+	res.To = d.day
+	res.Days++
+	return nil
+}
+
+// addReadings stores the current treasury of every faction profile.
+func addReadings(ctx context.Context, assets *sql.DB, st *Store) error {
+	var rs []Reading
+	if err := queryEach(ctx, assets, "SELECT faction_id, treasury, captured_at FROM faction_profile WHERE captured_at != ''", func(r *sql.Rows) error {
+		var faction, capturedAt string
+		var treasury float64
+		if err := r.Scan(&faction, &treasury, &capturedAt); err != nil {
+			return err
+		}
+		if at, perr := parseEventTime(capturedAt); perr == nil { // a reading with no usable time is skipped
+			rs = append(rs, Reading{FactionID: faction, At: at, Balance: treasury})
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("read faction profiles: %w", err)
+	}
+	return st.AddReadings(ctx, rs)
+}
+
+// decodeData turns data_json into string values: strings as is, every other
+// JSON value as its JSON text. null values are left out.
+func decodeData(dataJSON string) (map[string]string, error) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(dataJSON), &raw); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		switch {
+		case string(v) == "null":
+		case len(v) > 0 && v[0] == '"':
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return nil, err
+			}
+			out[k] = s
+		default:
+			out[k] = string(v)
+		}
+	}
+	return out, nil
+}
+
+// queryEach runs q and calls fn for every row.
+func queryEach(ctx context.Context, db *sql.DB, q string, fn func(*sql.Rows) error) error {
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		if err := fn(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}

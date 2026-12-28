@@ -1,0 +1,291 @@
+package pnl
+
+import (
+	"context"
+	"database/sql"
+	"net/url"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+const assetsSchema = `
+CREATE TABLE agents (player_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',
+  first_seen TEXT NOT NULL DEFAULT '', last_seen TEXT NOT NULL DEFAULT '');
+CREATE TABLE agent_profile (player_id TEXT PRIMARY KEY, username TEXT NOT NULL DEFAULT '', faction_id TEXT NOT NULL DEFAULT '',
+  captured_at TEXT NOT NULL DEFAULT '');
+CREATE TABLE faction_profile (faction_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', tag TEXT NOT NULL DEFAULT '',
+  treasury INTEGER NOT NULL DEFAULT 0, captured_at TEXT NOT NULL DEFAULT '');
+CREATE TABLE action_log_events (player_id TEXT NOT NULL, event_id INTEGER NOT NULL, event_type TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (player_id, event_id));
+CREATE INDEX idx_action_log_events_type ON action_log_events(event_type, created_at DESC);
+CREATE INDEX idx_action_log_events_player ON action_log_events(player_id, created_at DESC);
+INSERT INTO agents(player_id, agent_id, username) VALUES('p1','miner-1','Miner One'),('p2','hauler-1','Hauler One');
+INSERT INTO agent_profile(player_id, username, faction_id) VALUES('p1','Miner One','F'),('p2','Hauler One','F');
+`
+
+var rollNow = time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+type assetsFixture struct {
+	db     *sql.DB
+	nextID int
+}
+
+func newAssets(t *testing.T) *assetsFixture {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "assets.db")
+	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(assetsSchema); err != nil {
+		t.Fatal(err)
+	}
+	return &assetsFixture{db: db}
+}
+
+func (a *assetsFixture) add(t *testing.T, player, typ, at, dataJSON string) {
+	t.Helper()
+	a.nextID++
+	if _, err := a.db.Exec("INSERT INTO action_log_events(player_id,event_id,event_type,created_at,data_json) VALUES(?,?,?,?,?)",
+		player, a.nextID, typ, at, dataJSON); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rollOpts() RollOptions {
+	return RollOptions{FleetOf: map[string]string{"miner-1": "miners"}, Now: rollNow}
+}
+
+func mustRoll(t *testing.T, a *assetsFixture, s *Store, opt RollOptions) RollResult {
+	t.Helper()
+	res, err := Roll(context.Background(), a.db, s, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func sale(total string) string { return `{"role":"seller","total":"` + total + `","base_id":"b"}` }
+
+func TestRollBackfillsFromEarliestEvent(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-20T10:00:00Z", sale("100"))
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-21T10:00:00Z", sale("200"))
+	a.add(t, "p2", "trading.exchange_fill", "2026-12-22T10:00:00Z", sale("300"))
+	a.add(t, "p2", "trading.exchange_fill", "2026-12-28T01:00:00Z", sale("999")) // today: not rolled
+	res := mustRoll(t, a, s, rollOpts())
+	if res.From != "2026-12-20" || res.To != "2026-12-27" || res.Days != 8 {
+		t.Fatalf("result = %+v", res)
+	}
+	var days int
+	if err := s.DB().QueryRow("SELECT COUNT(DISTINCT day) FROM ledger").Scan(&days); err != nil {
+		t.Fatal(err)
+	}
+	if days != 3 {
+		t.Fatalf("ledger days = %d, want 3", days)
+	}
+	if _, sum := count(t, s, "ledger", ""); sum != 600 {
+		t.Fatalf("sum = %v, want 600", sum)
+	}
+	var agent, fleet, faction string
+	if err := s.DB().QueryRow("SELECT agent_id, fleet, faction_id FROM ledger WHERE day='2026-12-20'").Scan(&agent, &fleet, &faction); err != nil {
+		t.Fatal(err)
+	}
+	if agent != "miner-1" || fleet != "miners" || faction != "F" {
+		t.Fatalf("row = %s %s %s", agent, fleet, faction)
+	}
+	st, err := s.State(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LastDay != "2026-12-27" || st.RulesVersion != RulesVersion || st.FirstRun.IsZero() {
+		t.Fatalf("state = %+v", st)
+	}
+}
+
+func TestRollIsIdempotent(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-25T10:00:00Z", sale("100"))
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-26T10:00:00Z", sale("200"))
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-26T11:00:00Z", sale("50"))
+	a.add(t, "p2", "ship.refuel", "2026-12-27T10:00:00Z", `{"base_id":"x","total_cost":"30","tax_amount":"3"}`)
+	mustRoll(t, a, s, rollOpts())
+	n1, sum1 := count(t, s, "ledger", "")
+	mustRoll(t, a, s, rollOpts())
+	n2, sum2 := count(t, s, "ledger", "")
+	if n1 != n2 || sum1 != sum2 {
+		t.Fatalf("first (%d, %v) second (%d, %v)", n1, sum1, n2, sum2)
+	}
+	if sum1 != 320 {
+		t.Fatalf("sum = %v, want 320", sum1)
+	}
+	var events int
+	if err := s.DB().QueryRow("SELECT events FROM ledger WHERE day='2026-12-26'").Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if events != 2 {
+		t.Fatalf("events = %d, want 2", events)
+	}
+}
+
+func TestRollPicksUpLateEvent(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-20T10:00:00Z", sale("100"))
+	mustRoll(t, a, s, rollOpts())
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-26T10:00:00Z", sale("40"))
+	res := mustRoll(t, a, s, rollOpts())
+	if res.From != "2026-12-25" || res.To != "2026-12-27" {
+		t.Fatalf("result = %+v", res)
+	}
+	if _, sum := count(t, s, "ledger", ""); sum != 140 {
+		t.Fatalf("sum = %v, want 140", sum)
+	}
+}
+
+func TestRollIgnoresEventOlderThanTrailingWindow(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-10T10:00:00Z", sale("100"))
+	mustRoll(t, a, s, rollOpts())
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-18T10:00:00Z", sale("40"))
+	mustRoll(t, a, s, rollOpts())
+	if _, sum := count(t, s, "ledger", ""); sum != 100 {
+		t.Fatalf("sum = %v, want 100 (late event outside the window is not picked up)", sum)
+	}
+}
+
+func TestRollUnknownPlayer(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "stranger", "trading.exchange_fill", "2026-12-27T10:00:00Z", sale("10"))
+	w, err := LoadWorld(context.Background(), a.db, rollOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.Actors["stranger"]; got != (Actor{PlayerID: "stranger", AgentID: "stranger", Fleet: "other"}) {
+		t.Fatalf("actor = %+v", got)
+	}
+	mustRoll(t, a, s, rollOpts())
+	var agent, faction, fleet string
+	if err := s.DB().QueryRow("SELECT agent_id, faction_id, fleet FROM ledger WHERE player_id='stranger'").Scan(&agent, &faction, &fleet); err != nil {
+		t.Fatal(err)
+	}
+	if agent != "stranger" || faction != "" || fleet != "other" {
+		t.Fatalf("row = %q %q %q", agent, faction, fleet)
+	}
+}
+
+func TestRollStoresCashAndReadings(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "session.daily_balance", "2026-12-20T00:30:00Z", `{"balance":"400","date":"2026-12-20"}`)
+	a.add(t, "p1", "session.daily_balance", "2026-12-20T00:40:00Z", `{"balance":"500","date":"2026-12-20"}`)
+	if _, err := a.db.Exec("INSERT INTO faction_profile(faction_id, treasury, captured_at) VALUES('F', 12345, '2026-12-27T09:00:00Z')"); err != nil {
+		t.Fatal(err)
+	}
+	mustRoll(t, a, s, rollOpts())
+	var bal float64
+	if err := s.DB().QueryRow("SELECT balance FROM cash WHERE day='2026-12-20' AND player_id='p1'").Scan(&bal); err != nil {
+		t.Fatal(err)
+	}
+	if bal != 500 {
+		t.Fatalf("cash = %v, want 500", bal)
+	}
+	mustRoll(t, a, s, rollOpts())
+	var n int
+	var sum float64
+	if err := s.DB().QueryRow("SELECT COUNT(*), SUM(balance) FROM treasury").Scan(&n, &sum); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || sum != 12345 {
+		t.Fatalf("treasury readings = %d, %v", n, sum)
+	}
+}
+
+func TestRollDerivesOwnStations(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "faction.facility_built", "2026-12-24T10:00:00Z", `{"base_id":"B","cost":"1000","materials":"[]"}`)
+	a.add(t, "p2", "ship.refuel", "2026-12-25T10:00:00Z", `{"base_id":"B","total_cost":"50","tax_amount":"0"}`)
+	w, err := LoadWorld(context.Background(), a.db, rollOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.OwnStations["B"] != "F" {
+		t.Fatalf("own stations = %v", w.OwnStations)
+	}
+	mustRoll(t, a, s, rollOpts())
+	n, sum := count(t, s, "ledger", " WHERE day='2026-12-25' AND counterparty='internal'")
+	if n != 2 || sum != 0 {
+		t.Fatalf("internal rows = %d, sum %v", n, sum)
+	}
+	tn, tsum := count(t, s, "treasury_events", "")
+	if tn != 2 || tsum != -950 {
+		t.Fatalf("treasury events = %d, sum %v (want build -1000 and station income +50)", tn, tsum)
+	}
+}
+
+func TestRollRulesVersionChangeRerollsAll(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-10T10:00:00Z", sale("100"))
+	mustRoll(t, a, s, rollOpts())
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-12T10:00:00Z", sale("40"))
+	if err := s.SetState(context.Background(), State{LastDay: "2026-12-27", RulesVersion: RulesVersion - 1}); err != nil {
+		t.Fatal(err)
+	}
+	res := mustRoll(t, a, s, rollOpts())
+	if res.From != "2026-12-10" || res.To != "2026-12-27" {
+		t.Fatalf("result = %+v", res)
+	}
+	if _, sum := count(t, s, "ledger", ""); sum != 140 {
+		t.Fatalf("sum = %v, want 140", sum)
+	}
+}
+
+func TestRollBooksSalesTaxOncePerOrder(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	fill := `{"role":"buyer","base_id":"b","item_id":"iron_ore","total":"100","sales_tax":"7"}`
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-27T10:00:00Z", fill)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-27T10:00:00Z", fill)
+	mustRoll(t, a, s, rollOpts())
+	if n, sum := count(t, s, "ledger", " WHERE bucket='tax_sales'"); n != 1 || sum != -7 {
+		t.Fatalf("tax_sales = %d rows, sum %v; want one -7", n, sum)
+	}
+	if _, sum := count(t, s, "ledger", " WHERE bucket='purchases'"); sum != -200 {
+		t.Fatalf("purchases = %v, want -200", sum)
+	}
+}
+
+func TestRollCountsUnclassified(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "mystery.charge", "2026-12-27T10:00:00Z", `{"amount":"55"}`)
+	a.add(t, "p1", "mystery.charge", "2026-12-27T11:00:00Z", `{"amount":55}`)
+	res := mustRoll(t, a, s, rollOpts())
+	if res.Unclassified != 2 {
+		t.Fatalf("unclassified = %d, want 2", res.Unclassified)
+	}
+	var amount float64
+	var events int
+	if err := s.DB().QueryRow("SELECT amount, events FROM ledger WHERE bucket='unclassified'").Scan(&amount, &events); err != nil {
+		t.Fatal(err)
+	}
+	if amount != 0 || events != 2 {
+		t.Fatalf("unclassified row = %v, %d", amount, events)
+	}
+}
+
+func TestDecodeData(t *testing.T) {
+	got, err := decodeData(`{"s":"x","n":12.5,"b":true,"a":[{"item_id":"i","quantity":2}],"z":null}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"s": "x", "n": "12.5", "b": "true", "a": `[{"item_id":"i","quantity":2}]`}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+}
