@@ -58,6 +58,9 @@ type Line struct {
 	Label  string  `json:"label"`
 	Amount float64 `json:"amount"`
 	Events int     `json:"events"`
+	// Agents is how many agents' wallets the line's rows came from, so a
+	// line can be read per agent (0 for a treasury-only or derived line).
+	Agents int `json:"agents"`
 }
 
 // BusinessLine is one fleet's contribution, or the "Shared costs" line.
@@ -129,8 +132,11 @@ type Statement struct {
 	Lines            []BusinessLine   `json:"lines"`             // fleets, then one "Shared costs" line
 	Production       []ProductionLine `json:"production"`
 	Memo             []MemoLine       `json:"memo"` // filled by Memo; nil here
-	MissingAgents    []string         `json:"missing_agents"`
-	Unclassified     int              `json:"unclassified"`
+	// Trading splits the trading turnover (resold, own stock, kept); filled
+	// by Trades, nil here and when the scope did not trade. In no total.
+	Trading       *TradeBreakdown `json:"trading,omitempty"`
+	MissingAgents []string        `json:"missing_agents"`
+	Unclassified  int             `json:"unclassified"`
 }
 
 // RunRate is one day's recurring figures, or an average of days.
@@ -414,6 +420,7 @@ type folder struct {
 	lines        map[section]map[string]*Line
 	fleets       map[string]*BusinessLine
 	fleetAgents  map[string]map[string]bool
+	lineAgents   map[*Line]map[string]bool
 	shared       BusinessLine
 	interIncome  float64
 	interCosts   float64
@@ -428,8 +435,8 @@ func newFolder(cfg Config, sc Scope) *folder {
 		cfg.CostCenters = defaultCostCenters
 	}
 	return &folder{cfg: cfg, sc: sc, lines: map[section]map[string]*Line{}, fleets: map[string]*BusinessLine{},
-		fleetAgents: map[string]map[string]bool{},
-		shared:      BusinessLine{Label: labelSharedCosts}}
+		fleetAgents: map[string]map[string]bool{}, lineAgents: map[*Line]map[string]bool{},
+		shared: BusinessLine{Label: labelSharedCosts}}
 }
 
 // eliminates reports whether the folder's scope eliminates r: an internal row
@@ -502,6 +509,12 @@ func (f *folder) add(r Row) {
 	l := f.line(sec, key)
 	l.Amount += r.Amount
 	l.Events += r.Events
+	if r.Account == AccountWallet && r.Amount != 0 {
+		if f.lineAgents[l] == nil {
+			f.lineAgents[l] = map[string]bool{}
+		}
+		f.lineAgents[l][r.AgentID] = true
+	}
 	switch key {
 	case keyInterFactionIncome:
 		f.interIncome += r.Amount
@@ -551,6 +564,7 @@ func (f *folder) finish(s *Statement) {
 		var total float64
 		for _, k := range keys {
 			if l, ok := m[k]; ok {
+				l.Agents = len(f.lineAgents[l])
 				out = append(out, *l)
 				total += l.Amount
 			}

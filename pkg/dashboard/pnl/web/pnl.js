@@ -236,6 +236,7 @@
     return arr(lines).map(function (l) {
       var note = LINE_NOTES[l.key] || '';
       if (l.events) note += (note ? ' · ' : '') + plural(l.events, 'event');
+      if (num(l.agents) > 0) note += (note ? ' · ' : '') + plural(l.agents, 'agent') + ', ' + C.fmtM(num(l.amount) / l.agents) + ' each';
       return row(cls || 'sub', esc(l.label || l.key), esc(note), l.amount);
     }).join('');
   }
@@ -464,6 +465,27 @@
     return '<section class="box memo"><h4>Purchases avoided <span class="tag">estimate, not in any total</span></h4><div class="tablewrap"><table>' + rows + '</table></div></section>';
   }
 
+  // ---- trading breakdown ----
+  function trading(s) {
+    var t = s.trading;
+    if (!t || !t.total) return '';
+    var tr = function (cls, label, l) {
+      var each = num(l.agents) > 0 ? '<span title="' + esc(exact(num(l.resold_profit) / l.agents)) + '">' + C.fmtM(num(l.resold_profit) / l.agents) + '</span>' : '';
+      return '<tr class="' + cls + '"><td>' + esc(label) + '</td><td class="note">' + (num(l.agents) ? plural(l.agents, 'agent') : '') +
+        '</td><td class="n">' + money(l.resold_proceeds) + '</td><td class="n">' + money(-num(l.resold_cost)) + '</td><td class="n">' + money(l.resold_profit) +
+        '</td><td class="n">' + each + '</td></tr>';
+    };
+    var rows = arr(t.by_fleet).filter(function (l) { return num(l.resold_proceeds) || num(l.resold_cost); })
+      .map(function (l) { return tr('sub', l.fleet || 'no fleet', l); }).join('');
+    var tot = t.total;
+    var rest = '<tr class="sub"><td colspan="5">Sold from own stock <span class="dim">mined, crafted or gifted, never bought</span></td><td class="n">' + money(tot.own_stock) + '</td></tr>' +
+      '<tr class="sub"><td colspan="5">Bought and kept <span class="dim">not resold within 7 days</span></td><td class="n">' + money(-num(tot.kept)) + '</td></tr>' +
+      (num(tot.open) ? '<tr class="sub"><td colspan="5">Bought, not yet resold <span class="dim">inside the 7-day window</span></td><td class="n">' + money(-num(tot.open)) + '</td></tr>' : '');
+    return '<section class="box"><h4>Trading breakdown <span class="tag">resale margin before tax and fuel, not in any total</span></h4><div class="tablewrap"><table>' +
+      '<tr><th>Bought and resold</th><th></th><th class="n">Sold for</th><th class="n">Cost</th><th class="n">Margin</th><th class="n">Per agent</th></tr>' +
+      rows + tr('total', 'All fleets', tot) + rest + '</table></div></section>';
+  }
+
   // ---- footer ----
   function footer(s, w) {
     var notes = arr(s.notes), missing = arr(s.missing_agents);
@@ -492,7 +514,7 @@
     var scopeName = !f || f.id === '' ? 'All factions' : (f.name ? f.tag + ' · ' + f.name : f.tag);
     $('body').innerHTML = '<div class="period">' + esc(scopeName) + ' · ' + (w ? esc(period(w)) : esc(s.from)) + ' ' + status + '</div>' +
       runRate() + tiles(s, p) +
-      '<div class="grid"><div>' + operations(s) + contribution(s) + capitalAndCash(s) + '</div>' +
+      '<div class="grid"><div>' + operations(s) + contribution(s) + trading(s) + capitalAndCash(s) + '</div>' +
       '<div>' + donuts(s) + trend() + production(s) + memo(s) + '</div></div>' + footer(s, w);
     wireTrend();
   }

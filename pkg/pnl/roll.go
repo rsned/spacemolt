@@ -167,6 +167,9 @@ func Roll(ctx context.Context, assets *sql.DB, st *Store, opt RollOptions) (Roll
 			return res, err
 		}
 	}
+	if err := rollTrades(ctx, assets, st, w, to); err != nil {
+		return res, err
+	}
 	if err := addReadings(ctx, assets, st); err != nil {
 		return res, err
 	}

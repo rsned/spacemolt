@@ -196,7 +196,7 @@ func TestClassify(t *testing.T) {
 		{"weekly statement", "tax.weekly_statement",
 			`{"statement":"{\"total_paid\":30}"}`,
 			nil, nil, true},
-		{"unknown money event", "mission.fixer_repayment",
+		{"unknown money event", "test.unruled_event",
 			`{"amount":"7150","base_id":"alpha_centauri_colonial_station","debt_remaining":"0"}`,
 			[]Entry{{Bucket: BucketUnclassified, Counterparty: CounterpartyUnknown}}, nil, false},
 		{"unknown event without money", "exploration.system_discovered",
@@ -256,8 +256,28 @@ func TestClassifyGiftToOutsider(t *testing.T) {
 	classifyCase(t, e, []Entry{ext(BucketOtherCost, -1000)}, nil, true)
 }
 
+func TestClassifyFormerlyUnruledEvents(t *testing.T) {
+	for _, c := range []struct {
+		typ, data string
+		want      []Entry
+	}{
+		{"trading.sell_order_created", `{"item_id":"iron_ore","listing_fee":"125","price":"1","quantity":"25000"}`, []Entry{ext(BucketServiceFees, -125)}},
+		{"trading.sell_order_created", `{"item_id":"iron_ore","listing_fee":"0","price":"1","quantity":"25000"}`, nil},
+		{"salvage.wreck_sold", `{"credits":"4731","ship_class":"underwriter"}`, []Entry{ext(BucketOtherIncome, 4731)}},
+		{"ship.listing_sold", `{"buyer":"x","price":"25000"}`, []Entry{ext(BucketOtherIncome, 25000)}},
+		{"mission.fixer_repayment", `{"amount":"7150","debt_remaining":"0"}`, []Entry{ext(BucketOtherCost, -7150)}},
+		{"other.facility_restored", `{"cost":"946","facility":"Crew Bunk"}`, []Entry{ext(BucketRepairs, -946)}},
+		{"faction.mission_escrowed", `{"credits":"100"}`, []Entry{ext(BucketOtherCost, -100)}},
+		{"migration.retired_property_refund", `{"credits":"490000"}`, []Entry{ext(BucketOtherIncome, 490000)}},
+		{"trading.offer_received", `{"credits":"0","note":"x"}`, nil},
+		{"combat.station_fire", `{"amount":"1","hit":"false"}`, nil},
+	} {
+		classifyCase(t, ev(t, c.typ, c.data), c.want, nil, true)
+	}
+}
+
 func TestClassifyUnknownMoneyEvent(t *testing.T) {
-	e := ev(t, "mission.fixer_repayment", `{"amount":"2100","base_id":"treasure_cache_trading_post","debt_remaining":"0"}`)
+	e := ev(t, "test.unruled_event", `{"amount":"2100","base_id":"treasure_cache_trading_post","debt_remaining":"0"}`)
 	classifyCase(t, e, []Entry{{Bucket: BucketUnclassified, Counterparty: CounterpartyUnknown, Amount: 0}}, nil, false)
 }
 

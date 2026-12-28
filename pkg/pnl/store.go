@@ -81,6 +81,11 @@ CREATE TABLE IF NOT EXISTS treasury(
 CREATE TABLE IF NOT EXISTS cash(
   day TEXT NOT NULL, player_id TEXT NOT NULL, balance REAL NOT NULL,
   PRIMARY KEY(day, player_id));
+CREATE TABLE IF NOT EXISTS trades(
+  day TEXT NOT NULL, player_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+  faction_id TEXT NOT NULL, fleet TEXT NOT NULL, kind TEXT NOT NULL,
+  units REAL NOT NULL, proceeds REAL NOT NULL, cost REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS trades_day ON trades(day);
 CREATE TABLE IF NOT EXISTS roll_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `
 

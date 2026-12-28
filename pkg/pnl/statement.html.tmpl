@@ -32,7 +32,7 @@ ul { margin: .3em 0; padding-left: 1.4em; }
 <h2>Statement of operations</h2>
 <table>
 <tr><th colspan="2">Revenue</th></tr>
-{{range .S.Revenue}}<tr><td class="indent">{{.Label}}</td><td class="n">{{money .Amount}}</td></tr>
+{{range .S.Revenue}}<tr><td class="indent">{{.Label}}{{if .Agents}} ({{.Agents}} agents, {{perAgent .Amount .Agents}} each){{end}}</td><td class="n">{{money .Amount}}</td></tr>
 {{else}}<tr><td class="indent empty">None</td><td></td></tr>
 {{end}}<tr class="total"><td>Total revenue</td><td class="n">{{money .S.TotalRevenue}}</td></tr>
 <tr><th colspan="2">Cost of goods sold</th></tr>
@@ -91,7 +91,18 @@ ul { margin: .3em 0; padding-left: 1.4em; }
 {{else}}<tr><td class="empty" colspan="3">None</td></tr>
 {{end}}</table>
 
-<div class="memo">
+{{with .S.Trading}}<h2>Trading breakdown</h2>
+<p><strong>Resale margin before tax and fuel, not in any total.</strong> A sale is matched, per agent and item, to that agent's purchases of the item in the 7 days before it.</p>
+<table>
+<tr><th>Bought and resold</th><th class="n">Agents</th><th class="n">Sold for</th><th class="n">Cost</th><th class="n">Margin</th><th class="n">Per agent</th></tr>
+{{range .ByFleet}}{{if or .ResoldProceeds .ResoldCost}}<tr><td class="indent">{{if .Fleet}}{{.Fleet}}{{else}}no fleet{{end}}</td><td class="n">{{.Agents}}</td><td class="n">{{money .ResoldProceeds}}</td><td class="n">{{money (neg .ResoldCost)}}</td><td class="n">{{money .ResoldProfit}}</td><td class="n">{{perAgent .ResoldProfit .Agents}}</td></tr>
+{{end}}{{end}}<tr class="total"><td>All fleets</td><td class="n">{{.Total.Agents}}</td><td class="n">{{money .Total.ResoldProceeds}}</td><td class="n">{{money (neg .Total.ResoldCost)}}</td><td class="n">{{money .Total.ResoldProfit}}</td><td class="n">{{perAgent .Total.ResoldProfit .Total.Agents}}</td></tr>
+<tr><td class="indent" colspan="5">Sold from own stock (mined, crafted or gifted, never bought)</td><td class="n">{{money .Total.OwnStock}}</td></tr>
+<tr><td class="indent" colspan="5">Bought and kept (not resold within 7 days)</td><td class="n">{{money (neg .Total.Kept)}}</td></tr>
+{{if .Total.Open}}<tr><td class="indent" colspan="5">Bought, not yet resold (inside the 7-day window)</td><td class="n">{{money (neg .Total.Open)}}</td></tr>
+{{end}}</table>
+
+{{end}}<div class="memo">
 <h2>Memo: purchases avoided</h2>
 <p><strong>Estimate, not in any total.</strong></p>
 <table>

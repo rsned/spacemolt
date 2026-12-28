@@ -106,7 +106,7 @@ import (
 // fines, the fixer debt events and self-paid station_revenue. 5: station
 // revenue pairs only on an equal amount within one second, within one day.
 // 6: treasury credit withdrawals, own-to-own exchange fills, no zero entries.
-const RulesVersion = 6
+const RulesVersion = 7
 
 // Accounts.
 const (
@@ -282,14 +282,24 @@ var rules = map[string]rule{
 	"faction.withdraw": func(e Event, w World) ([]Entry, []Output) {
 		return treasuryTransfer(e, w, 1), nil
 	},
-	"mining.yield":                  produced(KindMined, "resource_id"),
-	"drone.deposited":               produced(KindDroneMined, "item_id"),
-	"combat.customs_seizure":        credit(BucketOtherCost, "-fine_assessed"),
-	"mission.fixer_cargo_advanced":  none, // fixer debt, not cash
-	"mission.fixer_cargo_reclaimed": none, // fixer debt, not cash
-	"mission.fixer_settlement":      none, // fixer debt, not cash
-	"session.daily_balance":         none, // cash is handled by the roll
-	"tax.weekly_statement":          none,
+	"mining.yield":                      produced(KindMined, "resource_id"),
+	"drone.deposited":                   produced(KindDroneMined, "item_id"),
+	"combat.customs_seizure":            credit(BucketOtherCost, "-fine_assessed"),
+	"trading.sell_order_created":        credit(BucketServiceFees, "-listing_fee"),
+	"salvage.wreck_sold":                credit(BucketOtherIncome, "credits"),
+	"ship.listing_sold":                 credit(BucketOtherIncome, "price"),
+	"mission.fixer_repayment":           credit(BucketOtherCost, "-amount"),
+	"other.facility_restored":           credit(BucketRepairs, "-cost"),
+	"faction.mission_escrowed":          credit(BucketOtherCost, "-credits"),
+	"migration.retired_property_refund": credit(BucketOtherIncome, "credits"),
+	"crafting.package_queued":           credit(BucketJobFees, "-credits"),
+	"trading.offer_received":            none, // an offer, not a payment
+	"combat.station_fire":               none, // "amount" is shots fired
+	"mission.fixer_cargo_advanced":      none, // fixer debt, not cash
+	"mission.fixer_cargo_reclaimed":     none, // fixer debt, not cash
+	"mission.fixer_settlement":          none, // fixer debt, not cash
+	"session.daily_balance":             none, // cash is handled by the roll
+	"tax.weekly_statement":              none,
 }
 
 // Classify turns one event into signed cash entries and production outputs.

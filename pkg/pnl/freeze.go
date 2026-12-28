@@ -96,7 +96,10 @@ func freezeWeek(ctx context.Context, st *Store, cfg Config, market, kb *sql.DB, 
 			return s, err
 		}
 		s.Provisional = false
-		s.Memo, err = Memo(ctx, st, market, kb, sc, from, to)
+		if s.Memo, err = Memo(ctx, st, market, kb, sc, from, to); err != nil {
+			return s, err
+		}
+		s.Trading, err = Trades(ctx, st, sc, from, to)
 		return s, err
 	}
 
@@ -228,6 +231,13 @@ var statementHTML string
 
 var statementTmpl = template.Must(template.New("statement").Funcs(template.FuncMap{
 	"money": money,
+	"neg":   func(v float64) float64 { return -v },
+	"perAgent": func(amount float64, agents int) string {
+		if agents <= 0 {
+			return ""
+		}
+		return money(amount / float64(agents))
+	},
 	"units": func(u float64) string { return groupDigits(int64(math.Round(u))) },
 }).Parse(statementHTML))
 

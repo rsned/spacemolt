@@ -438,6 +438,9 @@ func (m *Module) weekStatement(ctx context.Context, st *pnl.Store, cfg pnl.Confi
 		if s.Memo, err = pnl.Memo(ctx, st, m.market, m.kb, sc, from, to); err != nil {
 			return s, err
 		}
+		if s.Trading, err = pnl.Trades(ctx, st, sc, from, to); err != nil {
+			return s, err
+		}
 	}
 	return s, nil
 }
