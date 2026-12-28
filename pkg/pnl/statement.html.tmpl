@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profit and loss {{.S.WeekID}} {{.Title}}</title>
+<style>
+body { font: 14px/1.4 Georgia, "Times New Roman", serif; color: #111; background: #fff; max-width: 52em; margin: 2em auto; padding: 0 16px; }
+h1 { font-size: 1.5em; margin: 0 0 .2em; }
+h2 { font-size: 1.1em; margin: 1.6em 0 .4em; border-bottom: 2px solid #111; padding-bottom: .15em; }
+h3 { font-size: 1em; margin: 1em 0 .2em; }
+.period { color: #444; margin: 0 0 1em; }
+table { width: 100%; border-collapse: collapse; }
+td, th { padding: .15em .4em; vertical-align: top; }
+th { text-align: left; font-weight: normal; color: #444; border-bottom: 1px solid #999; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.total td { border-top: 1px solid #111; font-weight: bold; }
+tr.grand td { border-top: 1px solid #111; border-bottom: 3px double #111; font-weight: bold; }
+td.indent { padding-left: 1.5em; }
+.empty { color: #666; font-style: italic; }
+.memo { border: 1px dashed #666; padding: .2em .8em .6em; margin-top: 1.6em; }
+.memo h2 { border: 0; }
+.flag { color: #a00; font-weight: bold; }
+ul { margin: .3em 0; padding-left: 1.4em; }
+@media print { body { margin: 0; max-width: none; } h2 { break-after: avoid; } table { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<h1>Profit and loss: {{.Title}}</h1>
+<p class="period">{{if .S.WeekID}}Week {{.S.WeekID}}, {{end}}{{.Period}} (UTC){{if .S.Provisional}} <span class="flag">Provisional</span>{{end}}<br>Frozen {{.FrozenAt}}. Amounts in credits; costs in parentheses.</p>
+
+<h2>Statement of operations</h2>
+<table>
+<tr><th colspan="2">Revenue</th></tr>
+{{range .S.Revenue}}<tr><td class="indent">{{.Label}}</td><td class="n">{{money .Amount}}</td></tr>
+{{else}}<tr><td class="indent empty">None</td><td></td></tr>
+{{end}}<tr class="total"><td>Total revenue</td><td class="n">{{money .S.TotalRevenue}}</td></tr>
+<tr><th colspan="2">Cost of goods sold</th></tr>
+{{range .S.CostOfGoods}}<tr><td class="indent">{{.Label}}</td><td class="n">{{money .Amount}}</td></tr>
+{{else}}<tr><td class="indent empty">None</td><td></td></tr>
+{{end}}<tr class="total"><td>Gross profit</td><td class="n">{{money .S.GrossProfit}}</td></tr>
+<tr><th colspan="2">Operating costs</th></tr>
+{{range .S.Operating}}<tr><td class="indent">{{.Label}}</td><td class="n">{{money .Amount}}</td></tr>
+{{else}}<tr><td class="indent empty">None</td><td></td></tr>
+{{end}}<tr class="total"><td>Total operating costs</td><td class="n">{{money .S.TotalOperating}}</td></tr>
+</table>
+
+<h2>Taxes</h2>
+<table>
+{{range .S.Taxes}}<tr><td class="indent">{{.Label}}</td><td class="n">{{money .Amount}}</td></tr>
+{{else}}<tr><td class="indent empty">None</td><td></td></tr>
+{{end}}<tr class="total"><td>Total taxes</td><td class="n">{{money .S.TotalTaxes}}</td></tr>
+<tr class="grand"><td>Net profit</td><td class="n">{{money .S.NetProfit}}</td></tr>
+</table>
+
+<h2>Contribution by business line</h2>
+<table>
+<tr><th>Line</th><th class="n">Agents</th><th class="n">Revenue</th><th class="n">Costs</th><th class="n">Net</th></tr>
+{{range .S.Lines}}<tr><td>{{.Label}}{{if .CostCenter}} (cost centre){{end}}</td><td class="n">{{if .Agents}}{{.Agents}}{{end}}</td><td class="n">{{money .Revenue}}</td><td class="n">{{money .Costs}}</td><td class="n">{{money .Net}}</td></tr>
+{{else}}<tr><td class="empty" colspan="5">None</td></tr>
+{{end}}</table>
+
+<h2>Capital and cash</h2>
+<table>
+<tr><th colspan="2">Capital spending</th></tr>
+{{range .S.Capital}}<tr><td class="indent">{{.Label}}</td><td class="n">{{money .Amount}}</td></tr>
+{{else}}<tr><td class="indent empty">None</td><td></td></tr>
+{{end}}<tr class="total"><td>Total capital</td><td class="n">{{money .S.TotalCapital}}</td></tr>
+{{if .S.Transfers}}<tr><th colspan="2">Transfers with other groups</th></tr>
+{{range .S.Transfers}}<tr><td class="indent">{{.Label}}</td><td class="n">{{money .Amount}}</td></tr>
+{{end}}{{end}}<tr><th colspan="2">Cash{{if not .S.TreasuryCaptured}} (wallets only: treasury not captured){{end}}</th></tr>
+<tr><td class="indent">Opening cash</td><td class="n">{{money .S.OpeningCash}}</td></tr>
+<tr><td class="indent">Closing cash</td><td class="n">{{money .S.ClosingCash}}</td></tr>
+<tr class="total"><td>Cash change</td><td class="n">{{money .S.CashChange}}</td></tr>
+<tr><th colspan="2">Explained by</th></tr>
+<tr><td class="indent">Net profit</td><td class="n">{{money .S.NetProfit}}</td></tr>
+<tr><td class="indent">Capital</td><td class="n">{{money .S.TotalCapital}}</td></tr>
+<tr><td class="indent">Transfers, net</td><td class="n">{{money .Transfers}}</td></tr>
+<tr><td class="indent">Treasury timing (readings not at week boundaries)</td><td class="n">{{money .S.TreasuryTiming}}</td></tr>
+<tr><td class="indent">Unexplained, net</td><td class="n">{{money .S.Unexplained}}</td></tr>
+</table>
+
+<h2>Production</h2>
+<table>
+<tr><th>Kind</th><th>Item</th><th class="n">Units</th></tr>
+{{range .S.Production}}<tr><td>{{.Kind}}</td><td>{{.ItemID}}</td><td class="n">{{units .Units}}</td></tr>
+{{else}}<tr><td class="empty" colspan="3">None</td></tr>
+{{end}}</table>
+
+<div class="memo">
+<h2>Memo: purchases avoided</h2>
+<p><strong>Estimate, not in any total.</strong></p>
+<table>
+<tr><th>Item</th><th class="n">Units</th><th class="n">Estimate</th><th>Basis</th></tr>
+{{range .S.Memo}}<tr><td>{{.Label}}</td><td class="n">{{units .Units}}</td><td class="n">{{if .Estimate}}{{money .Estimate}}{{else}}&mdash;{{end}}</td><td>{{.Basis}}</td></tr>
+{{else}}<tr><td class="empty" colspan="4">None</td></tr>
+{{end}}</table>
+</div>
+
+<h2>Notes</h2>
+<ul>
+{{range .S.Notes}}<li>{{.}}</li>
+{{end}}{{if .S.Unclassified}}<li>{{.S.Unclassified}} log events were not classified and are in no total.</li>
+{{end}}{{if .S.MissingAgents}}<li>Agents with history but no activity this week: {{range $i, $a := .S.MissingAgents}}{{if $i}}, {{end}}{{$a}}{{end}}.</li>
+{{end}}<li>Internal payments between our own agents and factions are eliminated{{if not .S.Scope.All}} within this faction{{end}}.</li>
+</ul>
+</body>
+</html>

@@ -606,6 +606,25 @@ ls -la data/market.db data/market.db-wal && df -h /home/robert | tail -1
 
 ---
 
+## 5a. `pnl-roll` — the profit-and-loss ledger
+
+`pnl-roll` rolls the action log into the profit-and-loss ledger (`data/pnl.db`) and freezes each
+week's statements into `data/pnl/statements/` (`<week>.json`, `<week>.html` and one
+`<week>-<tag>.html` per faction) once the week has been over for 48 hours. Like `market-prune`
+it is unsupervised: nothing restarts it. It makes no game logins and **only reads** `assets.db`,
+`market.db` and `spacemolt-knowledge.db` (all opened read-only), so it can start any time.
+
+```bash
+setsid nohup ./bin/pnl-roll --watch >> data/overmind/pnl-roll.log 2>&1 < /dev/null &
+```
+
+It rolls once at start, then at 00:20 UTC each day, logging one line per run (days rolled, range,
+unclassified events, weeks frozen). The first run backfills the whole log (~1.5 min for 2.4M
+events). Weeks before the first run are never frozen; `./bin/pnl-roll --once --refreeze 2026-W52`
+rewrites one week's files on demand. SIGTERM stops it cleanly.
+
+---
+
 ## 6. The secondment daemon
 
 `fleet-secondment` reconciles the haul↔unlock loans (nominate → drain from haul → run in
