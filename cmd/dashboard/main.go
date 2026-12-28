@@ -22,13 +22,14 @@ import (
 	"github.com/rsned/spacemolt/pkg/dashboard/lines"
 	"github.com/rsned/spacemolt/pkg/dashboard/market"
 	"github.com/rsned/spacemolt/pkg/dashboard/overmind"
+	"github.com/rsned/spacemolt/pkg/dashboard/pnl"
 	"github.com/rsned/spacemolt/pkg/dashboard/resources"
 	"github.com/rsned/spacemolt/pkg/dashboard/stations"
 )
 
 // registry lists every known module, in nav order.
 func registry() []dashboard.Module {
-	return []dashboard.Module{lines.New(), stations.New(), overmind.New(), market.New(), craft.New(), resources.New(), balances.New()}
+	return []dashboard.Module{lines.New(), stations.New(), overmind.New(), market.New(), craft.New(), resources.New(), balances.New(), pnl.New()}
 }
 
 func main() {
