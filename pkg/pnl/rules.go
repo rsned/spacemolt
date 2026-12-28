@@ -3,8 +3,7 @@ package pnl
 // Event rules: Classify turns one action-log event into signed cash entries
 // and production outputs.
 //
-// Facts verified against data/assets.db on 2026-12-28 (queries in
-// .superpowers/sdd/2026-12-28-pnl-statement/task-2-report.md). The method:
+// Facts verified against data/assets.db on 2026-12-28. The method:
 // for an agent, take the change between two consecutive session.daily_balance
 // readings and compare it with the sum of the money events logged between
 // them. From 2026-12-25 on, dozens of agent-days reconcile to the credit.
@@ -80,9 +79,23 @@ package pnl
 // repairs, otherwise service_fees); the roll drops it when it pairs with a
 // cost event of the same player and an equal amount within one second, on
 // the same UTC day (StationPayment; see dayAcc.settleMirrors).
+//
+// faction.withdraw carrying credits is the deposit with the signs reversed
+// (13 such events, all {base_id, credits, faction_id}); item withdrawals carry
+// no cash.
+//
+// trading.exchange_fill names no counterparty. When two of our agents trade
+// with each other, both fills are logged in the same second with the same
+// item, price and quantity and opposite roles (October 2026: 2,701 such
+// pairs, 170.7M of the month's 1,118.4M sales). The roll pairs them within a
+// UTC day (ExchangeFillKey, dayAcc.settleFills) and books both legs as
+// internal with MarkInternalFill; the buyer's sales tax stays external.
+//
+// Classify emits no zero-amount entry; production outputs are unaffected.
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -92,7 +105,8 @@ import (
 // (the next day's session.daily_balance), not its opening one. 3: customs
 // fines, the fixer debt events and self-paid station_revenue. 5: station
 // revenue pairs only on an equal amount within one second, within one day.
-const RulesVersion = 5
+// 6: treasury credit withdrawals, own-to-own exchange fills, no zero entries.
+const RulesVersion = 6
 
 // Accounts.
 const (
@@ -259,20 +273,14 @@ var rules = map[string]rule{
 		return gift(e, w, "sender", 1, BucketOtherIncome), nil
 	},
 	"faction.deposit": func(e Event, w World) ([]Entry, []Output) {
-		var entries []Entry
 		var outs []Output
-		if _, ok := e.Data["credits"]; ok {
-			c, fac := num(e, "credits"), e.Data["faction_id"]
-			entries = []Entry{
-				{Account: AccountWallet, Bucket: BucketTransfer, Counterparty: CounterpartyInternal, CounterpartyFaction: fac, Amount: -c},
-				{Account: AccountTreasury, Bucket: BucketTransfer, Counterparty: CounterpartyInternal,
-					CounterpartyFaction: w.Actors[e.PlayerID].FactionID, FactionID: fac, Amount: c},
-			}
-		}
 		if item := e.Data["item_id"]; item != "" {
 			outs = []Output{{Kind: KindDeposited, ItemID: item, Units: num(e, "quantity")}}
 		}
-		return entries, outs
+		return treasuryTransfer(e, w, -1), outs
+	},
+	"faction.withdraw": func(e Event, w World) ([]Entry, []Output) {
+		return treasuryTransfer(e, w, 1), nil
 	},
 	"mining.yield":                  produced(KindMined, "resource_id"),
 	"drone.deposited":               produced(KindDroneMined, "item_id"),
@@ -291,7 +299,7 @@ var rules = map[string]rule{
 func Classify(ev Event, w World) (entries []Entry, out []Output, recognised bool) {
 	if r, ok := rules[ev.Type]; ok {
 		entries, out = r(ev, w)
-		return entries, out, true
+		return slices.DeleteFunc(entries, func(en Entry) bool { return en.Amount == 0 }), out, true
 	}
 	for _, k := range moneyFields {
 		if s, ok := ev.Data[k]; ok {
@@ -314,6 +322,39 @@ func SalesTaxOrderKey(ev Event) (key string, ok bool) {
 	}
 	return ev.PlayerID + "|" + ev.At.UTC().Format(time.RFC3339) + "|" + ev.Data["base_id"] + "|" +
 		ev.Data["item_id"] + "|" + ev.Data["sales_tax"], true
+}
+
+// ExchangeFillKey returns the key on which the two fills of one trade between
+// two of our agents meet: the second, the item, the price and the quantity.
+// seller tells the role. ok is false for anything but a seller or buyer
+// exchange fill.
+func ExchangeFillKey(ev Event) (key string, seller, ok bool) {
+	if ev.Type != "trading.exchange_fill" {
+		return "", false, false
+	}
+	switch ev.Data["role"] {
+	case "seller":
+		seller = true
+	case "buyer":
+	default:
+		return "", false, false
+	}
+	return ev.At.UTC().Format(time.RFC3339) + "|" + ev.Data["item_id"] + "|" + ev.Data["price"] + "|" +
+		ev.Data["quantity"], seller, true
+}
+
+// MarkInternalFill turns the trade entry of a fill (sales or purchases) into
+// an internal row with the other agent's faction as counterparty faction, so
+// the statement eliminates it like any other internal row. The sales tax,
+// paid to the exchange, stays external.
+func MarkInternalFill(entries []Entry, cpFaction string) []Entry {
+	out := slices.Clone(entries)
+	for i, en := range out {
+		if en.Bucket == BucketSales || en.Bucket == BucketPurchases {
+			out[i].Counterparty, out[i].CounterpartyFaction = CounterpartyInternal, cpFaction
+		}
+	}
+	return out
 }
 
 // StationPayment reports whether ev is a station payment that a
@@ -395,6 +436,21 @@ func stationPayment(e Event, w World, bucket string, cost float64) []Entry {
 		{Account: AccountWallet, Bucket: bucket, Counterparty: CounterpartyInternal, CounterpartyFaction: owner, Amount: -cost},
 		{Account: AccountTreasury, Bucket: BucketStationIncome, Counterparty: CounterpartyInternal,
 			CounterpartyFaction: w.Actors[e.PlayerID].FactionID, FactionID: owner, Amount: cost},
+	}
+}
+
+// treasuryTransfer books the credits of a faction deposit (sign -1: wallet
+// to treasury) or withdrawal (sign +1: treasury to wallet). An event without
+// credits books nothing.
+func treasuryTransfer(e Event, w World, sign float64) []Entry {
+	if _, ok := e.Data["credits"]; !ok {
+		return nil
+	}
+	c, fac := sign*num(e, "credits"), e.Data["faction_id"]
+	return []Entry{
+		{Account: AccountWallet, Bucket: BucketTransfer, Counterparty: CounterpartyInternal, CounterpartyFaction: fac, Amount: c},
+		{Account: AccountTreasury, Bucket: BucketTransfer, Counterparty: CounterpartyInternal,
+			CounterpartyFaction: w.Actors[e.PlayerID].FactionID, FactionID: fac, Amount: -c},
 	}
 }
 

@@ -139,7 +139,7 @@ func TestRollPicksUpLateEvent(t *testing.T) {
 	mustRoll(t, a, s, rollOpts())
 	a.add(t, "p1", "trading.exchange_fill", "2026-12-26T10:00:00Z", sale("40"))
 	res := mustRoll(t, a, s, rollOpts())
-	if res.From != "2026-12-25" || res.To != "2026-12-27" {
+	if res.From != "2026-12-21" || res.To != "2026-12-27" {
 		t.Fatalf("result = %+v", res)
 	}
 	if _, sum := count(t, s, "ledger", ""); sum != 140 {
@@ -234,15 +234,15 @@ func TestRollCashIsNextDaysReading(t *testing.T) {
 		t.Errorf("%d cash rows for today, want none", n)
 	}
 
-	// An incremental roll (from 2026-12-25) keeps the closing of the day before its range.
-	a.add(t, "p1", "session.daily_balance", "2026-12-25T00:10:00Z", `{"balance":"7","date":"2026-12-25"}`)
+	// An incremental roll (from 2026-12-21) keeps the closing of the day before its range.
+	a.add(t, "p1", "session.daily_balance", "2026-12-21T00:10:00Z", `{"balance":"7","date":"2026-12-21"}`)
 	a.add(t, "p1", "session.daily_balance", "2026-12-26T00:10:00Z", `{"balance":"22021223","date":"2026-12-26"}`)
-	if err := s.ReplaceDay(context.Background(), "2026-12-24", DayData{Cash: map[string]float64{"p1": 9}}); err != nil {
+	if err := s.ReplaceDay(context.Background(), "2026-12-20", DayData{Cash: map[string]float64{"p1": 9}}); err != nil {
 		t.Fatal(err)
 	}
 	mustRoll(t, a, s, rollOpts())
-	if got := cash("2026-12-24"); got != 9 {
-		t.Errorf("closing 2026-12-24 = %v, want 9 (the day before the range is left alone)", got)
+	if got := cash("2026-12-20"); got != 9 {
+		t.Errorf("closing 2026-12-20 = %v, want 9 (the day before the range is left alone)", got)
 	}
 	if got := cash("2026-12-25"); got != 22021223 {
 		t.Errorf("closing 2026-12-25 = %v, want 22021223", got)
@@ -525,8 +525,211 @@ func TestRollStationRevenueIdempotent(t *testing.T) {
 	if err := s.SetState(context.Background(), State{LastDay: "2026-12-29", RulesVersion: RulesVersion}); err != nil {
 		t.Fatal(err)
 	}
-	mustRoll(t, a, s, RollOptions{FleetOf: rollOpts().FleetOf, Now: rollNow}) // from 2026-12-27: only the later day
+	// Once W52 is due to freeze the window is last day - 2: from 2026-12-27, the later day alone.
+	mustRoll(t, a, s, RollOptions{FleetOf: rollOpts().FleetOf, Now: time.Date(2026, 12, 31, 3, 0, 0, 0, time.UTC)})
 	if got := sums(); got != want {
 		t.Fatalf("after rolling the later day alone:\n got %s\nwant %s", got, want)
+	}
+}
+
+// ledgerDump lists every ledger row, sorted, for comparing two stores.
+func ledgerDump(t *testing.T, s *Store) string {
+	t.Helper()
+	rows, err := s.DB().Query(`SELECT day, player_id, account, bucket, counterparty, counterparty_faction, faction_id, amount, events
+FROM ledger ORDER BY day, player_id, account, bucket, counterparty, counterparty_faction, faction_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out string
+	for rows.Next() {
+		var day, pid, acc, bucket, cp, cpf, fac string
+		var amount float64
+		var events int
+		if err := rows.Scan(&day, &pid, &acc, &bucket, &cp, &cpf, &fac, &amount, &events); err != nil {
+			t.Fatal(err)
+		}
+		out += fmt.Sprintf("%s %s %s %s %s %s %s %v %d\n", day, pid, acc, bucket, cp, cpf, fac, amount, events)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// rollFixtureWeek adds events on 2026-12-21..27 that depend on event order
+// within a day: a repeated sales tax, station revenue pairing, own-agent fills
+// and events of different players in the same second.
+func rollFixtureWeek(t *testing.T, a *assetsFixture) {
+	t.Helper()
+	tax := `{"role":"buyer","base_id":"b","item_id":"iron_ore","price":"10","quantity":"10","total":"100","sales_tax":"7"}`
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-21T10:00:00Z", tax)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-21T10:00:00Z", tax)
+	a.add(t, "p2", "trading.exchange_fill", "2026-12-21T10:00:00Z", sale("30"))
+	mirrorAt(t, a, "2026-12-22T09:00:00Z", "100")
+	refuelAt(t, a, "2026-12-22T09:00:01Z", "100")
+	mirrorAt(t, a, "2026-12-23T09:00:00Z", "55")
+	a.add(t, "p2", "trading.exchange_fill", "2026-12-24T08:00:00Z",
+		`{"role":"seller","base_id":"b","item_id":"steel_plate","price":"20","quantity":"5","total":"100"}`)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-24T08:00:00Z",
+		`{"role":"buyer","base_id":"b","item_id":"steel_plate","price":"20","quantity":"5","total":"100","sales_tax":"2"}`)
+	for d := 21; d <= 27; d++ {
+		a.add(t, "p1", "mission.completed", fmt.Sprintf("2026-12-%dT12:00:00Z", d), fmt.Sprintf(`{"credits":"%d"}`, d))
+		a.add(t, "p2", "mission.completed", fmt.Sprintf("2026-12-%dT12:00:00Z", d), fmt.Sprintf(`{"credits":"%d"}`, 100+d))
+	}
+}
+
+// An incremental roll reads the log player by player; its ledger matches the
+// single ordered scan of a full roll.
+func TestRollIncrementalMatchesFullScan(t *testing.T) {
+	a := newAssets(t)
+	rollFixtureWeek(t, a)
+	full := newTestStore(t)
+	mustRoll(t, a, full, rollOpts())
+
+	inc := newTestStore(t)
+	if err := inc.SetState(context.Background(), State{LastDay: "2026-12-27", RulesVersion: RulesVersion}); err != nil {
+		t.Fatal(err)
+	}
+	res := mustRoll(t, a, inc, rollOpts())
+	if res.From != "2026-12-21" {
+		t.Fatalf("incremental roll from %s, want 2026-12-21", res.From)
+	}
+	if got, want := ledgerDump(t, inc), ledgerDump(t, full); got != want {
+		t.Fatalf("incremental ledger:\n%s\nfull ledger:\n%s", got, want)
+	}
+}
+
+// The trailing window reaches back to the Monday of the oldest week not yet
+// due to freeze, so an event logged days late lands before its week freezes.
+func TestRollTrailingWindowCoversUnfrozenWeek(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-10T10:00:00Z", sale("100"))
+	mustRoll(t, a, s, rollOpts())
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-21T10:00:00Z", sale("40")) // W52, due 12-30
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-20T10:00:00Z", sale("7"))  // W51, already due
+	res := mustRoll(t, a, s, rollOpts())
+	if res.From != "2026-12-21" || res.To != "2026-12-27" {
+		t.Fatalf("result = %+v, want 2026-12-21..27", res)
+	}
+	if _, sum := count(t, s, "ledger", ""); sum != 140 {
+		t.Fatalf("sum = %v, want 140", sum)
+	}
+	if got := trailingFrom("2026-12-27", time.Date(2026, 12, 30, 3, 0, 0, 0, time.UTC)); got != "2026-12-25" {
+		t.Fatalf("after W52 is due: from %s, want 2026-12-25 (last day - 2)", got)
+	}
+	if got := trailingFrom("2026-12-29", time.Date(2026, 12, 30, 3, 0, 0, 0, time.UTC)); got != "2026-12-27" {
+		t.Fatalf("from %s, want 2026-12-27", got)
+	}
+}
+
+// Rolling days 1-3 and then 2-4 leaves the totals of 1-3 as they were.
+func TestRollOverlappingRolls(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	for d := 21; d <= 24; d++ {
+		a.add(t, "p1", "trading.exchange_fill", fmt.Sprintf("2026-12-%dT10:00:00Z", d), sale(fmt.Sprint(d)))
+		a.add(t, "p2", "mission.completed", fmt.Sprintf("2026-12-%dT11:00:00Z", d), `{"credits":"1000"}`)
+	}
+	opt := rollOpts()
+	opt.Now = time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC) // rolls 21..23
+	mustRoll(t, a, s, opt)
+	_, first := count(t, s, "ledger", "")
+	if first != 21+22+23+3000 {
+		t.Fatalf("days 1-3 = %v", first)
+	}
+	opt.Now = time.Date(2026, 12, 25, 3, 0, 0, 0, time.UTC) // rolls 22..24 at least
+	mustRoll(t, a, s, opt)
+	if _, sum := count(t, s, "ledger", " WHERE day < '2026-12-24'"); sum != first {
+		t.Fatalf("days 1-3 after the overlapping roll = %v, want %v", sum, first)
+	}
+	if _, sum := count(t, s, "ledger", ""); sum != first+24+1000 {
+		t.Fatalf("total = %v, want %v", sum, first+24+1000)
+	}
+}
+
+func addFactionGAgent(t *testing.T, a *assetsFixture) {
+	t.Helper()
+	if _, err := a.db.Exec(`INSERT INTO agents(player_id, agent_id, username) VALUES('p3','trader-3','Trader Three');
+INSERT INTO agent_profile(player_id, username, faction_id) VALUES('p3','Trader Three','G');`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const (
+	ownSell = `{"role":"seller","base_id":"b","item_id":"steel_plate","price":"20","quantity":"5","total":"100","source":"spot"}`
+	ownBuy  = `{"role":"buyer","base_id":"b","item_id":"steel_plate","price":"20","quantity":"5","total":"100","sales_tax":"3","source":"spot"}`
+)
+
+// A sale from one of our agents to another (same second, item, price and
+// quantity, opposite roles) is internal on both legs.
+func TestRollOwnExchangeFillsPaired(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	addFactionGAgent(t, a)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-22T10:00:00Z", ownSell)
+	a.add(t, "p2", "trading.exchange_fill", "2026-12-22T10:00:00Z", ownBuy)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-23T10:00:00Z", ownSell) // to p3, faction G
+	a.add(t, "p3", "trading.exchange_fill", "2026-12-23T10:00:00Z", ownBuy)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-23T11:00:00Z", ownSell) // to an outsider: unpaired
+	mustRoll(t, a, s, rollOpts())
+
+	if n, sum := count(t, s, "ledger", " WHERE bucket='sales' AND counterparty='external'"); n != 1 || sum != 100 {
+		t.Fatalf("external sales = %d rows, %v; want the unpaired 100", n, sum)
+	}
+	if _, sum := count(t, s, "ledger", " WHERE bucket='sales' AND counterparty='internal' AND counterparty_faction='F'"); sum != 100 {
+		t.Fatalf("internal sales to F = %v", sum)
+	}
+	if _, sum := count(t, s, "ledger", " WHERE bucket='purchases' AND counterparty='internal' AND counterparty_faction='F' AND faction_id='G'"); sum != -100 {
+		t.Fatalf("p3's internal purchase = %v", sum)
+	}
+	if _, sum := count(t, s, "ledger", " WHERE bucket='tax_sales' AND counterparty='external'"); sum != -6 {
+		t.Fatalf("sales tax = %v, want -6 (paid to the exchange)", sum)
+	}
+
+	ctx := context.Background()
+	g, err := Build(ctx, s, Config{}, scAll, wkFrom, wkTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.TotalRevenue != 100 || g.GrossProfit != 100 {
+		t.Fatalf("global revenue %v gross %v; want the outside sale alone", g.TotalRevenue, g.GrossProfit)
+	}
+	if l, ok := line(g.Operating, keyGoodsBought); ok {
+		t.Fatalf("global goods bought = %+v, want none", l)
+	}
+	f, err := Build(ctx, s, Config{}, Scope{FactionID: "F"}, wkFrom, wkTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := line(f.Revenue, BucketSales); l.Amount != 100 {
+		t.Fatalf("F sales = %v, want the outside 100", l.Amount)
+	}
+	if f.InterFactionIncome != 100 {
+		t.Fatalf("F inter-faction income = %v, want 100 (sold to G)", f.InterFactionIncome)
+	}
+	gv, err := Build(ctx, s, Config{}, Scope{FactionID: "G"}, wkFrom, wkTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gv.InterFactionCosts != -100 {
+		t.Fatalf("G inter-faction costs = %v, want -100", gv.InterFactionCosts)
+	}
+
+	before := ledgerDump(t, s)
+	mustRoll(t, a, s, rollOpts())
+	if got := ledgerDump(t, s); got != before {
+		t.Fatalf("re-roll changed the ledger:\n%s\nwas\n%s", got, before)
+	}
+}
+
+// A fill with no opposite leg, or whose legs differ, stays external.
+func TestRollOwnExchangeFillsUnpaired(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-22T10:00:00Z", ownSell)
+	a.add(t, "p2", "trading.exchange_fill", "2026-12-22T10:00:01Z", ownBuy) // a second later
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-23T10:00:00Z", ownSell)
+	a.add(t, "p1", "trading.exchange_fill", "2026-12-23T10:00:00Z", ownBuy) // the same player
+	mustRoll(t, a, s, rollOpts())
+	if n, _ := count(t, s, "ledger", " WHERE counterparty='internal'"); n != 0 {
+		t.Fatalf("internal rows = %d, want 0", n)
 	}
 }

@@ -263,7 +263,7 @@ func TestClassifyUnknownMoneyEvent(t *testing.T) {
 
 func TestClassifyBadAmount(t *testing.T) {
 	e := ev(t, "trading.exchange_fill", `{"total":"abc","role":"seller"}`)
-	classifyCase(t, e, []Entry{ext(BucketSales, 0)}, nil, true)
+	classifyCase(t, e, nil, nil, true) // an unparseable amount is 0, and a zero entry is not emitted
 }
 
 func TestClassifyBadMaterials(t *testing.T) {
@@ -346,4 +346,44 @@ func TestClassifyStationRevenuePaidBySelf(t *testing.T) {
 		{Account: AccountWallet, Bucket: BucketFuel, Counterparty: CounterpartyInternal, CounterpartyFaction: tFactionF, Amount: -34},
 		{Account: AccountTreasury, Bucket: BucketStationIncome, Counterparty: CounterpartyInternal, CounterpartyFaction: tFactionG, FactionID: tFactionF, Amount: 34},
 	}, nil, true)
+}
+
+// faction.withdraw with credits mirrors the deposit with the signs reversed
+// (825388df 2026-12-04, one of the 13 credit withdrawals logged). Item
+// withdrawals carry no cash.
+func TestClassifyFactionWithdraw(t *testing.T) {
+	const fac = "10f7b3f724fc29a7981dfb1dfdbf02f5"
+	classifyCase(t, ev(t, "faction.withdraw", `{"base_id":"grand_exchange_station","credits":"5000","faction_id":"`+fac+`"}`),
+		[]Entry{
+			{Account: AccountWallet, Bucket: BucketTransfer, Counterparty: CounterpartyInternal, CounterpartyFaction: fac, Amount: 5000},
+			{Account: AccountTreasury, Bucket: BucketTransfer, Counterparty: CounterpartyInternal, CounterpartyFaction: tFactionG, FactionID: fac, Amount: -5000},
+		}, nil, true)
+	classifyCase(t, ev(t, "faction.withdraw",
+		`{"base_id":"c976fa7df53c87f9616165d7d411b41a","faction_id":"e727c0e918d994c72db2978fe5b18edc","item_id":"steel_plate","quantity":"200"}`),
+		nil, nil, true)
+}
+
+// Zero-amount entries are not emitted; production is.
+func TestClassifyDropsZeroEntries(t *testing.T) {
+	e := ev(t, "crafting.completed", `{"recipe_id":"purify_argon","refunded_credits":"0","runs":"7","storage":"station"}`)
+	got, out, rec := Classify(e, testWorld())
+	if !rec || len(got) != 0 || len(out) != 1 {
+		t.Fatalf("entries %+v, outputs %+v, recognised %v; want no entries and one output", got, out, rec)
+	}
+	got, _, _ = Classify(ev(t, "trading.exchange_fill", `{"role":"buyer","total":"100","sales_tax":"0"}`), testWorld())
+	if len(got) != 1 {
+		t.Fatalf("buyer fill entries = %+v, want the purchase alone", got)
+	}
+}
+
+func TestMarkInternalFill(t *testing.T) {
+	entries := []Entry{ext(BucketPurchases, -100), ext(BucketTaxSales, -7)}
+	got := MarkInternalFill(entries, tFactionF)
+	want := []Entry{
+		{Account: AccountWallet, Bucket: BucketPurchases, Counterparty: CounterpartyInternal, CounterpartyFaction: tFactionF, Amount: -100},
+		ext(BucketTaxSales, -7),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
 }

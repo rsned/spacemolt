@@ -1,10 +1,12 @@
 package pnl
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -13,8 +15,11 @@ import (
 const dayLayout = "2006-01-02"
 
 // trailingDays is how many days before the last rolled day are redone on an
-// incremental roll, so events logged late still land in the ledger.
+// incremental roll at least, so events logged late still land in the ledger.
 const trailingDays = 2
+
+// freezeLag is how long after a week ends it is frozen (FreezeDue).
+const freezeLag = 48 * time.Hour
 
 // fleetOther is the fleet of an agent missing from RollOptions.FleetOf.
 const fleetOther = "other"
@@ -96,17 +101,14 @@ WHERE player_id NOT IN (SELECT player_id FROM agents)`, func(r *sql.Rows) error 
 		return w, fmt.Errorf("load agent profiles: %w", err)
 	}
 
-	if err := queryEach(ctx, assets, "SELECT DISTINCT player_id FROM action_log_events", func(r *sql.Rows) error {
-		var pid string
-		if err := r.Scan(&pid); err != nil {
-			return err
-		}
+	players, err := eventPlayers(ctx, assets, "", "")
+	if err != nil {
+		return w, fmt.Errorf("load event players: %w", err)
+	}
+	for _, pid := range players {
 		if _, ok := w.Actors[pid]; !ok {
 			addActor(pid, "", "")
 		}
-		return nil
-	}); err != nil {
-		return w, fmt.Errorf("load event players: %w", err)
 	}
 
 	if err := queryEach(ctx, assets, `SELECT player_id, data_json FROM action_log_events
@@ -131,7 +133,7 @@ WHERE event_type IN ('faction.facility_built', 'faction.facility_upgraded') ORDE
 
 // Roll classifies the action log into the ledger, one UTC day at a time,
 // through yesterday. The first run (or a RulesVersion change) rolls from the
-// earliest event; later runs redo the last rolled day and the two before it.
+// earliest event; later runs redo the days from trailingFrom.
 func Roll(ctx context.Context, assets *sql.DB, st *Store, opt RollOptions) (RollResult, error) {
 	var res RollResult
 	if opt.Now.IsZero() {
@@ -151,11 +153,10 @@ func Roll(ctx context.Context, assets *sql.DB, st *Store, opt RollOptions) (Roll
 
 	from := "" // full range: start at the earliest event
 	if state.LastDay != "" && state.RulesVersion == RulesVersion {
-		last, err := time.Parse(dayLayout, state.LastDay)
-		if err != nil {
+		if _, err := time.Parse(dayLayout, state.LastDay); err != nil {
 			return res, fmt.Errorf("roll state last_day %q: %w", state.LastDay, err)
 		}
-		from = last.AddDate(0, 0, -trailingDays).Format(dayLayout)
+		from = trailingFrom(state.LastDay, opt.Now)
 	}
 
 	if from == "" || from <= to {
@@ -176,9 +177,122 @@ func Roll(ctx context.Context, assets *sql.DB, st *Store, opt RollOptions) (Roll
 	return res, nil
 }
 
-// rollRange reads every event from from ("" = the beginning) through to in one
-// query ordered by created_at, and replaces each day in the store as soon as
-// its last event has been read. Days without events are replaced with nothing.
+// trailingFrom is the first day an incremental roll redoes: lastDay less
+// trailingDays, or the Monday of the oldest week not yet due to freeze at now
+// if that is earlier, so an event logged up to about nine days late still
+// lands before its week is frozen.
+func trailingFrom(lastDay string, now time.Time) string {
+	last, err := time.Parse(dayLayout, lastDay)
+	if err != nil {
+		return lastDay
+	}
+	from := last.AddDate(0, 0, -trailingDays)
+	// A week is due at its Monday + 7 days + freezeLag; the oldest week not
+	// yet due starts the Monday after the week holding now - 7d - freezeLag.
+	if open := WeekStart(now.Add(-7*24*time.Hour - freezeLag)).AddDate(0, 0, 7); open.Before(from) {
+		from = open
+	}
+	return from.Format(dayLayout)
+}
+
+// rawEvent is one action-log row as read.
+type rawEvent struct {
+	pid, typ, createdAt, dataJSON string
+	id                            int64
+}
+
+// eachEvent calls fn for every event with created_at in [from, upper), in
+// (created_at, player_id, event_id) order. A full roll (from "") reads the
+// log in one ordered scan. An incremental roll reads each player's events in
+// the range through idx_action_log_events_player and merges them, so it never
+// scans the whole table.
+func eachEvent(ctx context.Context, assets *sql.DB, from, upper string, fn func(rawEvent) error) error {
+	if from == "" {
+		rows, err := assets.QueryContext(ctx, `SELECT player_id, event_type, created_at, data_json, event_id FROM action_log_events
+WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_id`, from, upper)
+		if err != nil {
+			return fmt.Errorf("read action log: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var e rawEvent
+			if err := rows.Scan(&e.pid, &e.typ, &e.createdAt, &e.dataJSON, &e.id); err != nil {
+				return err
+			}
+			if err := fn(e); err != nil {
+				return err
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read action log: %w", err)
+		}
+		return nil
+	}
+	players, err := eventPlayers(ctx, assets, from, upper)
+	if err != nil {
+		return fmt.Errorf("read action log players: %w", err)
+	}
+	var evs []rawEvent
+	for _, pid := range players {
+		if err := playerEvents(ctx, assets, pid, from, upper, func(e rawEvent) { evs = append(evs, e) }); err != nil {
+			return fmt.Errorf("read action log of %s: %w", pid, err)
+		}
+	}
+	slices.SortFunc(evs, func(a, b rawEvent) int {
+		return cmp.Or(cmp.Compare(a.createdAt, b.createdAt), cmp.Compare(a.pid, b.pid), cmp.Compare(a.id, b.id))
+	})
+	for _, e := range evs {
+		if err := fn(e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// playerEvents reads one player's events with created_at in [from, upper).
+func playerEvents(ctx context.Context, assets *sql.DB, pid, from, upper string, fn func(rawEvent)) error {
+	rows, err := assets.QueryContext(ctx, `SELECT player_id, event_type, created_at, data_json, event_id FROM action_log_events
+WHERE player_id = ? AND created_at >= ? AND created_at < ?`, pid, from, upper)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var e rawEvent
+		if err := rows.Scan(&e.pid, &e.typ, &e.createdAt, &e.dataJSON, &e.id); err != nil {
+			return err
+		}
+		fn(e)
+	}
+	return rows.Err()
+}
+
+// eventPlayers returns the players with events with created_at in
+// [from, upper) (every player with events when upper is ""). It hops from one
+// player to the next through idx_action_log_events_player and probes each
+// one's range there, so it reads one index entry per player, not the table.
+func eventPlayers(ctx context.Context, assets *sql.DB, from, upper string) ([]string, error) {
+	var out []string
+	err := queryEach(ctx, assets, `WITH RECURSIVE p(id) AS (
+  SELECT MIN(player_id) FROM action_log_events
+  UNION ALL
+  SELECT (SELECT MIN(player_id) FROM action_log_events WHERE player_id > p.id) FROM p WHERE p.id IS NOT NULL)
+SELECT id FROM p WHERE id IS NOT NULL AND (? = '' OR EXISTS (SELECT 1 FROM action_log_events e
+  WHERE e.player_id = p.id AND e.created_at >= ? AND e.created_at < ?))`, func(r *sql.Rows) error {
+		var pid string
+		if err := r.Scan(&pid); err != nil {
+			return err
+		}
+		out = append(out, pid)
+		return nil
+	}, upper, from, upper)
+	return out, err
+}
+
+// rollRange reads every event from from ("" = the beginning) through to in
+// (created_at, player_id, event_id) order (eachEvent), and replaces each day
+// in the store as soon as its last event has been read. Days without events
+// are replaced with nothing.
 func rollRange(ctx context.Context, assets *sql.DB, st *Store, w World, from, to string, res *RollResult) error {
 	end, err := time.Parse(dayLayout, to)
 	if err != nil {
@@ -189,12 +303,6 @@ func rollRange(ctx context.Context, assets *sql.DB, st *Store, w World, from, to
 	if err != nil {
 		return err
 	}
-	rows, err := assets.QueryContext(ctx, `SELECT player_id, event_type, created_at, data_json FROM action_log_events
-WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_id`, from, upper)
-	if err != nil {
-		return fmt.Errorf("read action log: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
 
 	var acc *dayAcc
 	newAcc := func(day string) *dayAcc {
@@ -221,20 +329,13 @@ WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_i
 			return err
 		}
 	}
-	for rows.Next() {
-		var pid, typ, createdAt, dataJSON string
-		if err := rows.Scan(&pid, &typ, &createdAt, &dataJSON); err != nil {
-			return err
-		}
-		at, err := parseEventTime(createdAt)
-		if err != nil {
-			continue // unparseable timestamp: the event cannot be placed on a day
-		}
+	if err := eachEvent(ctx, assets, from, upper, func(e rawEvent) error {
+		at, placed := eventTime(e.createdAt)
 		day := at.Format(dayLayout)
-		if day > to || (acc != nil && day < acc.day) {
-			continue
+		if !placed || day > to || (acc != nil && day < acc.day) {
+			return nil
 		}
-		data, err := decodeData(dataJSON)
+		data, err := decodeData(e.dataJSON)
 		if err != nil {
 			data = map[string]string{}
 		}
@@ -247,10 +348,10 @@ WHERE created_at >= ? AND created_at < ? ORDER BY created_at, player_id, event_i
 		if err := advance(day); err != nil {
 			return err
 		}
-		acc.add(Event{PlayerID: pid, Type: typ, At: at, Data: data}, res)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read action log: %w", err)
+		acc.add(Event{PlayerID: e.pid, Type: e.typ, At: at, Data: data}, res)
+		return nil
+	}); err != nil {
+		return err
 	}
 	if acc == nil {
 		return nil // full range with no events
@@ -314,6 +415,13 @@ WHERE event_type = 'session.daily_balance' AND created_at >= ? AND created_at < 
 	return out, first, nil
 }
 
+// eventTime parses an event's created_at; ok is false for an unparseable
+// timestamp, which cannot be placed on a day.
+func eventTime(s string) (at time.Time, ok bool) {
+	at, err := parseEventTime(s)
+	return at, err == nil
+}
+
 func parseEventTime(s string) (time.Time, error) {
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
@@ -342,6 +450,7 @@ type dayAcc struct {
 	taxSeen  map[string]bool        // SalesTaxOrderKey values already booked
 	costs    map[string][]*payment  // station payments by player, for pairing with mirrors
 	mirrors  []Event                // faction.station_revenue events, booked at flush unless paired
+	fills    []Event                // exchange fills in log order, booked at flush (settleFills)
 }
 
 // payment is a station payment that can absorb one faction.station_revenue
@@ -365,10 +474,48 @@ func (d *dayAcc) actor(pid string) Actor {
 }
 
 func (d *dayAcc) add(ev Event, res *RollResult) {
+	if _, _, ok := ExchangeFillKey(ev); ok {
+		d.fills = append(d.fills, ev)
+		return
+	}
 	if d.notePayment(ev) {
 		return
 	}
-	d.book(ev, res)
+	d.book(ev, "", res)
+}
+
+// settleFills pairs the day's exchange fills between two of our agents and
+// books every fill in log order. Within one ExchangeFillKey, each seller fill
+// in log order takes the first unused buyer fill of another player; both
+// players must be in the World. Paired legs book as internal
+// (MarkInternalFill) with the other agent's faction; an unpaired fill stays
+// external. Pairing never crosses midnight, so a day's rows depend on that
+// day alone.
+func (d *dayAcc) settleFills(res *RollResult) {
+	other := make([]string, len(d.fills)) // the other leg's player, by index
+	buyers := map[string][]int{}
+	for i, ev := range d.fills {
+		if key, seller, _ := ExchangeFillKey(ev); !seller {
+			buyers[key] = append(buyers[key], i)
+		}
+	}
+	for i, ev := range d.fills {
+		key, seller, _ := ExchangeFillKey(ev)
+		if _, ours := d.w.Actors[ev.PlayerID]; !seller || !ours {
+			continue
+		}
+		for _, j := range buyers[key] {
+			bp := d.fills[j].PlayerID
+			if _, ours := d.w.Actors[bp]; other[j] == "" && bp != ev.PlayerID && ours {
+				other[i], other[j] = bp, ev.PlayerID
+				break
+			}
+		}
+	}
+	for i, ev := range d.fills {
+		d.book(ev, other[i], res)
+	}
+	d.fills = nil
 }
 
 // notePayment records a station payment for pairing (it is still booked) or
@@ -400,7 +547,7 @@ func (d *dayAcc) settleMirrors(res *RollResult) {
 	}
 	for _, ev := range d.mirrors {
 		if !d.pair(ev) {
-			d.book(ev, res)
+			d.book(ev, "", res)
 		}
 	}
 	d.mirrors = nil
@@ -419,10 +566,15 @@ func (d *dayAcc) pair(ev Event) bool {
 	return false
 }
 
-func (d *dayAcc) book(ev Event, res *RollResult) {
+// book classifies ev into the day's rows. counterpart, when set, is the
+// player on the other side of an exchange fill between two of our agents.
+func (d *dayAcc) book(ev Event, counterpart string, res *RollResult) {
 	entries, outs, recognised := Classify(ev, d.w)
 	if !recognised {
 		res.Unclassified++
+	}
+	if counterpart != "" {
+		entries = MarkInternalFill(entries, d.actor(counterpart).FactionID)
 	}
 	dropTax := false
 	if key, ok := SalesTaxOrderKey(ev); ok {
@@ -468,9 +620,11 @@ func (d *dayAcc) book(ev Event, res *RollResult) {
 	}
 }
 
-// flush settles the held station_revenue records and replaces the day in
+// flush books the held exchange fills, settles the held station_revenue
+// records and replaces the day in
 // the store.
 func (d *dayAcc) flush(ctx context.Context, st *Store, res *RollResult) error {
+	d.settleFills(res)
 	d.settleMirrors(res)
 	data := DayData{Treasury: d.treasury, Cash: make(map[string]float64, len(d.cash))}
 	for _, r := range d.rows {
@@ -536,9 +690,9 @@ func decodeData(dataJSON string) (map[string]string, error) {
 	return out, nil
 }
 
-// queryEach runs q and calls fn for every row.
-func queryEach(ctx context.Context, db *sql.DB, q string, fn func(*sql.Rows) error) error {
-	rows, err := db.QueryContext(ctx, q)
+// queryEach runs q with args and calls fn for every row.
+func queryEach(ctx context.Context, db *sql.DB, q string, fn func(*sql.Rows) error, args ...any) error {
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return err
 	}
