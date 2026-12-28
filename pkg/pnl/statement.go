@@ -78,36 +78,40 @@ type MemoLine struct {
 
 // Statement is the profit-and-loss statement of one scope over [From, To).
 type Statement struct {
-	Scope              Scope            `json:"scope"`
-	WeekID             string           `json:"week_id"` // "" for a non-week range
-	From               string           `json:"from"`    // day
-	To                 string           `json:"to"`      // day, exclusive
-	Provisional        bool             `json:"provisional"`
-	Notes              []string         `json:"notes"`
-	Revenue            []Line           `json:"revenue"`
-	CostOfGoods        []Line           `json:"cost_of_goods"`
-	Operating          []Line           `json:"operating"`
-	Taxes              []Line           `json:"taxes"`
-	Capital            []Line           `json:"capital"`
-	Transfers          []Line           `json:"transfers"` // below net profit; faction views only
-	TotalRevenue       float64          `json:"total_revenue"`
-	GrossProfit        float64          `json:"gross_profit"`
-	TotalOperating     float64          `json:"total_operating"`
-	TotalTaxes         float64          `json:"total_taxes"`
-	NetProfit          float64          `json:"net_profit"`
-	TotalCapital       float64          `json:"total_capital"`
-	InterFactionIncome float64          `json:"inter_faction_income"` // faction views only
-	InterFactionCosts  float64          `json:"inter_faction_costs"`  // faction views only
-	OpeningCash        float64          `json:"opening_cash"`
-	ClosingCash        float64          `json:"closing_cash"`
-	CashChange         float64          `json:"cash_change"`
-	Unexplained        float64          `json:"unexplained"`
-	TreasuryCaptured   bool             `json:"treasury_captured"` // false: treasury left out of cash, note shown
-	Lines              []BusinessLine   `json:"lines"`             // fleets, then one "Shared costs" line
-	Production         []ProductionLine `json:"production"`
-	Memo               []MemoLine       `json:"memo"` // filled by Memo; nil here
-	MissingAgents      []string         `json:"missing_agents"`
-	Unclassified       int              `json:"unclassified"`
+	Scope              Scope    `json:"scope"`
+	WeekID             string   `json:"week_id"` // "" for a non-week range
+	From               string   `json:"from"`    // day
+	To                 string   `json:"to"`      // day, exclusive
+	Provisional        bool     `json:"provisional"`
+	Notes              []string `json:"notes"`
+	Revenue            []Line   `json:"revenue"`
+	CostOfGoods        []Line   `json:"cost_of_goods"`
+	Operating          []Line   `json:"operating"`
+	Taxes              []Line   `json:"taxes"`
+	Capital            []Line   `json:"capital"`
+	Transfers          []Line   `json:"transfers"` // below net profit; faction views only
+	TotalRevenue       float64  `json:"total_revenue"`
+	GrossProfit        float64  `json:"gross_profit"`
+	TotalOperating     float64  `json:"total_operating"`
+	TotalTaxes         float64  `json:"total_taxes"`
+	NetProfit          float64  `json:"net_profit"`
+	TotalCapital       float64  `json:"total_capital"`
+	InterFactionIncome float64  `json:"inter_faction_income"` // faction views only
+	InterFactionCosts  float64  `json:"inter_faction_costs"`  // faction views only
+	OpeningCash        float64  `json:"opening_cash"`
+	ClosingCash        float64  `json:"closing_cash"`
+	CashChange         float64  `json:"cash_change"`
+	// TreasuryTiming is the logged treasury events in each captured faction's
+	// reading window (R0.At, R1.At] less its treasury rows dated [From, To):
+	// NetProfit + TotalCapital + transfers + TreasuryTiming + Unexplained = CashChange.
+	TreasuryTiming   float64          `json:"treasury_timing"`
+	Unexplained      float64          `json:"unexplained"`
+	TreasuryCaptured bool             `json:"treasury_captured"` // false: treasury left out of cash, note shown
+	Lines            []BusinessLine   `json:"lines"`             // fleets, then one "Shared costs" line
+	Production       []ProductionLine `json:"production"`
+	Memo             []MemoLine       `json:"memo"` // filled by Memo; nil here
+	MissingAgents    []string         `json:"missing_agents"`
+	Unclassified     int              `json:"unclassified"`
 }
 
 // RunRate is one day's recurring figures, or an average of days.
@@ -261,7 +265,9 @@ type player struct {
 
 func (sc Scope) hasFaction(f string) bool { return sc.All || f == sc.FactionID }
 
-func (sc Scope) hasPlayer(p *player) bool { return sc.All || (p.factionKnown && p.faction == sc.FactionID) }
+func (sc Scope) hasPlayer(p *player) bool {
+	return sc.All || (p.factionKnown && p.faction == sc.FactionID)
+}
 
 // Build folds the ledger rows of [from, to) into the statement of sc.
 // Provisional and Memo are left for the caller.
@@ -287,9 +293,19 @@ func Build(ctx context.Context, st *Store, cfg Config, sc Scope, from, to time.T
 	}
 
 	f := newFolder(cfg, sc)
+	// Cash reconciliation inputs, taken before any elimination: the scope's
+	// wallet rows, and its treasury rows by faction.
+	var walletRows float64
+	treasuryRows := map[string]float64{}
 	for _, r := range rows {
-		if sc.hasFaction(r.FactionID) {
-			f.add(r)
+		if !sc.hasFaction(r.FactionID) {
+			continue
+		}
+		f.add(r)
+		if r.Account == AccountTreasury {
+			treasuryRows[r.FactionID] += r.Amount
+		} else {
+			walletRows += r.Amount
 		}
 	}
 
@@ -322,14 +338,23 @@ func Build(ctx context.Context, st *Store, cfg Config, sc Scope, from, to time.T
 			s.ClosingCash += closing[pid]
 		}
 	}
-	explained := f.walletFlows
+	// Captured: cash includes the treasuries from R0 to R1, and TreasuryTiming
+	// moves the treasury rows from days [from, to) to the reading window
+	// (R0.At, R1.At]. Uncaptured: cash is the wallets alone, explained by every
+	// wallet row of the scope, eliminated ones included (the wallet leg of a
+	// deposit or own-station payment whose treasury leg is out of cash).
+	explained := walletRows
 	if tr.captured {
 		for fac, b := range tr.balances {
 			s.OpeningCash += b.opening
 			s.ClosingCash += b.closing
-			explained += f.treasuryFlows[fac]
+			s.TreasuryTiming += b.logged - treasuryRows[fac]
 		}
-		explained += tr.residual
+		var transfers float64
+		for _, l := range s.Transfers {
+			transfers += l.Amount
+		}
+		explained = s.NetProfit + s.TotalCapital + transfers + s.TreasuryTiming
 	}
 	s.CashChange = s.ClosingCash - s.OpeningCash
 	s.Unexplained = s.CashChange - explained
@@ -351,17 +376,15 @@ func Build(ctx context.Context, st *Store, cfg Config, sc Scope, from, to time.T
 
 // folder accumulates the rows of one scope.
 type folder struct {
-	cfg           Config
-	sc            Scope
-	lines         map[section]map[string]*Line
-	fleets        map[string]*BusinessLine
-	fleetAgents   map[string]map[string]bool
-	shared        BusinessLine
-	interIncome   float64
-	interCosts    float64
-	walletFlows   float64            // kept non-treasury rows, for the cash reconciliation
-	treasuryFlows map[string]float64 // kept treasury rows by faction
-	unclassified  int
+	cfg          Config
+	sc           Scope
+	lines        map[section]map[string]*Line
+	fleets       map[string]*BusinessLine
+	fleetAgents  map[string]map[string]bool
+	shared       BusinessLine
+	interIncome  float64
+	interCosts   float64
+	unclassified int
 }
 
 func newFolder(cfg Config, sc Scope) *folder {
@@ -372,8 +395,8 @@ func newFolder(cfg Config, sc Scope) *folder {
 		cfg.CostCenters = defaultCostCenters
 	}
 	return &folder{cfg: cfg, sc: sc, lines: map[section]map[string]*Line{}, fleets: map[string]*BusinessLine{},
-		fleetAgents: map[string]map[string]bool{}, treasuryFlows: map[string]float64{},
-		shared: BusinessLine{Label: labelSharedCosts}}
+		fleetAgents: map[string]map[string]bool{},
+		shared:      BusinessLine{Label: labelSharedCosts}}
 }
 
 // place returns the section and line key of a row in the folder's scope;
@@ -447,11 +470,6 @@ func (f *folder) add(r Row) {
 		f.interIncome += r.Amount
 	case keyInterFactionCosts:
 		f.interCosts += r.Amount
-	}
-	if r.Account == AccountTreasury {
-		f.treasuryFlows[r.FactionID] += r.Amount
-	} else {
-		f.walletFlows += r.Amount
 	}
 	if sec == secCapital || sec == secTransfers {
 		return
@@ -655,7 +673,13 @@ func cashAsOf(ctx context.Context, st *Store, day string) (map[string]float64, e
 	return out, nil
 }
 
-type treasuryBalance struct{ opening, closing float64 }
+// treasuryBalance is one captured faction's treasury over the statement:
+// the opening reading R0 (latest at or before from), the closing reading R1
+// (latest before to), and the logged treasury events in (R0.At, R1.At].
+type treasuryBalance struct {
+	opening, closing float64
+	logged           float64
+}
 
 // treasuryView is the treasury side of one statement.
 type treasuryView struct {
@@ -665,9 +689,11 @@ type treasuryView struct {
 }
 
 // treasury computes the readings-based figures for every faction in sc that
-// has a reading. The residual of a pair of consecutive readings whose later
-// one falls in [from, to) is the balance change less the logged treasury
-// events in (earlier, later].
+// has a reading. A faction is captured when it has a reading at or before
+// from and one in [from, to). Its residual is the sum, over consecutive
+// readings whose later one lies in (R0.At, R1.At], of the balance change less
+// the treasury events in (earlier, later]; that sum telescopes to
+// R1 - R0 - (events in (R0.At, R1.At]). A reading exactly at from is R0 only.
 func treasury(ctx context.Context, st *Store, sc Scope, from, to time.Time) (treasuryView, error) {
 	tv := treasuryView{captured: true, balances: map[string]treasuryBalance{}}
 	if !sc.All && sc.FactionID == "" {
@@ -695,76 +721,59 @@ func treasury(ctx context.Context, st *Store, sc Scope, from, to time.Time) (tre
 		return tv, fmt.Errorf("read treasury readings: %w", err)
 	}
 
-	type pair struct{ earlier, later Reading }
-	var pairs []pair
+	type window struct{ r0, r1 Reading }
+	windows := map[string]window{}
 	lower := to
 	for fac, rs := range readings {
-		var b treasuryBalance
+		var w window
 		var before, in bool
-		for i, r := range rs {
+		for _, r := range rs {
 			if !r.At.After(from) {
-				before, b.opening = true, r.Balance
+				before, w.r0 = true, r
 			}
 			if r.At.Before(to) {
-				b.closing = r.Balance
-				if !r.At.Before(from) {
-					in = true
-					if i > 0 {
-						pairs = append(pairs, pair{rs[i-1], r})
-						lower = minTime(lower, rs[i-1].At)
-					}
-				}
+				w.r1 = r
+				in = in || !r.At.Before(from)
 			}
 		}
 		if !before || !in {
-			tv.captured = false
+			tv.captured, tv.balances = false, nil
+			return tv, nil
 		}
-		tv.balances[fac] = b
+		windows[fac] = w
+		if w.r0.At.Before(lower) {
+			lower = w.r0.At
+		}
 	}
-	if !tv.captured {
-		tv.balances = nil
-		return tv, nil
-	}
-	if len(pairs) == 0 {
+	if len(windows) == 0 {
 		return tv, nil
 	}
 
-	var events []TreasuryEvent
+	logged := map[string]float64{}
 	err = queryArgs(ctx, st, "SELECT faction_id, at, amount FROM treasury_events WHERE at > ? AND at < ?",
 		func(r *sql.Rows) error {
-			var e TreasuryEvent
-			var when string
-			if serr := r.Scan(&e.FactionID, &when, &e.Amount); serr != nil {
+			var fac, when string
+			var amount float64
+			if serr := r.Scan(&fac, &when, &amount); serr != nil {
 				return serr
 			}
 			t, perr := time.Parse(time.RFC3339, when)
 			if perr != nil {
-				return fmt.Errorf("treasury event %s %q: %w", e.FactionID, when, perr)
+				return fmt.Errorf("treasury event %s %q: %w", fac, when, perr)
 			}
-			e.At = t
-			events = append(events, e)
+			if w, ok := windows[fac]; ok && t.After(w.r0.At) && !t.After(w.r1.At) {
+				logged[fac] += amount
+			}
 			return nil
 		}, fmtTime(lower), fmtTime(to))
 	if err != nil {
 		return tv, fmt.Errorf("read treasury events: %w", err)
 	}
-	for _, p := range pairs {
-		logged := 0.0
-		for _, e := range events {
-			if e.FactionID == p.later.FactionID && e.At.After(p.earlier.At) && !e.At.After(p.later.At) {
-				logged += e.Amount
-			}
-		}
-		tv.residual += p.later.Balance - p.earlier.Balance - logged
+	for fac, w := range windows {
+		tv.balances[fac] = treasuryBalance{opening: w.r0.Balance, closing: w.r1.Balance, logged: logged[fac]}
+		tv.residual += w.r1.Balance - w.r0.Balance - logged[fac]
 	}
 	return tv, nil
-}
-
-func minTime(a, b time.Time) time.Time {
-	if b.Before(a) {
-		return b
-	}
-	return a
 }
 
 // loadProduction sums the scope's production by kind and item, sorted by kind
@@ -796,7 +805,7 @@ WHERE day >= ? AND day < ? AND (? OR faction_id = ?) GROUP BY kind, item_id`, fu
 }
 
 // RunRates returns the recurring figures of lastDay and the average of the
-// seven days ending on it. Recurring is the statement's revenue against its
+// seven days ending on it. Recurring is the statement's external revenue against its
 // cost of goods, operating costs and taxes, after the scope's eliminations;
 // capital and transfers are left out.
 func RunRates(ctx context.Context, st *Store, sc Scope, lastDay time.Time) (day, avg7 RunRate, err error) {
@@ -819,6 +828,9 @@ func runRate(s Statement, days int) RunRate {
 	var r RunRate
 	var incomeEvents, costEvents int
 	for _, l := range s.Revenue {
+		if l.Key == keyInterFactionIncome {
+			continue // income is external revenue only
+		}
 		r.Income += l.Amount
 		incomeEvents += l.Events
 	}

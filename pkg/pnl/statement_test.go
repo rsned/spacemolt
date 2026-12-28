@@ -165,6 +165,10 @@ func netTransfers(s Statement) float64 {
 	return n
 }
 
+func reconciles(s Statement) bool {
+	return near(s.NetProfit+s.TotalCapital+netTransfers(s)+s.TreasuryTiming+s.Unexplained, s.CashChange)
+}
+
 func TestWeekHelpers(t *testing.T) {
 	if got := WeekStart(time.Date(2026, 12, 27, 15, 4, 0, 0, time.UTC)); !got.Equal(tDay("2026-12-21")) {
 		t.Errorf("WeekStart(Sun 27th) = %v", got)
@@ -224,9 +228,9 @@ func TestBuildReconciles(t *testing.T) {
 	st := fixture().store(t)
 	for _, sc := range []Scope{scAll, scA, scB, scNone} {
 		s := build(t, st, sc)
-		if !near(s.NetProfit+s.TotalCapital+netTransfers(s)+s.Unexplained, s.CashChange) {
-			t.Errorf("%+v: net %v capital %v transfers %v unexplained %v != change %v",
-				sc, s.NetProfit, s.TotalCapital, netTransfers(s), s.Unexplained, s.CashChange)
+		if !reconciles(s) {
+			t.Errorf("%+v: net %v capital %v transfers %v timing %v unexplained %v != change %v",
+				sc, s.NetProfit, s.TotalCapital, netTransfers(s), s.TreasuryTiming, s.Unexplained, s.CashChange)
 		}
 		if !near(s.Unexplained, 0) {
 			t.Errorf("%+v: unexplained %v, want 0", sc, s.Unexplained)
@@ -535,5 +539,102 @@ func TestFactions(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"", "A", "B", "C"}) {
 		t.Errorf("factions %q", got)
+	}
+}
+
+// While the treasury is uncaptured, the wallet legs of a deposit and of a toll
+// at our own station still move wallet cash; they must not land in Unexplained.
+func TestBuildUncapturedTreasuryEliminatedLegs(t *testing.T) {
+	f := newFx()
+	const d = "2026-12-23"
+	f.reading("A", "2026-12-24T00:00:00Z", 5000) // one reading only: not captured
+	f.row(d, "a1", "A", "haul", AccountWallet, BucketTransfer, CounterpartyInternal, "A", -300)
+	f.row(d, "a1", "A", "haul", AccountTreasury, BucketTransfer, CounterpartyInternal, "A", 300)
+	f.tev("A", d+"T10:00:00Z", 300)
+	f.row(d, "a1", "A", "haul", AccountWallet, BucketServiceFees, CounterpartyInternal, "A", -50)
+	f.row(d, "a1", "A", "haul", AccountTreasury, BucketStationIncome, CounterpartyInternal, "A", 50)
+	f.tev("A", d+"T11:00:00Z", 50)
+	f.cash("2026-12-20", "a1", 1000)
+	f.cash("2026-12-27", "a1", 650)
+	st := f.store(t)
+	for _, sc := range []Scope{scAll, scA} {
+		s := build(t, st, sc)
+		if s.TreasuryCaptured || !near(s.CashChange, -350) || !near(s.Unexplained, 0) || s.TreasuryTiming != 0 {
+			t.Errorf("%+v: captured %v change %v unexplained %v timing %v",
+				sc, s.TreasuryCaptured, s.CashChange, s.Unexplained, s.TreasuryTiming)
+		}
+		if !near(s.NetProfit, 0) {
+			t.Errorf("%+v: net %v, want 0 (both legs eliminated)", sc, s.NetProfit)
+		}
+	}
+}
+
+// A treasury event between the closing reading and the end of the week is
+// cash of the next week; TreasuryTiming carries it across the boundary.
+func TestBuildTreasuryTiming(t *testing.T) {
+	f := newFx()
+	f.reading("A", "2026-12-20T12:00:00Z", 20_000_000)
+	f.reading("A", "2026-12-27T12:00:00Z", 20_000_000)
+	f.reading("A", "2027-01-01T00:00:00Z", 10_000_000)
+	f.row("2026-12-27", "a1", "A", "haul", AccountTreasury, BucketCapexFacilities, CounterpartyExternal, "", -10_000_000)
+	f.tev("A", "2026-12-27T18:00:00Z", -10_000_000)
+	st := f.store(t)
+
+	for _, sc := range []Scope{scAll, scA} {
+		s := build(t, st, sc)
+		if !s.TreasuryCaptured || !near(s.TreasuryTiming, 10_000_000) || !near(s.Unexplained, 0) || !reconciles(s) {
+			t.Errorf("week 52 %+v: timing %v unexplained %v", sc, s.TreasuryTiming, s.Unexplained)
+		}
+		if l, _ := line(s.Capital, BucketCapexFacilities); !near(l.Amount, -10_000_000) {
+			t.Errorf("week 52 capital %+v", s.Capital)
+		}
+		if l, _ := line(s.Operating, keyTreasuryResidual); !near(l.Amount, 0) {
+			t.Errorf("week 52 residual %v", l.Amount)
+		}
+	}
+
+	next, err := Build(context.Background(), st, Config{}, scAll, tDay("2026-12-28"), tDay("2027-01-04"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !next.TreasuryCaptured || !near(next.TreasuryTiming, -10_000_000) || !near(next.Unexplained, 0) || !reconciles(next) {
+		t.Errorf("week 53: captured %v timing %v unexplained %v", next.TreasuryCaptured, next.TreasuryTiming, next.Unexplained)
+	}
+	if !near(next.CashChange, -10_000_000) || next.TotalCapital != 0 {
+		t.Errorf("week 53: change %v capital %v", next.CashChange, next.TotalCapital)
+	}
+	if l, _ := line(next.Operating, keyTreasuryResidual); !near(l.Amount, 0) {
+		t.Errorf("week 53 residual %v", l.Amount)
+	}
+}
+
+// A reading exactly at from opens the week; the drain before it belongs to
+// the previous week.
+func TestBuildTreasuryReadingAtFrom(t *testing.T) {
+	f := newFx()
+	f.reading("A", "2026-12-14T00:00:00Z", 1000)
+	f.reading("A", "2026-12-21T00:00:00Z", 800)
+	f.reading("A", "2026-12-25T00:00:00Z", 790)
+	s := build(t, f.store(t), scAll)
+	if !s.TreasuryCaptured || !near(s.OpeningCash, 800) || !near(s.ClosingCash, 790) {
+		t.Errorf("captured %v cash %v -> %v", s.TreasuryCaptured, s.OpeningCash, s.ClosingCash)
+	}
+	if l, _ := line(s.Operating, keyTreasuryResidual); !near(l.Amount, -10) {
+		t.Errorf("residual %v, want -10 (not -210)", l.Amount)
+	}
+	if !near(s.Unexplained, 0) || !reconciles(s) {
+		t.Errorf("unexplained %v", s.Unexplained)
+	}
+}
+
+func TestRunRatesExcludeInterFactionIncome(t *testing.T) {
+	st := fixture().store(t)
+	dy, _, err := RunRates(context.Background(), st, scB, tDay("2026-12-22"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// B's revenue that day: missions 500 plus 234 inter-faction income from a1.
+	if !near(dy.Income, 500) || dy.IncomeEvents != 1 {
+		t.Errorf("B income %v (%d events), want 500 external only", dy.Income, dy.IncomeEvents)
 	}
 }
