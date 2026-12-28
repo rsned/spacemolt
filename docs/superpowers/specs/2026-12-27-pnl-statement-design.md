@@ -1,6 +1,6 @@
 # P&L statement page — design
 
-Date: 2026-12-27. Status: awaiting operator approval.
+Date: 2026-12-27. Status: approved by the operator 2026-12-28.
 
 ## Intent
 
@@ -69,8 +69,8 @@ for them either.
   | `trading.passenger_fare`, `trading.passenger_reserve_bonus` | `credits` | |
   | `mission.completed` | `credits` | `type` names the mission kind |
   | `shipping.payout` | `credits`, `reserve_bonus` | |
-  | `faction.station_revenue` | `amount` | `reason`: refuel, gate toll, repair…; `payer_id` |
-  | `credits.service_fee` | `amount` | `reason`; the payer's side of station revenue |
+  | `faction.station_revenue` | `amount` | mirror of the payer's own cost at a player station; never booked (see Eliminations) |
+  | `credits.service_fee` | `amount` | `reason`: gate toll, repair; `base_id` |
   | `ship.refuel` | `total_cost`, `tax_amount`, `market_cost` | fuel tax split out |
   | `ship.repair` | cost field (verify) | |
   | `other.rent_paid` | `cost` | |
@@ -166,16 +166,24 @@ has a unit test built from a real payload.
 
 ### Eliminations
 
-Every `faction.station_revenue` row is written to the payer's own log (all
-130k rows have `player_id == payer_id`), so the log only ever shows our own
-agents paying our own stations: in the week of 21 Dec, 1.29M of refuel revenue
-and all 201k of gate tolls. What outsiders pay our stations reaches the
-treasury with no event we capture. The global statement nets internal flows to zero on
-both sides: a `faction.station_revenue` row whose `payer_id` is one of our
-players is `internal`, and so is the paying agent's matching
-`credits.service_fee` or the station part of its `ship.refuel`. Credit gifts
-between our agents and treasury deposits are transfers and never reach the
-statement. Gifts to or from outsiders count as other income or other cost.
+Corrected 2026-12-28 while planning. A `faction.station_revenue` row is
+written to the payer's own log whenever one of our agents pays at any
+player-owned station or gate, ours or another player's. It mirrors a cost the
+same log already carries: `ship.refuel` for refuels (26-27 Dec: 249,981 on
+both sides) and `credits.service_fee` for tolls and repairs (week of 21 Dec:
+1,002 tolls, 200,300 on both sides). So `faction.station_revenue` is never
+booked; it would double count. The cost events are booked instead, and a
+payment is `internal` only when its `base_id` is one of our own stations
+(derived from the bases in our `faction.facility_built` events, with a config
+override). An internal payment also books the matching treasury income for the
+owning faction, so the two net to zero globally. Most of these payments go to
+other players' stations and are ordinary external costs. What outsiders pay
+our stations reaches the treasury with no event we capture.
+
+Credit gifts between our agents and treasury deposits are transfers and never
+reach the statement. Gifts to or from outsiders count as other income or other
+cost.
+
 ### Faction view
 
 The same statement restricted to one faction: ledger rows whose `faction_id`
@@ -285,7 +293,7 @@ shows the last rolled day and warns when it is more than 36 hours old.
 
 Unit tests per bucket rule from real payloads; a fixture ledger with a golden
 statement; a reconciliation test (statement net plus capital equals cash
-change plus Unexplained); an elimination test (internal refuel and toll net to
+change plus Unexplained); an elimination test (a refuel and a toll at our own station net to
 zero globally); a faction test (a toll paid by faction A's agent at faction
 B's station is a cost in A, income in B, absent globally, and the faction
 statements sum to the global one); a frozen-week test (second roll does not rewrite). `go build
