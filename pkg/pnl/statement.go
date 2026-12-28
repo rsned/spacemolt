@@ -105,8 +105,12 @@ type Statement struct {
 	// TreasuryTiming is the logged treasury events in each captured faction's
 	// reading window (R0.At, R1.At] less its treasury rows dated [From, To):
 	// NetProfit + TotalCapital + transfers + TreasuryTiming + Unexplained = CashChange.
-	TreasuryTiming   float64          `json:"treasury_timing"`
-	Unexplained      float64          `json:"unexplained"`
+	TreasuryTiming float64 `json:"treasury_timing"`
+	Unexplained    float64 `json:"unexplained"`
+	// WalletRowsNet is the sum of the scope's wallet-account rows before any
+	// elimination. When the treasury is not captured it is what explains cash:
+	// WalletRowsNet + Unexplained = CashChange.
+	WalletRowsNet    float64          `json:"wallet_rows_net"`
 	TreasuryCaptured bool             `json:"treasury_captured"` // false: treasury left out of cash, note shown
 	Lines            []BusinessLine   `json:"lines"`             // fleets, then one "Shared costs" line
 	Production       []ProductionLine `json:"production"`
@@ -344,6 +348,7 @@ func Build(ctx context.Context, st *Store, cfg Config, sc Scope, from, to time.T
 	// (R0.At, R1.At]. Uncaptured: cash is the wallets alone, explained by every
 	// wallet row of the scope, eliminated ones included (the wallet leg of a
 	// deposit or own-station payment whose treasury leg is out of cash).
+	s.WalletRowsNet = walletRows
 	explained := walletRows
 	if tr.captured {
 		for fac, b := range tr.balances {

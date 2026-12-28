@@ -33,8 +33,9 @@ type Frozen struct {
 
 // FreezeDue freezes every week W whose Monday is at or after the week of
 // State.FirstRun, that ended at least 48 hours before now, and that has no
-// <dir>/<W>.json yet. force, when not "", is a week id frozen regardless,
-// replacing its files. It returns the week ids written, oldest first. A nil
+// <dir>/<W>.json yet. force, when not "", is a week id frozen regardless of
+// the first run and of existing files, replacing them; it is refused before
+// the week has been over for 48 hours. It returns the week ids written, oldest first. A nil
 // market or kb leaves the memo's estimates out.
 func FreezeDue(ctx context.Context, st *Store, cfg Config, market, kb *sql.DB, dir string, now time.Time, force string) ([]string, error) {
 	var forced time.Time
@@ -42,6 +43,10 @@ func FreezeDue(ctx context.Context, st *Store, cfg Config, market, kb *sql.DB, d
 		var err error
 		if forced, err = ParseWeekID(force); err != nil {
 			return nil, err
+		}
+		if due := forced.AddDate(0, 0, 7).Add(freezeDelay); now.Before(due) {
+			return nil, fmt.Errorf("week %s cannot be frozen before %s (48h after it ends)",
+				force, due.UTC().Format(time.RFC3339))
 		}
 	}
 	state, err := st.State(ctx)

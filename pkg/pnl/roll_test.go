@@ -382,3 +382,67 @@ func TestRollStationRevenueMirrorDropped(t *testing.T) {
 		t.Fatalf("service fees = %v, want -200", sum)
 	}
 }
+
+func refuelAt(t *testing.T, a *assetsFixture, at, cost string) {
+	t.Helper()
+	a.add(t, "p2", "ship.refuel", at, `{"base_id":"ecd8eb6e6eecf2285445266f9d771d73","fuel":"78","tax_amount":"0","total_cost":"`+cost+`"}`)
+}
+
+func mirrorAt(t *testing.T, a *assetsFixture, at, amount string) {
+	t.Helper()
+	a.add(t, "p2", "faction.station_revenue", at,
+		`{"amount":"`+amount+`","base_id":"ecd8eb6e6eecf2285445266f9d771d73","payer_id":"p2","reason":"refuel"}`)
+}
+
+func fuelByDay(t *testing.T, s *Store) map[string]float64 {
+	t.Helper()
+	out := map[string]float64{}
+	rows, err := s.DB().Query("SELECT day, SUM(amount) FROM ledger WHERE bucket='fuel' GROUP BY day")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var day string
+		var sum float64
+		if err := rows.Scan(&day, &sum); err != nil {
+			t.Fatal(err)
+		}
+		out[day] = sum
+	}
+	return out
+}
+
+func TestRollStationRevenuePairsWithinOneSecond(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	mirrorAt(t, a, "2026-12-25T10:00:00Z", "1950")
+	refuelAt(t, a, "2026-12-25T10:00:01Z", "1950")
+	mirrorAt(t, a, "2026-12-25T11:00:00Z", "500") // 1s apart but a different amount: both book
+	refuelAt(t, a, "2026-12-25T11:00:01Z", "400")
+	mustRoll(t, a, s, rollOpts())
+	if got := fuelByDay(t, s); got["2026-12-25"] != -1950-500-400 {
+		t.Fatalf("fuel = %v, want -2850", got)
+	}
+}
+
+func TestRollStationRevenuePairsAcrossMidnight(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	mirrorAt(t, a, "2026-12-24T23:59:59Z", "1950")
+	refuelAt(t, a, "2026-12-25T00:00:00Z", "1950")
+	mustRoll(t, a, s, rollOpts())
+	got := fuelByDay(t, s)
+	if got["2026-12-24"] != 0 || got["2026-12-25"] != -1950 {
+		t.Fatalf("fuel by day = %v, want only -1950 on 2026-12-25", got)
+	}
+
+	// A refuel at the last second of the day before an incremental roll's
+	// range still pairs with a record in the range's first second.
+	a2, s2 := newAssets(t), newTestStore(t)
+	refuelAt(t, a2, "2026-12-24T23:59:59Z", "50")
+	mirrorAt(t, a2, "2026-12-25T00:00:00Z", "50")
+	mustRoll(t, a2, s2, rollOpts())
+	mustRoll(t, a2, s2, rollOpts()) // incremental: from 2026-12-25
+	if got := fuelByDay(t, s2); got["2026-12-24"] != -50 || got["2026-12-25"] != 0 {
+		t.Fatalf("fuel by day = %v, want -50 on 2026-12-24 only", got)
+	}
+}

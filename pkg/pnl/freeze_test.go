@@ -3,10 +3,13 @@ package pnl
 import (
 	"bytes"
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -173,6 +176,14 @@ func TestFreezeForce(t *testing.T) {
 	if _, err := FreezeDue(ctx, st, freezeCfg, nil, nil, dir, now, "2026-W99"); err == nil {
 		t.Error("force with a bad week id: want an error")
 	}
+	// W53 starts 2026-12-28; it may not be frozen before 2027-01-06 00:00.
+	if got, err := FreezeDue(ctx, st, freezeCfg, nil, nil, dir, tAt("2027-01-05T23:59:59Z"), "2026-W53"); err == nil ||
+		!strings.Contains(err.Error(), "48h") {
+		t.Errorf("force on a week not yet due: froze %v, err %v; want a 48h error", got, err)
+	}
+	if _, ok, _ := LoadFrozen(dir, "2026-W53"); ok {
+		t.Error("refused force still wrote the week")
+	}
 }
 
 func TestLoadFrozenRoundTrip(t *testing.T) {
@@ -252,5 +263,89 @@ func TestFreezeHTML(t *testing.T) {
 	}
 	if err := writeHTML(dir, "empty.html", "All factions", empty, wkTo); err != nil {
 		t.Fatalf("empty statement: %v", err)
+	}
+}
+
+var (
+	recRow  = regexp.MustCompile(`<tr class="rec"><td[^>]*>([^<]*)</td><td class="n">([^<]*)</td>`)
+	cashRow = regexp.MustCompile(`<tr class="total cash"><td>([^<]*)</td><td class="n">([^<]*)</td>`)
+)
+
+// printed parses a figure as money prints it: "1,234" or "(1,234)".
+func printed(t *testing.T, s string) float64 {
+	t.Helper()
+	neg := strings.HasPrefix(s, "(")
+	v, err := strconv.ParseFloat(strings.NewReplacer(",", "", "(", "", ")", "").Replace(s), 64)
+	if err != nil {
+		t.Fatalf("figure %q: %v", s, err)
+	}
+	if neg {
+		v = -v
+	}
+	return v
+}
+
+// checkCashAddsUp renders s and checks the printed reconciliation lines sum
+// to the printed change in cash, within rounding; it returns the line labels.
+func checkCashAddsUp(t *testing.T, s Statement) []string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := writeHTML(dir, "s.html", "test", s, wkTo); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "s.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labels []string
+	var sum float64
+	for _, m := range recRow.FindAllStringSubmatch(string(b), -1) {
+		labels = append(labels, m[1])
+		sum += printed(t, m[2])
+	}
+	c := cashRow.FindStringSubmatch(string(b))
+	if c == nil {
+		t.Fatal("no change-in-cash row")
+	}
+	if total := printed(t, c[2]); math.Abs(sum-total) > float64(len(labels)) {
+		t.Errorf("printed lines %v sum to %v, printed %q is %v", labels, sum, c[1], total)
+	}
+	return labels
+}
+
+func TestFreezeHTMLCashAddsUp(t *testing.T) {
+	ctx := context.Background()
+	// Captured: faction B has readings on both sides of the week.
+	st := fixture().store(t)
+	sB, err := Build(ctx, st, Config{}, scB, wkFrom, wkTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sB.TreasuryCaptured || sB.CashChange == 0 {
+		t.Fatalf("fixture B: captured %v, cash change %v", sB.TreasuryCaptured, sB.CashChange)
+	}
+	labels := checkCashAddsUp(t, sB)
+	if !slices.Equal(labels, []string{"Net profit", "Capital", "Transfers, net",
+		"Treasury timing (readings not at week boundaries)", "Unexplained, net"}) {
+		t.Errorf("captured lines %v", labels)
+	}
+
+	// Uncaptured: no readings, so the treasury rows are out of cash and the
+	// wallet rows explain it.
+	f := fixture()
+	f.readings = nil
+	sAll, err := Build(ctx, f.store(t), Config{}, scAll, wkFrom, wkTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sAll.TreasuryCaptured {
+		t.Fatal("fixture without readings: want uncaptured")
+	}
+	if math.Abs(sAll.WalletRowsNet+sAll.Unexplained-sAll.CashChange) > tol {
+		t.Errorf("wallet rows %v + unexplained %v != cash change %v", sAll.WalletRowsNet, sAll.Unexplained, sAll.CashChange)
+	}
+	labels = checkCashAddsUp(t, sAll)
+	if !slices.Equal(labels, []string{"Wallet activity, net (all logged wallet movements)", "Unexplained, net"}) {
+		t.Errorf("uncaptured lines %v", labels)
 	}
 }

@@ -618,10 +618,17 @@ it is unsupervised: nothing restarts it. It makes no game logins and **only read
 setsid nohup ./bin/pnl-roll --watch >> data/overmind/pnl-roll.log 2>&1 < /dev/null &
 ```
 
-It rolls once at start, then at 00:20 UTC each day, logging one line per run (days rolled, range,
+It rolls once at start, then at 03:00 UTC each day (after most of the daily balance readings
+that close the previous day have arrived), logging one line per run (days rolled, range,
 unclassified events, weeks frozen). The first run backfills the whole log (~1.5 min for 2.4M
-events). Weeks before the first run are never frozen; `./bin/pnl-roll --once --refreeze 2026-W52`
-rewrites one week's files on demand. SIGTERM stops it cleanly.
+events). Weeks before the first run are never frozen. To rewrite one week's files on demand
+(refused until that week has been over for 48 hours):
+
+```bash
+./bin/pnl-roll --once --refreeze 2026-W52
+```
+
+SIGTERM stops it cleanly.
 
 ---
 

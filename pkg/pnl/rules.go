@@ -77,8 +77,9 @@ package pnl
 // 2026-12-21..24 paid ~49k a day with residuals of about -49k, and from
 // 2026-12-25 00:27 the same payments come with a ship.refuel. Classify books
 // a self-paid station_revenue as a station payment (refuel -> fuel, repair ->
-// repairs, otherwise service_fees); the roll drops it when
-// StationPaymentKey finds a cost event in the same player-second.
+// repairs, otherwise service_fees); the roll drops it when a cost event of
+// the same player sits in the same second, or within one second with an
+// equal amount (StationPayment), across midnight too.
 
 import (
 	"encoding/json"
@@ -89,8 +90,9 @@ import (
 // RulesVersion changes whenever Classify's output for a stored event changes,
 // so the roll knows to rebuild. 2: cash rows hold the day's closing balance
 // (the next day's session.daily_balance), not its opening one. 3: customs
-// fines, the fixer debt events and self-paid station_revenue.
-const RulesVersion = 3
+// fines, the fixer debt events and self-paid station_revenue. 4: station
+// revenue also pairs within one second on an equal amount, across midnight.
+const RulesVersion = 4
 
 // Accounts.
 const (
@@ -314,19 +316,23 @@ func SalesTaxOrderKey(ev Event) (key string, ok bool) {
 		ev.Data["item_id"] + "|" + ev.Data["sales_tax"], true
 }
 
-// StationPaymentKey returns the player-second key shared by a station
-// payment and its faction.station_revenue record. mirror is true for the
-// station_revenue event, false for ship.refuel, credits.service_fee and
-// ship.repair; ok is false for any other event.
-func StationPaymentKey(ev Event) (key string, mirror, ok bool) {
+// StationPayment reports whether ev is a station payment that a
+// faction.station_revenue record can duplicate (ship.refuel,
+// credits.service_fee, ship.repair: mirror false) or that record itself
+// (mirror true), with the amount the two carry. ok is false for any other
+// event.
+func StationPayment(ev Event) (amount float64, mirror, ok bool) {
 	switch ev.Type {
 	case "faction.station_revenue":
-		mirror = true
-	case "ship.refuel", "credits.service_fee", "ship.repair":
-	default:
-		return "", false, false
+		return num(ev, "amount"), true, true
+	case "ship.refuel":
+		return num(ev, "total_cost"), false, true
+	case "credits.service_fee":
+		return num(ev, "amount"), false, true
+	case "ship.repair":
+		return num(ev, "cost"), false, true
 	}
-	return ev.PlayerID + "|" + ev.At.UTC().Format(time.RFC3339), mirror, true
+	return 0, false, false
 }
 
 // stationRevenue books the payer's own record of a player-station payment.

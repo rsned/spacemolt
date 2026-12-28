@@ -71,14 +71,17 @@ ul { margin: .3em 0; padding-left: 1.4em; }
 {{end}}{{end}}<tr><th colspan="2">Cash{{if not .S.TreasuryCaptured}} (wallets only: treasury not captured){{end}}</th></tr>
 <tr><td class="indent">Opening cash</td><td class="n">{{money .S.OpeningCash}}</td></tr>
 <tr><td class="indent">Closing cash</td><td class="n">{{money .S.ClosingCash}}</td></tr>
-<tr class="total"><td>Cash change</td><td class="n">{{money .S.CashChange}}</td></tr>
-<tr><th colspan="2">Explained by</th></tr>
-<tr><td class="indent">Net profit</td><td class="n">{{money .S.NetProfit}}</td></tr>
-<tr><td class="indent">Capital</td><td class="n">{{money .S.TotalCapital}}</td></tr>
-<tr><td class="indent">Transfers, net</td><td class="n">{{money .Transfers}}</td></tr>
-<tr><td class="indent">Treasury timing (readings not at week boundaries)</td><td class="n">{{money .S.TreasuryTiming}}</td></tr>
-<tr><td class="indent">Unexplained, net</td><td class="n">{{money .S.Unexplained}}</td></tr>
-</table>
+<tr><th colspan="2">Change in cash, explained</th></tr>
+{{if .S.TreasuryCaptured}}<tr class="rec"><td class="indent">Net profit</td><td class="n">{{money .S.NetProfit}}</td></tr>
+<tr class="rec"><td class="indent">Capital</td><td class="n">{{money .S.TotalCapital}}</td></tr>
+<tr class="rec"><td class="indent">Transfers, net</td><td class="n">{{money .Transfers}}</td></tr>
+<tr class="rec"><td class="indent">Treasury timing (readings not at week boundaries)</td><td class="n">{{money .S.TreasuryTiming}}</td></tr>
+<tr class="rec"><td class="indent">Unexplained, net</td><td class="n">{{money .S.Unexplained}}</td></tr>
+<tr class="total cash"><td>Change in cash</td><td class="n">{{money .S.CashChange}}</td></tr>
+{{else}}<tr class="rec"><td class="indent">Wallet activity, net (all logged wallet movements)</td><td class="n">{{money .S.WalletRowsNet}}</td></tr>
+<tr class="rec"><td class="indent">Unexplained, net</td><td class="n">{{money .S.Unexplained}}</td></tr>
+<tr class="total cash"><td>Change in cash (wallets only)</td><td class="n">{{money .S.CashChange}}</td></tr>
+{{end}}</table>
 
 <h2>Production</h2>
 <table>

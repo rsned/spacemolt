@@ -6,7 +6,7 @@
 // opened read-only; it writes the pnl db and the statements directory.
 //
 //	pnl-roll --once                  roll and freeze, then exit
-//	pnl-roll --watch                 roll now, then every day at 00:20 UTC
+//	pnl-roll --watch                 roll now, then every day at 03:00 UTC
 //	pnl-roll --once --refreeze 2026-W52   rewrite one frozen week
 package main
 
@@ -31,9 +31,10 @@ import (
 	"github.com/rsned/spacemolt/pkg/pnl"
 )
 
-// rollAt is the time of day (UTC) of the daily roll: after midnight, so the
-// previous day is complete, with a margin for late writes.
-const rollAt = 20 * time.Minute
+// rollAt is the time of day (UTC) of the daily roll: late enough that the
+// previous day is complete and most session.daily_balance readings, which
+// close it and are logged over the first hours of the day, are in.
+const rollAt = 3 * time.Hour
 
 // fileConfig is the optional --config yaml.
 type fileConfig struct {
@@ -59,7 +60,7 @@ func main() {
 	flag.StringVar(&o.statements, "statements", "data/pnl/statements", "Directory for frozen weekly statements")
 	configPath := flag.String("config", "", "Optional yaml: trading_fleets, cost_centers, fleet_names, own_stations")
 	once := flag.Bool("once", false, "Roll and freeze once, then exit (the default)")
-	watch := flag.Bool("watch", false, "Roll now, then every day at 00:20 UTC until SIGINT/SIGTERM")
+	watch := flag.Bool("watch", false, "Roll now, then every day at 03:00 UTC until SIGINT/SIGTERM")
 	refreeze := flag.String("refreeze", "", "Week id (YYYY-Www) to freeze again, replacing its files")
 	flag.Parse()
 
@@ -115,7 +116,7 @@ func main() {
 	}
 }
 
-// nextRun returns the first 00:20 UTC strictly after now.
+// nextRun returns the first 03:00 UTC strictly after now.
 func nextRun(now time.Time) time.Time {
 	now = now.UTC()
 	next := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Add(rollAt)
