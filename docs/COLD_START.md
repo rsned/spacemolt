@@ -634,7 +634,7 @@ events). Weeks before the first run are never frozen. To rewrite one week's file
 (refused until that week has been over for 48 hours):
 
 ```bash
-./bin/pnl-roll --once --refreeze 2026-W52
+./bin/pnl-roll --once --config data/pnl.yaml --refreeze 2026-W52
 ```
 
 SIGTERM stops it cleanly.
