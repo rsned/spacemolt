@@ -615,7 +615,16 @@ it is unsupervised: nothing restarts it. It makes no game logins and **only read
 `market.db` and `spacemolt-knowledge.db` (all opened read-only), so it can start any time.
 
 ```bash
-setsid nohup ./bin/pnl-roll --watch >> data/overmind/pnl-roll.log 2>&1 < /dev/null &
+setsid nohup ./bin/pnl-roll --watch --config data/pnl.yaml >> data/overmind/pnl-roll.log 2>&1 < /dev/null &
+```
+
+The operator creates `data/pnl.yaml` at go-live. It names the stations that are ours but have no
+`faction.facility_built` event in the log (base id -> owning faction id), for example the far gate
+end in Luminous Frame (CRFT):
+
+```yaml
+own_stations:
+  fdcdd42bbe90263730f959a0c965f93d: e727c0e918d994c72db2978fe5b18edc
 ```
 
 It rolls once at start, then at 03:00 UTC each day (after most of the daily balance readings

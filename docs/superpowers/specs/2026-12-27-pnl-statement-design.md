@@ -69,7 +69,7 @@ for them either.
   | `trading.passenger_fare`, `trading.passenger_reserve_bonus` | `credits` | |
   | `mission.completed` | `credits` | `type` names the mission kind |
   | `shipping.payout` | `credits`, `reserve_bonus` | |
-  | `faction.station_revenue` | `amount` | mirror of the payer's own cost at a player station; never booked (see Eliminations) |
+  | `faction.station_revenue` | `amount` | logged on the payer's own log for a payment at a player station; dropped when it pairs with the cost event carrying the same money, booked as that cost otherwise (see Eliminations) |
   | `credits.service_fee` | `amount` | `reason`: gate toll, repair; `base_id` |
   | `ship.refuel` | `total_cost`, `tax_amount`, `market_cost` | fuel tax split out |
   | `ship.repair` | cost field (verify) | |
@@ -79,7 +79,10 @@ for them either.
   | `faction.facility_built`, `faction.facility_upgraded` | `cost` | capital spending; `materials` lists items used |
   | `ship.bought_listing`, `ship.commissioned` | `price` (verify for commissions) | capital spending |
   | `trading.gift_sent` / `gift_received` with `credits` | `credits` | transfer; see Eliminations |
-  | `session.daily_balance` | `balance` | one per agent per UTC day; cash position |
+  | `session.daily_balance` | `balance` | one per agent per UTC day, logged at 00:xx; the reading dated D is D-1's closing balance |
+  | `faction.withdraw` with `credits` | `credits` | treasury-to-wallet transfer (the deposit reversed) |
+  | `combat.customs_seizure` | `fine_assessed` | customs fine: other costs |
+  | `mission.fixer_cargo_advanced`, `_reclaimed`, `_settlement` | `amount` | fixer debt, not cash: no entry |
 
 - Production events: `mining.yield` (`quantity`, `resource_id`),
   `drone.deposited` (`quantity`, `item_id`), `crafting.completed` (`runs`,
@@ -131,19 +134,27 @@ A new SQLite file `data/pnl.db`, written only by the roll job.
   treasury-account events that fall between those two timestamps, never by
   assuming a midnight balance. History starts when the job first runs; it
   cannot be backfilled. (Author's call: no worker or schedule change.)
-- `cash(day, player_id, balance)`: the day's `session.daily_balance`.
+- `cash(day, player_id, balance)`: the day's closing balance. A
+  `session.daily_balance` dated D is logged at the start of D and reflects all
+  of D-1, so it is stored as D-1's closing.
 - `roll_state`: the last rolled day and the rules version.
 
 The roll is idempotent per day: re-rolling a day replaces its rows. It reads
-`assets.db` read-only. First run backfills from the earliest event. Every run
-re-rolls the trailing 3 days, because the hourly capture and parked or
-disconnected agents deliver events late. (Author's call.)
+`assets.db` read-only. First run backfills from the earliest event in one
+ordered scan. Every later run re-rolls from the earlier of the last rolled day
+less two and the Monday of the oldest week not yet due to freeze, so an event
+up to about nine days late still lands before its week is frozen (the hourly
+capture and parked or disconnected agents deliver events late). An
+incremental run reads each player's events through
+`idx_action_log_events_player` and merges them in Go, never scanning the
+whole table. (Author's call.)
 
 Which account pays (author's call, to be verified by the builder against an
 agent's daily balance before and after one such event): `faction.facility_built`
 and `faction.facility_upgraded` are treasury (the operator funds builds by
 moving credits to the treasury first); `faction.deposit` rows carrying
-`credits` are a wallet-to-treasury transfer; everything else an agent's log
+`credits` are a wallet-to-treasury transfer and `faction.withdraw` rows
+carrying `credits` the reverse; everything else an agent's log
 records is wallet unless that check shows otherwise, including
 `crafting.queued` escrow.
 
@@ -166,23 +177,42 @@ has a unit test built from a real payload.
 
 ### Eliminations
 
-Corrected 2026-12-28 while planning. A `faction.station_revenue` row is
-written to the payer's own log whenever one of our agents pays at any
-player-owned station or gate, ours or another player's. It mirrors a cost the
-same log already carries: `ship.refuel` for refuels (26-27 Dec: 249,981 on
-both sides) and `credits.service_fee` for tolls and repairs (week of 21 Dec:
-1,002 tolls, 200,300 on both sides). So `faction.station_revenue` is never
-booked; it would double count. The cost events are booked instead, and a
-payment is `internal` only when its `base_id` is one of our own stations
+Corrected 2026-12-28 during the build. A `faction.station_revenue` row is
+written to the payer's own log (`payer_id` equals the player in every event)
+whenever one of our agents pays at any player-owned station or gate, ours or
+another player's. Often the same log also carries the payment as a cost event:
+`ship.refuel` for refuels, `credits.service_fee` for tolls, `ship.repair` for
+repairs. Then the record is a duplicate. But many payments have no other
+record (W52: 7,524 refuel payments worth 713,579, confirmed against wallet
+balances). So the roll drops a `faction.station_revenue` record when a cost
+event of the same player with an equal amount lies within one second of it,
+on the same UTC day, and books the record as that cost otherwise (refuel to
+fuel, repair to repairs, anything else to service fees). A payment is
+`internal` only when its `base_id` is one of our own stations
 (derived from the bases in our `faction.facility_built` events, with a config
 override). An internal payment also books the matching treasury income for the
 owning faction, so the two net to zero globally. Most of these payments go to
 other players' stations and are ordinary external costs. What outsiders pay
 our stations reaches the treasury with no event we capture.
 
-Credit gifts between our agents and treasury deposits are transfers and never
-reach the statement. Gifts to or from outsiders count as other income or other
-cost.
+Credit gifts between our agents and treasury deposits and withdrawals are
+transfers and never reach the statement. Gifts to or from outsiders count as
+other income or other cost.
+
+An exchange fill names no counterparty. When two of our agents trade with each
+other, both fills land in the same second with the same item, price and
+quantity and opposite roles. The roll pairs them within one UTC day and books
+both legs as internal, with the other agent's faction as counterparty faction,
+so the global view drops both the sale and the purchase, a faction view drops
+trade inside the faction, and trade between two of our factions shows as the
+seller's inter-faction income and the buyer's inter-faction cost. The buyer's
+sales tax stays external. An unpaired fill stays external.
+
+Elimination assumes both legs of an internal movement were logged. When one
+was not (the_banker's log is not captured, so only the receiving side of its
+gifts exists), the eliminated rows of a scope do not net to zero. A captured
+view shows that remainder on its own line, "Internal transfers, other side not
+logged", instead of leaving it in Unexplained.
 
 ### Faction view
 
@@ -205,9 +235,16 @@ Faction membership is today's assignment applied to all history.
 ### Reconciliation
 
 Opening and closing cash are the sum of agent daily balances plus treasuries.
-`Unexplained, net` = change in cash − (net profit − capital spending). Until
-treasury history exists for a full week, the treasury side is reported as "not
-yet captured" instead of being folded into Unexplained. The treasury residual between two readings is the "Treasury, net of
+When the scope's treasuries are captured (each faction has a reading at or
+before the week's start and one inside it), change in cash = net profit +
+capital + transfers + "Treasury timing" (the logged treasury events between
+the actual readings less the treasury rows dated inside the week, since
+readings are not taken at week boundaries) + "Internal transfers, other side
+not logged" + `Unexplained, net`. Until treasury history exists for a full
+week, the treasury side is reported as "not yet captured", naming the faction
+tags that lack readings, instead of being folded into Unexplained; cash is then
+the wallets alone, explained by every logged wallet movement plus
+`Unexplained, net`. The treasury residual between two readings is the "Treasury, net of
 unlogged items" operating line, per faction.
 
 ### Statement and weeks
@@ -272,7 +309,8 @@ costs, as in the shared panel.
 ### Roll job
 
 `cmd/tools/pnl-roll`: `--once` rolls through yesterday; `--watch` stays
-resident and rolls shortly after each UTC midnight and once at start. It is
+resident and rolls at 03:00 UTC each day (after most of the readings that
+close the previous day have arrived) and once at start. It is
 added to `docs/COLD_START.md` beside the other unsupervised daemons. The page
 shows the last rolled day and warns when it is more than 36 hours old.
 
