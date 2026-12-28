@@ -19,11 +19,11 @@ var fuelRecipes = map[string]bool{
 
 // Memo estimates what in-house production saved in purchases over [from, to).
 // It is shown beside the statement and never enters a total. The fuel line is
-// priced at the current median station fuel price (station_fuel_prices keeps
-// only the latest price) and the materials line at the median close of the
-// sell-side candles on hand (market_ohlcv keeps 14 days). A nil market gives
-// units with no estimates.
-func Memo(ctx context.Context, st *Store, market *sql.DB, sc Scope, from, to time.Time) ([]MemoLine, error) {
+// priced at the current median station fuel price (market: station_fuel_prices
+// keeps only the latest price) and the materials line at the median best
+// supply price of the last 14 days (kb: market_supply_history). A nil database
+// leaves its line with units and no estimate.
+func Memo(ctx context.Context, st *Store, market, kb *sql.DB, sc Scope, from, to time.Time) ([]MemoLine, error) {
 	fuel := MemoLine{Label: "Fuel made in-house", Basis: "units only: no market data"}
 	mats := MemoLine{Label: "Build materials from own stock", Basis: "units only: no market data"}
 	perItem := map[string]float64{}
@@ -51,7 +51,9 @@ WHERE day >= ? AND day < ? AND (? OR faction_id = ?) AND kind IN (?, ?) GROUP BY
 		if err := priceFuel(ctx, market, &fuel); err != nil {
 			return nil, err
 		}
-		if err := priceMaterials(ctx, market, perItem, &mats); err != nil {
+	}
+	if kb != nil {
+		if err := priceMaterials(ctx, kb, perItem, &mats); err != nil {
 			return nil, err
 		}
 	}
@@ -73,7 +75,7 @@ func priceFuel(ctx context.Context, market *sql.DB, l *MemoLine) error {
 	return nil
 }
 
-func priceMaterials(ctx context.Context, market *sql.DB, perItem map[string]float64, l *MemoLine) error {
+func priceMaterials(ctx context.Context, kb *sql.DB, perItem map[string]float64, l *MemoLine) error {
 	if len(perItem) == 0 {
 		l.Basis = "units only: none built"
 		return nil
@@ -88,22 +90,22 @@ func priceMaterials(ctx context.Context, market *sql.DB, perItem map[string]floa
 	}
 	sort.Strings(items)
 	closes := map[string][]float64{}
-	rows, err := market.QueryContext(ctx, `SELECT item_id, close_price FROM market_ohlcv
-WHERE item_id IN (`+strings.Join(marks, ",")+`) AND side = 'sell'`, args...)
+	rows, err := kb.QueryContext(ctx, `SELECT item_id, best_price FROM market_supply_history
+WHERE item_id IN (`+strings.Join(marks, ",")+`) AND best_price > 0`, args...)
 	if err != nil {
-		return fmt.Errorf("read market candles: %w", err)
+		return fmt.Errorf("read supply prices: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var it string
 		var c float64
 		if err := rows.Scan(&it, &c); err != nil {
-			return fmt.Errorf("read market candles: %w", err)
+			return fmt.Errorf("read supply prices: %w", err)
 		}
 		closes[it] = append(closes[it], c)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read market candles: %w", err)
+		return fmt.Errorf("read supply prices: %w", err)
 	}
 	var total float64
 	priced, unpriced := 0, 0
@@ -116,11 +118,11 @@ WHERE item_id IN (`+strings.Join(marks, ",")+`) AND side = 'sell'`, args...)
 		total += perItem[it] * median(closes[it])
 	}
 	if priced == 0 {
-		l.Basis = fmt.Sprintf("units only: no candles (%d %s unpriced)", unpriced, plural(unpriced, "item"))
+		l.Basis = fmt.Sprintf("units only: no supply prices (%d %s unpriced)", unpriced, plural(unpriced, "item"))
 		return nil
 	}
 	l.Estimate = &total
-	l.Basis = fmt.Sprintf("median of the sell-side candles on hand (about 14 days), %d %s priced", priced, plural(priced, "item"))
+	l.Basis = fmt.Sprintf("median of supply prices over the last 14 days, %d %s priced", priced, plural(priced, "item"))
 	if unpriced > 0 {
 		l.Basis += fmt.Sprintf("; %d %s unpriced", unpriced, plural(unpriced, "item"))
 	}

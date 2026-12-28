@@ -19,11 +19,6 @@ func newMarketDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	_, err = db.Exec(`
-CREATE TABLE market_ohlcv (
-  station_id TEXT NOT NULL, item_id TEXT NOT NULL, side TEXT NOT NULL, bucket_utc TEXT NOT NULL,
-  open_price REAL NOT NULL, high_price REAL NOT NULL, low_price REAL NOT NULL, close_price REAL NOT NULL,
-  volume REAL NOT NULL, trade_count INTEGER NOT NULL, vwap REAL NOT NULL, median_price REAL NOT NULL DEFAULT 0,
-  PRIMARY KEY (station_id, item_id, side, bucket_utc));
 CREATE TABLE station_fuel_prices (
   station_id TEXT PRIMARY KEY, fuel_price INTEGER NOT NULL, fuel_tax_per_unit INTEGER NOT NULL,
   fuel_price_all_in INTEGER NOT NULL, captured_at TEXT NOT NULL, captured_by TEXT);`)
@@ -33,10 +28,29 @@ CREATE TABLE station_fuel_prices (
 	return db
 }
 
-func addCandle(t *testing.T, db *sql.DB, station, item, side, bucket string, closePrice float64) {
+func newKBDB(t *testing.T) *sql.DB {
 	t.Helper()
-	_, err := db.Exec(`INSERT INTO market_ohlcv(station_id,item_id,side,bucket_utc,open_price,high_price,low_price,close_price,volume,trade_count,vwap)
-VALUES(?,?,?,?,?,?,?,?,1,1,?)`, station, item, side, bucket, closePrice, closePrice, closePrice, closePrice, closePrice)
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "kb.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`CREATE TABLE market_supply_history (
+  station_id TEXT NOT NULL, system_id TEXT, item_id TEXT NOT NULL, item_name TEXT,
+  bucket_utc TEXT NOT NULL, captured_utc TEXT NOT NULL, best_price REAL NOT NULL DEFAULT 0,
+  total_qty REAL NOT NULL DEFAULT 0, sm_best_price REAL NOT NULL DEFAULT 0, sm_qty REAL NOT NULL DEFAULT 0,
+  order_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (station_id, item_id, bucket_utc));
+CREATE INDEX market_supply_history_item ON market_supply_history(item_id, bucket_utc);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func addSupply(t *testing.T, db *sql.DB, station, item, bucket string, price float64) {
+	t.Helper()
+	_, err := db.Exec(`INSERT INTO market_supply_history(station_id,item_id,bucket_utc,captured_utc,best_price) VALUES(?,?,?,?,?)`,
+		station, item, bucket, bucket, price)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +84,7 @@ func TestMemoFuel(t *testing.T) {
 	for i, p := range []int{2, 4, 9} {
 		addFuel(t, db, string(rune('a'+i)), p)
 	}
-	ls, err := Memo(context.Background(), st, db, scA, wkFrom, wkTo)
+	ls, err := Memo(context.Background(), st, db, nil, scA, wkFrom, wkTo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,12 +102,12 @@ func TestMemoFuel(t *testing.T) {
 
 func TestMemoMaterialsUnpriced(t *testing.T) {
 	st := memoFixture(t)
-	db := newMarketDB(t)
-	addCandle(t, db, "s1", "steel_plate", "sell", "2026-12-27T00:00:00Z", 8)
-	addCandle(t, db, "s1", "steel_plate", "sell", "2026-12-27T01:00:00Z", 10)
-	addCandle(t, db, "s2", "steel_plate", "sell", "2026-12-27T01:00:00Z", 50)
-	addCandle(t, db, "s1", "steel_plate", "buy", "2026-12-27T01:00:00Z", 1000) // buy side ignored
-	ls, err := Memo(context.Background(), st, db, scAll, wkFrom, wkTo)
+	kb := newKBDB(t)
+	addSupply(t, kb, "s1", "steel_plate", "2026-12-27T00:00:00Z", 8)
+	addSupply(t, kb, "s1", "steel_plate", "2026-12-27T01:00:00Z", 10)
+	addSupply(t, kb, "s2", "steel_plate", "2026-12-27T01:00:00Z", 50)
+	addSupply(t, kb, "s3", "steel_plate", "2026-12-27T01:00:00Z", 0) // no ask: ignored
+	ls, err := Memo(context.Background(), st, nil, kb, scAll, wkFrom, wkTo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +122,7 @@ func TestMemoMaterialsUnpriced(t *testing.T) {
 
 func TestMemoNilMarket(t *testing.T) {
 	st := memoFixture(t)
-	ls, err := Memo(context.Background(), st, nil, scAll, wkFrom, wkTo)
+	ls, err := Memo(context.Background(), st, nil, nil, scAll, wkFrom, wkTo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,12 +139,28 @@ func TestMemoNilMarket(t *testing.T) {
 	}
 }
 
+func TestMemoNilKB(t *testing.T) {
+	st := memoFixture(t)
+	db := newMarketDB(t)
+	addFuel(t, db, "a", 4)
+	ls, err := Memo(context.Background(), st, db, nil, scAll, wkFrom, wkTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ls[0].Estimate == nil || !near(*ls[0].Estimate, 1200) {
+		t.Errorf("fuel = %+v", ls[0])
+	}
+	if ls[1].Estimate != nil || !near(ls[1].Units, 105) {
+		t.Errorf("materials = %+v", ls[1])
+	}
+}
+
 func TestMemoNeverInTotals(t *testing.T) {
 	st := memoFixture(t)
 	db := newMarketDB(t)
 	addFuel(t, db, "a", 4)
 	before := build(t, st, scAll)
-	ls, err := Memo(context.Background(), st, db, scAll, wkFrom, wkTo)
+	ls, err := Memo(context.Background(), st, db, nil, scAll, wkFrom, wkTo)
 	if err != nil {
 		t.Fatal(err)
 	}
