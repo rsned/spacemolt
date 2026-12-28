@@ -338,12 +338,14 @@ type dayAcc struct {
 	prod     map[prodKey]*ProdRow
 	treasury []TreasuryEvent
 	cash     map[string]cashReading // the day's closing balances, from closingBalances
-	taxSeen  map[string]bool // SalesTaxOrderKey values already booked
+	taxSeen  map[string]bool        // SalesTaxOrderKey values already booked
+	payments map[string]int         // StationPaymentKey -> cost events not yet matched to a mirror
+	mirrors  []Event                // faction.station_revenue events, booked at flush unless matched
 }
 
 func newDayAcc(day string, w World) *dayAcc {
 	return &dayAcc{day: day, w: w, rows: map[rowKey]*Row{}, prod: map[prodKey]*ProdRow{},
-		taxSeen: map[string]bool{}}
+		taxSeen: map[string]bool{}, payments: map[string]int{}}
 }
 
 func (d *dayAcc) actor(pid string) Actor {
@@ -354,6 +356,31 @@ func (d *dayAcc) actor(pid string) Actor {
 }
 
 func (d *dayAcc) add(ev Event, res *RollResult) {
+	if key, mirror, ok := StationPaymentKey(ev); ok {
+		if mirror {
+			d.mirrors = append(d.mirrors, ev)
+			return
+		}
+		d.payments[key]++
+	}
+	d.book(ev, res)
+}
+
+// bookMirrors books each station_revenue event that no cost event of the same
+// player-second accounts for.
+func (d *dayAcc) bookMirrors(res *RollResult) {
+	for _, ev := range d.mirrors {
+		key, _, _ := StationPaymentKey(ev)
+		if d.payments[key] > 0 {
+			d.payments[key]--
+			continue
+		}
+		d.book(ev, res)
+	}
+	d.mirrors = nil
+}
+
+func (d *dayAcc) book(ev Event, res *RollResult) {
 	entries, outs, recognised := Classify(ev, d.w)
 	if !recognised {
 		res.Unclassified++
@@ -403,6 +430,7 @@ func (d *dayAcc) add(ev Event, res *RollResult) {
 }
 
 func (d *dayAcc) flush(ctx context.Context, st *Store, res *RollResult) error {
+	d.bookMirrors(res)
 	data := DayData{Treasury: d.treasury, Cash: make(map[string]float64, len(d.cash))}
 	for _, r := range d.rows {
 		data.Rows = append(data.Rows, *r)

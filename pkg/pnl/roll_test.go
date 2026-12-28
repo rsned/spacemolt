@@ -357,3 +357,28 @@ func TestLoadWorldOwnStationsOnlyPlayerBases(t *testing.T) {
 		}
 	}
 }
+
+// faction.station_revenue is the payer's record of a station payment. With a
+// ship.refuel (or service fee, repair) in the same second it is the same money
+// and is dropped; alone it is the only record and is booked.
+func TestRollStationRevenueMirrorDropped(t *testing.T) {
+	a, s := newAssets(t), newTestStore(t)
+	const at = "2026-12-25T00:27:17Z"
+	a.add(t, "p2", "faction.station_revenue", at,
+		`{"amount":"1950","base_id":"ecd8eb6e6eecf2285445266f9d771d73","payer":"Hauler One","payer_id":"p2","reason":"refuel"}`)
+	a.add(t, "p2", "ship.refuel", at,
+		`{"ally_fuel":"0","base_id":"ecd8eb6e6eecf2285445266f9d771d73","faction_fuel":"0","fuel":"78","market_cost":"1950","tax_amount":"0","total_cost":"1950"}`)
+	a.add(t, "p2", "faction.station_revenue", "2026-12-25T01:27:20Z",
+		`{"amount":"2125","base_id":"ecd8eb6e6eecf2285445266f9d771d73","payer":"Hauler One","payer_id":"p2","reason":"refuel"}`)
+	a.add(t, "p2", "credits.service_fee", "2026-12-25T02:00:00Z",
+		`{"amount":"200","base_id":"c4d82c6e3075aca98e20c990bfa5c615","reason":"gate toll"}`)
+	a.add(t, "p2", "faction.station_revenue", "2026-12-25T02:00:00Z",
+		`{"amount":"200","base_id":"c4d82c6e3075aca98e20c990bfa5c615","payer_id":"p2","reason":"gate toll"}`)
+	mustRoll(t, a, s, rollOpts())
+	if n, sum := count(t, s, "ledger", " WHERE bucket='fuel'"); sum != -1950-2125 {
+		t.Fatalf("fuel = %d rows, sum %v; want -4075 (refuel once, the unmatched revenue once)", n, sum)
+	}
+	if _, sum := count(t, s, "ledger", " WHERE bucket='service_fees'"); sum != -200 {
+		t.Fatalf("service fees = %v, want -200", sum)
+	}
+}

@@ -196,8 +196,8 @@ func TestClassify(t *testing.T) {
 		{"weekly statement", "tax.weekly_statement",
 			`{"statement":"{\"total_paid\":30}"}`,
 			nil, nil, true},
-		{"unknown money event", "mission.fixer_cargo_advanced",
-			`{"amount":"535","items":"{\"pirate_moonshine\":5}","mission_id":"smuggling_courier_claim_2c1e19bfebe5a0a73c14db2b75cd3f23"}`,
+		{"unknown money event", "mission.fixer_repayment",
+			`{"amount":"7150","base_id":"alpha_centauri_colonial_station","debt_remaining":"0"}`,
 			[]Entry{{Bucket: BucketUnclassified, Counterparty: CounterpartyUnknown}}, nil, false},
 		{"unknown event without money", "exploration.system_discovered",
 			`{"exploration_xp":"5","from_system":"navi","system_id":"summervale","system_name":"Summervale"}`,
@@ -257,7 +257,7 @@ func TestClassifyGiftToOutsider(t *testing.T) {
 }
 
 func TestClassifyUnknownMoneyEvent(t *testing.T) {
-	e := ev(t, "mission.fixer_cargo_advanced", `{"amount":"1125"}`)
+	e := ev(t, "mission.fixer_repayment", `{"amount":"2100","base_id":"treasure_cache_trading_post","debt_remaining":"0"}`)
 	classifyCase(t, e, []Entry{{Bucket: BucketUnclassified, Counterparty: CounterpartyUnknown, Amount: 0}}, nil, false)
 }
 
@@ -312,4 +312,38 @@ func TestClassifyRepeatedSalesTaxSharesOrderKey(t *testing.T) {
 	if _, ok := SalesTaxOrderKey(ev(t, "ship.commissioned", `{"cost":"100","sales_tax":"5"}`)); ok {
 		t.Error("key for a non-fill event")
 	}
+}
+
+// trader-1, 2026-12-21: wallet residual -166,807 without the fine, -4,681 with it.
+func TestClassifyCustomsSeizure(t *testing.T) {
+	e := ev(t, "combat.customs_seizure", `{"base_id":"the_experiment_research_station","contraband_value":"81063","credits":"162126","empire_id":"voidborn","fine_assessed":"162126","items":"[{\"contraband\":true,\"item_id\":\"ghost_rounds\",\"quantity\":1,\"value\":65084},{\"contraband\":true,\"item_id\":\"nerve_burn\",\"quantity\":1,\"value\":15979}]","officer_name":"[CUSTOMS] Collective Transit - Experiment Aperture","seized_items":"[\"1x Ghost Rounds\",\"1x Nerve Burn\"]","system_id":"the_experiment","total_value":"81063"}`)
+	classifyCase(t, e, []Entry{ext(BucketOtherCost, -162126)}, nil, true)
+}
+
+// Fixer advances, settlements and reclaims move the fixer debt, not cash:
+// engineer-1 took 71,144 of advances on 2026-12-26 with a wallet residual of +1,000.
+func TestClassifyFixerDebtEventsNoCash(t *testing.T) {
+	for _, e := range []Event{
+		ev(t, "mission.fixer_cargo_advanced", `{"amount":"776","items":"{\"hot_cell\":8}","mission_id":"smuggling_courier_claim_f3d6eb7daa2096e6c2ad69bfef4811f0"}`),
+		ev(t, "mission.fixer_settlement", `{"allowance":"10000","amount":"0","debt":"2100","mission_id":"smuggling_courier_claim_f3d6eb7daa2096e6c2ad69bfef4811f0"}`),
+		ev(t, "mission.fixer_cargo_reclaimed", `{"amount":"1265","base_id":"treasure_cache_trading_post","debt":"6541","items":"{}","mission_id":"smuggling_courier_claim_a75a3fa896570057b7f8442d08aa47be"}`),
+	} {
+		classifyCase(t, e, nil, nil, true)
+	}
+}
+
+// fighter-9 (Hunter Hayes) 2026-12-23: 168 self-paid refuels of ~34 at a player
+// station, no ship.refuel logged, wallet residual -5,736 against 5,702 of them.
+func TestClassifyStationRevenuePaidBySelf(t *testing.T) {
+	refuel := ev(t, "faction.station_revenue", `{"amount":"34","base_id":"59b102279f508c17831e557d3df6ad88","payer":"Hunter Hayes","payer_id":"`+tPayer+`","reason":"refuel"}`)
+	classifyCase(t, refuel, []Entry{ext(BucketFuel, -34)}, nil, true)
+
+	toll := ev(t, "faction.station_revenue", `{"amount":"200","base_id":"c4d82c6e3075aca98e20c990bfa5c615","payer_id":"`+tPayer+`","reason":"gate toll"}`)
+	classifyCase(t, toll, []Entry{ext(BucketServiceFees, -200)}, nil, true)
+
+	own := ev(t, "faction.station_revenue", `{"amount":"34","base_id":"`+tOwnBase+`","payer_id":"`+tPayer+`","reason":"refuel"}`)
+	classifyCase(t, own, []Entry{
+		{Account: AccountWallet, Bucket: BucketFuel, Counterparty: CounterpartyInternal, CounterpartyFaction: tFactionF, Amount: -34},
+		{Account: AccountTreasury, Bucket: BucketStationIncome, Counterparty: CounterpartyInternal, CounterpartyFaction: tFactionG, FactionID: tFactionF, Amount: 34},
+	}, nil, true)
 }

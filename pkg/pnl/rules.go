@@ -48,6 +48,37 @@ package pnl
 // against -7,200. No field tells the repeated fills apart, so Classify books
 // each fill's tax and the roll must keep only one tax_sales entry per
 // SalesTaxOrderKey.
+//
+// Customs fines leave the wallet: combat.customs_seizure books -fine_assessed
+// (equal to credits in every payload) as other_cost. trader-1 2026-12-21:
+// wallet residual -166,807 without the 162,126 fine, -4,681 with it (its
+// neighbouring days -227 and +685); marketbot_009 2026-12-24 (2,530) and
+// 2026-12-25 (1,440) move from -5,966/-1,201 to -3,436/+239, within that
+// marketbot's usual unlogged drain.
+//
+// Fixer events move the fixer's debt, not cash. mission.fixer_cargo_advanced
+// is cargo handed over on credit (amount = its value): engineer-1 took 24
+// advances worth 71,144 on 2026-12-26 and 28 worth 58,804 on 2026-12-27 with
+// wallet residuals of +1,000 and -1,000. mission.fixer_cargo_reclaimed adds
+// the value of cargo lost on an abandoned run to the debt (marketbot_009
+// 2026-12-24: debt 5,276 + 1,265 = 6,541, then + 720 = 7,261), and
+// mission.fixer_settlement carries amount 0 in all 21,848 logged events. All
+// three are recognised with no entry. Cash changes hands only in
+// mission.fixer_repayment (4 events, 2026-11-24 and 2026-12-01, too few and
+// on too noisy days to settle from balances), left unruled.
+//
+// faction.station_revenue is logged on the PAYER's log (payer_id equals the
+// player in all 130,403 events) for a payment at a player station. Often a
+// ship.refuel, credits.service_fee or ship.repair of the same player and
+// second carries the same money (W52: 5,142 refuels, 1,002 gate tolls, 1
+// repair); then it is a duplicate. But 7,524 W52 refuel payments (713,579)
+// have no other record: fighter-9 2026-12-23 paid 168 refuels of ~34 (5,702)
+// with no ship.refuel and a wallet residual of -5,736; marketbot_032
+// 2026-12-21..24 paid ~49k a day with residuals of about -49k, and from
+// 2026-12-25 00:27 the same payments come with a ship.refuel. Classify books
+// a self-paid station_revenue as a station payment (refuel -> fuel, repair ->
+// repairs, otherwise service_fees); the roll drops it when
+// StationPaymentKey finds a cost event in the same player-second.
 
 import (
 	"encoding/json"
@@ -57,8 +88,9 @@ import (
 
 // RulesVersion changes whenever Classify's output for a stored event changes,
 // so the roll knows to rebuild. 2: cash rows hold the day's closing balance
-// (the next day's session.daily_balance), not its opening one.
-const RulesVersion = 2
+// (the next day's session.daily_balance), not its opening one. 3: customs
+// fines, the fixer debt events and self-paid station_revenue.
+const RulesVersion = 3
 
 // Accounts.
 const (
@@ -178,7 +210,7 @@ var rules = map[string]rule{
 	"ship.repair": func(e Event, w World) ([]Entry, []Output) {
 		return stationPayment(e, w, BucketRepairs, num(e, "cost")), nil
 	},
-	"faction.station_revenue": none, // mirror of the payer's own cost
+	"faction.station_revenue": stationRevenue,
 	"other.rent_paid":         credit(BucketRent, "-cost"),
 	"tax.property_paid":       credit(BucketTaxProperty, "-paid"),
 	"tax.income_paid":         credit(BucketTaxIncome, "-paid"),
@@ -240,10 +272,14 @@ var rules = map[string]rule{
 		}
 		return entries, outs
 	},
-	"mining.yield":          produced(KindMined, "resource_id"),
-	"drone.deposited":       produced(KindDroneMined, "item_id"),
-	"session.daily_balance": none, // cash is handled by the roll
-	"tax.weekly_statement":  none,
+	"mining.yield":                  produced(KindMined, "resource_id"),
+	"drone.deposited":               produced(KindDroneMined, "item_id"),
+	"combat.customs_seizure":        credit(BucketOtherCost, "-fine_assessed"),
+	"mission.fixer_cargo_advanced":  none, // fixer debt, not cash
+	"mission.fixer_cargo_reclaimed": none, // fixer debt, not cash
+	"mission.fixer_settlement":      none, // fixer debt, not cash
+	"session.daily_balance":         none, // cash is handled by the roll
+	"tax.weekly_statement":          none,
 }
 
 // Classify turns one event into signed cash entries and production outputs.
@@ -276,6 +312,37 @@ func SalesTaxOrderKey(ev Event) (key string, ok bool) {
 	}
 	return ev.PlayerID + "|" + ev.At.UTC().Format(time.RFC3339) + "|" + ev.Data["base_id"] + "|" +
 		ev.Data["item_id"] + "|" + ev.Data["sales_tax"], true
+}
+
+// StationPaymentKey returns the player-second key shared by a station
+// payment and its faction.station_revenue record. mirror is true for the
+// station_revenue event, false for ship.refuel, credits.service_fee and
+// ship.repair; ok is false for any other event.
+func StationPaymentKey(ev Event) (key string, mirror, ok bool) {
+	switch ev.Type {
+	case "faction.station_revenue":
+		mirror = true
+	case "ship.refuel", "credits.service_fee", "ship.repair":
+	default:
+		return "", false, false
+	}
+	return ev.PlayerID + "|" + ev.At.UTC().Format(time.RFC3339), mirror, true
+}
+
+// stationRevenue books the payer's own record of a player-station payment.
+// An event naming another payer books nothing.
+func stationRevenue(e Event, w World) ([]Entry, []Output) {
+	if e.Data["payer_id"] != e.PlayerID {
+		return nil, nil
+	}
+	bucket := BucketServiceFees
+	switch e.Data["reason"] {
+	case "refuel":
+		bucket = BucketFuel
+	case "repair":
+		bucket = BucketRepairs
+	}
+	return stationPayment(e, w, bucket, num(e, "amount")), nil
 }
 
 // num parses a data field; missing or unparseable is 0.
