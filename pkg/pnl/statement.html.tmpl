@@ -76,7 +76,8 @@ ul { margin: .3em 0; padding-left: 1.4em; }
 <tr class="rec"><td class="indent">Capital</td><td class="n">{{money .S.TotalCapital}}</td></tr>
 <tr class="rec"><td class="indent">Transfers, net</td><td class="n">{{money .Transfers}}</td></tr>
 <tr class="rec"><td class="indent">Treasury timing (readings not at week boundaries)</td><td class="n">{{money .S.TreasuryTiming}}</td></tr>
-<tr class="rec"><td class="indent">Unexplained, net</td><td class="n">{{money .S.Unexplained}}</td></tr>
+{{if .S.InternalUnmatched}}<tr class="rec"><td class="indent">Internal transfers, other side not logged</td><td class="n">{{money .S.InternalUnmatched}}</td></tr>
+{{end}}<tr class="rec"><td class="indent">Unexplained, net</td><td class="n">{{money .S.Unexplained}}</td></tr>
 <tr class="total cash"><td>Change in cash</td><td class="n">{{money .S.CashChange}}</td></tr>
 {{else}}<tr class="rec"><td class="indent">Wallet activity, net (all logged wallet movements)</td><td class="n">{{money .S.WalletRowsNet}}</td></tr>
 <tr class="rec"><td class="indent">Unexplained, net</td><td class="n">{{money .S.Unexplained}}</td></tr>

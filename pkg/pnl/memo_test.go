@@ -40,7 +40,11 @@ func newKBDB(t *testing.T) *sql.DB {
   bucket_utc TEXT NOT NULL, captured_utc TEXT NOT NULL, best_price REAL NOT NULL DEFAULT 0,
   total_qty REAL NOT NULL DEFAULT 0, sm_best_price REAL NOT NULL DEFAULT 0, sm_qty REAL NOT NULL DEFAULT 0,
   order_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (station_id, item_id, bucket_utc));
-CREATE INDEX market_supply_history_item ON market_supply_history(item_id, bucket_utc);`)
+CREATE INDEX market_supply_history_item ON market_supply_history(item_id, bucket_utc);
+CREATE TABLE recipe_outputs (recipe_id TEXT NOT NULL, item_id TEXT NOT NULL, quantity INTEGER NOT NULL,
+  quality_mod BOOLEAN DEFAULT 0, PRIMARY KEY (recipe_id, item_id));
+INSERT INTO recipe_outputs VALUES ('manufacture_fuel_basic','fuel_reserve',100,0),('manufacture_fuel_h2o2','fuel_reserve',200,0),
+  ('extract_fuel_cell','fuel_reserve',20,0),('craft_fuel_cell','fuel_cell',1,0);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +96,10 @@ func TestMemoFuel(t *testing.T) {
 		t.Fatalf("lines = %d", len(ls))
 	}
 	fuel := ls[0]
-	if !near(fuel.Units, 300) || fuel.Estimate == nil || !near(*fuel.Estimate, 1200) {
+	if !near(fuel.Units, 40_000) || fuel.Estimate == nil || !near(*fuel.Estimate, 160_000) {
 		t.Errorf("fuel = %+v", fuel)
 	}
-	if !strings.Contains(fuel.Basis, "3 station fuel prices") {
+	if !strings.Contains(fuel.Basis, "3 station fuel prices") || !strings.Contains(fuel.Basis, "no KB") {
 		t.Errorf("basis %q", fuel.Basis)
 	}
 }
@@ -134,7 +138,7 @@ func TestMemoNilMarket(t *testing.T) {
 			t.Errorf("%s has estimate", l.Label)
 		}
 	}
-	if !near(ls[0].Units, 300) || !near(ls[1].Units, 105) {
+	if !near(ls[0].Units, 40_000) || !near(ls[1].Units, 105) {
 		t.Errorf("units %v %v", ls[0].Units, ls[1].Units)
 	}
 }
@@ -147,7 +151,7 @@ func TestMemoNilKB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ls[0].Estimate == nil || !near(*ls[0].Estimate, 1200) {
+	if ls[0].Estimate == nil || !near(*ls[0].Estimate, 160_000) {
 		t.Errorf("fuel = %+v", ls[0])
 	}
 	if ls[1].Estimate != nil || !near(ls[1].Units, 105) {
@@ -176,5 +180,44 @@ func TestMemoNeverInTotals(t *testing.T) {
 	}
 	if ls[0].Estimate == nil {
 		t.Error("memo has no estimate")
+	}
+}
+
+// Fuel units are runs times the recipe's fuel_reserve output from the KB, for
+// every recipe the KB lists; stations with no fuel price are left out of the
+// median.
+func TestMemoFuelUnitsFromKB(t *testing.T) {
+	f := newFx()
+	f.d("2026-12-23").Prod = []ProdRow{
+		{Day: "2026-12-23", PlayerID: "pa1", AgentID: "a1", FactionID: "A", Fleet: "craft", Kind: KindCrafted, ItemID: "manufacture_fuel_basic", Units: 871},
+		{Day: "2026-12-23", PlayerID: "pa1", AgentID: "a1", FactionID: "A", Fleet: "craft", Kind: KindCrafted, ItemID: "manufacture_fuel_h2o2", Units: 150},
+		{Day: "2026-12-23", PlayerID: "pa1", AgentID: "a1", FactionID: "A", Fleet: "craft", Kind: KindCrafted, ItemID: "craft_fuel_cell", Units: 50},
+	}
+	st := f.store(t)
+	kb, market := newKBDB(t), newMarketDB(t)
+	for i, p := range []int{0, 3, 5, 0} {
+		addFuel(t, market, string(rune('a'+i)), p)
+	}
+	ls, err := Memo(context.Background(), st, market, kb, scAll, wkFrom, wkTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fuel := ls[0]
+	if !near(fuel.Units, 117_100) || fuel.Estimate == nil || !near(*fuel.Estimate, 4*117_100) {
+		t.Errorf("fuel = %+v, want 117,100 units at a median of 4", fuel)
+	}
+	if !strings.Contains(fuel.Basis, "2 station fuel prices") || strings.Contains(fuel.Basis, "no KB") {
+		t.Errorf("basis %q", fuel.Basis)
+	}
+
+	f.d("2026-12-24").Prod = []ProdRow{
+		{Day: "2026-12-24", PlayerID: "pa1", AgentID: "a1", FactionID: "A", Fleet: "craft", Kind: KindCrafted, ItemID: "extract_fuel_cell", Units: 5},
+	}
+	ls, err = Memo(context.Background(), f.store(t), nil, kb, scAll, wkFrom, wkTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !near(ls[0].Units, 117_100+100) {
+		t.Errorf("units %v: a KB fuel recipe beyond the default two counts", ls[0].Units)
 	}
 }

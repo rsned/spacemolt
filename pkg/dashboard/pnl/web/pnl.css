@@ -1,24 +1,11 @@
-/* Dark by default, like the other dashboard pages; light when the system asks
-   for it (or data-theme="light" on <html>). */
+/* Dark only, like the dashboard shell and every other module. Every text and
+   chart colour, --warn (the orange treasury note) included, clears 4.5:1
+   against both --bg and --panel (lowest: --c1 at 4.69:1 on --panel). */
 :root {
   --bg:#12151b; --panel:#1a1f28; --line:#2a3240; --line-strong:#4a5568; --text:#d8dee9; --dim:#8b97ab; --acc:#88c0d0;
   --up:#7fd18b; --down:#ff7b72; --warn:#ffb84d; --chip-on:#2f6fde;
   --c1:#4a86f0; --c2:#2fb383; --c3:#e0a21b; --c4:#b46ddb; --c5:#e0665a; --c6:#3fb6c6; --c7:#7d8aa0;
   color-scheme: dark;
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    --bg:#f7f8fa; --panel:#eceff4; --line:#d8dde6; --line-strong:#9aa3b2; --text:#1f2430; --dim:#5d6778; --acc:#2a6f86;
-    --up:#1f8a4c; --down:#c0392b; --warn:#a86400; --chip-on:#2f6fde;
-    --c1:#2f6fde; --c2:#1f9a6c; --c3:#c48a0c; --c4:#9b48c4; --c5:#cf4a3e; --c6:#2a9aa8; --c7:#8a93a3;
-    color-scheme: light;
-  }
-}
-:root[data-theme="light"] {
-  --bg:#f7f8fa; --panel:#eceff4; --line:#d8dde6; --line-strong:#9aa3b2; --text:#1f2430; --dim:#5d6778; --acc:#2a6f86;
-  --up:#1f8a4c; --down:#c0392b; --warn:#a86400; --chip-on:#2f6fde;
-  --c1:#2f6fde; --c2:#1f9a6c; --c3:#c48a0c; --c4:#9b48c4; --c5:#cf4a3e; --c6:#2a9aa8; --c7:#8a93a3;
-  color-scheme: light;
 }
 
 * { box-sizing: border-box; }

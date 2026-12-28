@@ -166,7 +166,7 @@ func netTransfers(s Statement) float64 {
 }
 
 func reconciles(s Statement) bool {
-	return near(s.NetProfit+s.TotalCapital+netTransfers(s)+s.TreasuryTiming+s.Unexplained, s.CashChange)
+	return near(s.NetProfit+s.TotalCapital+netTransfers(s)+s.TreasuryTiming+s.InternalUnmatched+s.Unexplained, s.CashChange)
 }
 
 func TestWeekHelpers(t *testing.T) {
@@ -370,7 +370,7 @@ func TestBuildTreasuryNotCaptured(t *testing.T) {
 	if l, ok := line(s.Operating, keyTreasuryResidual); ok {
 		t.Errorf("treasury line present: %+v", l)
 	}
-	if !slices.Contains(s.Notes, "Treasury: not yet captured") {
+	if !slices.Contains(s.Notes, "Treasury: not yet captured (no readings bracketing the period for A)") {
 		t.Errorf("notes %v", s.Notes)
 	}
 	if !near(s.OpeningCash, 1000) || !near(s.ClosingCash, 1100) {
@@ -649,10 +649,15 @@ func TestBuildTreasuryRowsWithoutReadings(t *testing.T) {
 	f.ext(d, "a1", "A", "craft", BucketSales, 100)
 	f.cash("2026-12-20", "a1", 1000)
 	f.cash("2026-12-27", "a1", 1100)
+	f.reading("B", "2026-12-20T00:00:00Z", 10)
+	f.reading("B", "2026-12-27T00:00:00Z", 10)
 	st := f.store(t)
 	for _, sc := range []Scope{scAll, scA} {
-		s := build(t, st, sc)
-		if s.TreasuryCaptured || !slices.Contains(s.Notes, "Treasury: not yet captured") {
+		s, err := Build(context.Background(), st, Config{FactionTags: map[string]string{"A": "AAA"}}, sc, wkFrom, wkTo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.TreasuryCaptured || !slices.Contains(s.Notes, "Treasury: not yet captured (no readings bracketing the period for AAA)") {
 			t.Errorf("%+v: captured %v notes %v", sc, s.TreasuryCaptured, s.Notes)
 		}
 		if !near(s.Unexplained, 0) || s.TreasuryTiming != 0 || !near(s.NetProfit, -400) {
@@ -661,5 +666,45 @@ func TestBuildTreasuryRowsWithoutReadings(t *testing.T) {
 	}
 	if s := build(t, st, scNone); !s.TreasuryCaptured || len(s.Notes) != 0 {
 		t.Errorf("no-faction view: captured %v notes %v", s.TreasuryCaptured, s.Notes)
+	}
+}
+
+// oneSidedGift is the no-faction pair n1, n2: n1 receives 300 from an own
+// agent whose side is not logged (the_banker), and n2 gifts 40 to n1 with
+// both legs logged.
+func oneSidedGift() *fx {
+	f := newFx()
+	const d = "2026-12-22"
+	f.row(d, "n1", "", "other", AccountWallet, BucketTransfer, CounterpartyInternal, "", 300)
+	f.row(d, "n2", "", "other", AccountWallet, BucketTransfer, CounterpartyInternal, "", -40)
+	f.row(d, "n1", "", "other", AccountWallet, BucketTransfer, CounterpartyInternal, "", 40)
+	f.ext(d, "n1", "", "other", BucketSales, 50)
+	f.cash("2026-12-20", "n1", 1000)
+	f.cash("2026-12-20", "n2", 1000)
+	f.cash("2026-12-27", "n1", 1000+300+40+50)
+	f.cash("2026-12-27", "n2", 1000-40)
+	return f
+}
+
+// A captured view eliminates internal rows with both sides in scope; when one
+// side was never logged the remainder is shown as InternalUnmatched, not as
+// unexplained.
+func TestBuildInternalUnmatched(t *testing.T) {
+	s := build(t, oneSidedGift().store(t), scNone)
+	if !s.TreasuryCaptured {
+		t.Fatal("no-faction view not captured")
+	}
+	if !near(s.InternalUnmatched, 300) || !near(s.Unexplained, 0) {
+		t.Errorf("internal unmatched %v unexplained %v; want 300 and 0", s.InternalUnmatched, s.Unexplained)
+	}
+	if !near(s.NetProfit+s.TotalCapital+netTransfers(s)+s.TreasuryTiming+s.InternalUnmatched+s.Unexplained, s.CashChange) {
+		t.Errorf("identity: net %v capital %v internal %v unexplained %v cash change %v",
+			s.NetProfit, s.TotalCapital, s.InternalUnmatched, s.Unexplained, s.CashChange)
+	}
+	// The fixture's internal rows all have both sides logged.
+	for _, sc := range []Scope{scAll, scA, scB, scNone} {
+		if s := build(t, fixture().store(t), sc); s.InternalUnmatched != 0 {
+			t.Errorf("%+v: internal unmatched %v, want 0", sc, s.InternalUnmatched)
+		}
 	}
 }

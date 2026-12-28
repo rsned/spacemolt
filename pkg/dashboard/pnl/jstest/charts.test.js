@@ -42,8 +42,17 @@ test('niceScale spans negative and positive values', () => {
 
 test('fmtM', () => {
   assert.strictEqual(C.fmtM(2879534), '2.88M');
-  assert.strictEqual(C.fmtM(-31680), '(0.03M)');
-  assert.strictEqual(C.fmtM(0), '0.00M');
-  assert.strictEqual(C.fmtM(-1000), '0.00M');
-  assert.strictEqual(C.fmtM(null), '0.00M');
+  assert.strictEqual(C.fmtM(-10469600), '(10.47M)');
+  assert.strictEqual(C.fmtM(1000000), '1.00M');
+  assert.strictEqual(C.fmtM(999960), '1.00M'); // rounds past 999.9k
+  assert.strictEqual(C.fmtM(-31680), '(31.7k)');
+  assert.strictEqual(C.fmtM(12345), '12.3k');
+  assert.strictEqual(C.fmtM(10000), '10.0k');
+  assert.strictEqual(C.fmtM(9999), '9,999');
+  assert.strictEqual(C.fmtM(-1386), '(1,386)');
+  assert.strictEqual(C.fmtM(713.6), '714');
+  assert.strictEqual(C.fmtM(0), '0');
+  assert.strictEqual(C.fmtM(0.4), '0');
+  assert.strictEqual(C.fmtM(-0.4), '0');
+  assert.strictEqual(C.fmtM(null), '0');
 });

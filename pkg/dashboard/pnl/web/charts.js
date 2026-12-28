@@ -46,13 +46,18 @@
     return { min: Math.floor(lo / step) * step, max: Math.ceil(hi / step) * step, step: step };
   }
 
-  // fmtM formats credits as millions with two decimals; negatives in
-  // parentheses. An amount that rounds to zero is "0.00M".
+  // fmtM formats credits for the page: a million or more as millions with two
+  // decimals (2.88M), from 10,000 as thousands with one decimal (12.3k), below
+  // that as whole credits with separators (9,999). Negatives are in
+  // parentheses; an amount that rounds to zero is "0". An amount that would
+  // print as 1000.0k moves up to 1.00M.
   function fmtM(n) {
-    var m = Math.round((Number(n) || 0) / 1e4) / 100;
-    if (m === 0) return '0.00M';
-    var s = Math.abs(m).toFixed(2) + 'M';
-    return m < 0 ? '(' + s + ')' : s;
+    var v = Math.round(Number(n) || 0), a = Math.abs(v), s;
+    if (a === 0) return '0';
+    if (a >= 999950) s = (a / 1e6).toFixed(2) + 'M';
+    else if (a >= 1e4) s = (a / 1e3).toFixed(1) + 'k';
+    else s = a.toLocaleString('en-US');
+    return v < 0 ? '(' + s + ')' : s;
   }
 
   var api = { donutArcs: donutArcs, linePath: linePath, niceScale: niceScale, fmtM: fmtM };

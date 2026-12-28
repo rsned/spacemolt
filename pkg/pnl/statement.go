@@ -9,7 +9,16 @@ package pnl
 // our agents or factions on the other side, so an empty counterparty faction
 // means a no-faction agent, never "unknown"). Internal rows with another of
 // our factions stay: station income as "Inter-faction income", the payer's
-// side as "Inter-faction costs", transfers below net profit.
+// side as "Inter-faction costs", transfers below net profit. A sale between
+// two of our agents in different factions is the seller's inter-faction
+// income and the buyer's inter-faction cost.
+//
+// One-sided internal rows. Elimination assumes both legs of an internal
+// movement were logged. When one side was not (the_banker's log is not
+// captured, so only the receiving side of its gifts exists), the eliminated
+// rows of the scope do not net to zero; a captured view shows the remainder
+// as InternalUnmatched, "Internal transfers, other side not logged", instead
+// of leaving it in Unexplained.
 
 import (
 	"context"
@@ -104,8 +113,13 @@ type Statement struct {
 	CashChange         float64  `json:"cash_change"`
 	// TreasuryTiming is the logged treasury events in each captured faction's
 	// reading window (R0.At, R1.At] less its treasury rows dated [From, To):
-	// NetProfit + TotalCapital + transfers + TreasuryTiming + Unexplained = CashChange.
+	// NetProfit + TotalCapital + transfers + TreasuryTiming + InternalUnmatched
+	// + Unexplained = CashChange.
 	TreasuryTiming float64 `json:"treasury_timing"`
+	// InternalUnmatched is the net of the internal rows the view eliminated,
+	// which is non-zero only when one side of an internal movement was not
+	// logged. Set only when the treasury is captured.
+	InternalUnmatched float64 `json:"internal_unmatched"`
 	Unexplained    float64 `json:"unexplained"`
 	// WalletRowsNet is the sum of the scope's wallet-account rows before any
 	// elimination. When the treasury is not captured it is what explains cash:
@@ -150,7 +164,7 @@ const (
 )
 
 const (
-	noteTreasuryNotCaptured = "Treasury: not yet captured"
+	noteTreasuryNotCaptured = "Treasury: not yet captured (no readings bracketing the period for %s)"
 	labelSharedCosts        = "Shared costs"
 	labelNoFaction          = "No faction"
 )
@@ -300,13 +314,16 @@ func Build(ctx context.Context, st *Store, cfg Config, sc Scope, from, to time.T
 	f := newFolder(cfg, sc)
 	// Cash reconciliation inputs, taken before any elimination: the scope's
 	// wallet rows, and its treasury rows by faction.
-	var walletRows float64
+	var walletRows, eliminated float64
 	treasuryRows := map[string]float64{}
 	for _, r := range rows {
 		if !sc.hasFaction(r.FactionID) {
 			continue
 		}
 		f.add(r)
+		if f.eliminates(r) {
+			eliminated += r.Amount
+		}
 		if r.Account == AccountTreasury {
 			treasuryRows[r.FactionID] += r.Amount
 		} else {
@@ -323,7 +340,16 @@ func Build(ctx context.Context, st *Store, cfg Config, sc Scope, from, to time.T
 			f.addResidual(tr.residual)
 		}
 	} else {
-		s.Notes = append(s.Notes, noteTreasuryNotCaptured)
+		tags := make([]string, 0, len(tr.uncaptured))
+		for _, fac := range tr.uncaptured {
+			tag := cfg.FactionTags[fac]
+			if tag == "" {
+				tag = fac
+			}
+			tags = append(tags, tag)
+		}
+		sort.Strings(tags)
+		s.Notes = append(s.Notes, fmt.Sprintf(noteTreasuryNotCaptured, strings.Join(tags, ", ")))
 	}
 	f.finish(&s)
 	s.TreasuryCaptured = tr.captured
@@ -360,7 +386,8 @@ func Build(ctx context.Context, st *Store, cfg Config, sc Scope, from, to time.T
 		for _, l := range s.Transfers {
 			transfers += l.Amount
 		}
-		explained = s.NetProfit + s.TotalCapital + transfers + s.TreasuryTiming
+		s.InternalUnmatched = eliminated
+		explained = s.NetProfit + s.TotalCapital + transfers + s.TreasuryTiming + s.InternalUnmatched
 	}
 	s.CashChange = s.ClosingCash - s.OpeningCash
 	s.Unexplained = s.CashChange - explained
@@ -405,20 +432,24 @@ func newFolder(cfg Config, sc Scope) *folder {
 		shared:      BusinessLine{Label: labelSharedCosts}}
 }
 
+// eliminates reports whether the folder's scope eliminates r: an internal row
+// (or transfer) whose other side is in the scope.
+func (f *folder) eliminates(r Row) bool {
+	return r.Bucket != BucketUnclassified && (r.Counterparty == CounterpartyInternal || r.Bucket == BucketTransfer) &&
+		(f.sc.All || r.CounterpartyFaction == f.sc.FactionID)
+}
+
 // place returns the section and line key of a row in the folder's scope;
 // secNone means the row is eliminated or carries no money.
 func (f *folder) place(r Row) (section, string) {
-	if r.Bucket == BucketUnclassified {
+	if r.Bucket == BucketUnclassified || f.eliminates(r) {
 		return secNone, ""
 	}
 	if r.Counterparty == CounterpartyInternal || r.Bucket == BucketTransfer {
-		if f.sc.All || r.CounterpartyFaction == f.sc.FactionID {
-			return secNone, ""
-		}
 		switch r.Bucket {
 		case BucketTransfer:
 			return secTransfers, keyTransferPrefix + r.CounterpartyFaction
-		case BucketStationIncome:
+		case BucketStationIncome, BucketSales:
 			return secRevenue, keyInterFactionIncome
 		default:
 			return secOperating, keyInterFactionCosts
@@ -689,20 +720,26 @@ type treasuryBalance struct {
 
 // treasuryView is the treasury side of one statement.
 type treasuryView struct {
-	captured bool
-	residual float64
-	balances map[string]treasuryBalance // by faction; filled only when captured
+	captured   bool
+	uncaptured []string // the factions whose readings do not bracket the range, when not captured
+	residual   float64
+	balances   map[string]treasuryBalance // by faction; filled only when captured
 }
 
-// treasury computes the readings-based figures for every faction in sc that
-// has a reading or a treasury-account ledger row in the range (the keys of
-// rowFactions). The scope is captured only when each such faction has a
-// reading at or before from and one in [from, to); a scope with neither
-// readings nor treasury rows (the No faction group) is captured with no
-// treasury. Its residual is the sum, over consecutive
-// readings whose later one lies in (R0.At, R1.At], of the balance change less
-// the treasury events in (earlier, later]; that sum telescopes to
-// R1 - R0 - (events in (R0.At, R1.At]). A reading exactly at from is R0 only.
+// treasury computes the reading-based treasury figures of scope sc over
+// [from, to). The factions considered are those in sc with a treasury reading
+// at any time, plus those with treasury-account ledger rows in the range (the
+// keys of rowFactions).
+//
+// Each such faction needs an opening reading R0, the latest at or before
+// from, and a closing reading R1, the latest before to that is at or after
+// from. The scope is captured only when every faction has both; otherwise
+// uncaptured lists the factions that lack them. A scope with neither readings
+// nor treasury rows (the No faction group) is captured with no treasury.
+//
+// For a captured faction, residual is R1 - R0 less the treasury events logged
+// in (R0.At, R1.At]: the treasury movement no event accounts for. A reading
+// exactly at from serves as R0 only.
 func treasury(ctx context.Context, st *Store, sc Scope, from, to time.Time, rowFactions map[string]float64) (treasuryView, error) {
 	tv := treasuryView{captured: true, balances: map[string]treasuryBalance{}}
 	readings := map[string][]Reading{}
@@ -729,8 +766,7 @@ func treasury(ctx context.Context, st *Store, sc Scope, from, to time.Time, rowF
 
 	for fac := range rowFactions {
 		if _, ok := readings[fac]; !ok { // treasury rows but never a reading
-			tv.captured, tv.balances = false, nil
-			return tv, nil
+			tv.uncaptured = append(tv.uncaptured, fac)
 		}
 	}
 
@@ -750,13 +786,17 @@ func treasury(ctx context.Context, st *Store, sc Scope, from, to time.Time, rowF
 			}
 		}
 		if !before || !in {
-			tv.captured, tv.balances = false, nil
-			return tv, nil
+			tv.uncaptured = append(tv.uncaptured, fac)
+			continue
 		}
 		windows[fac] = w
 		if w.r0.At.Before(lower) {
 			lower = w.r0.At
 		}
+	}
+	if len(tv.uncaptured) > 0 {
+		tv.captured, tv.balances = false, nil
+		return tv, nil
 	}
 	if len(windows) == 0 {
 		return tv, nil

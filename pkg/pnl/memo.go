@@ -9,16 +9,23 @@ import (
 	"time"
 )
 
-// fuelRecipes are the recipes that make ship fuel. A substring match on "fuel"
-// is wrong: fabricate_*_fuel_rod, build_fuel_tank and craft_fuel_cell are not
+// fuelItem is the item ship fuel is made as.
+const fuelItem = "fuel_reserve"
+
+// defaultFuelRecipes is the fuel output per run of the recipes that make
+// ship fuel, used when there is no KB (which lists every recipe with a
+// fuel_reserve output in recipe_outputs). A substring match on "fuel" is
+// wrong: fabricate_*_fuel_rod, build_fuel_tank and craft_fuel_cell are not
 // ship fuel.
-var fuelRecipes = map[string]bool{
-	"manufacture_fuel_basic": true,
-	"manufacture_fuel_h2o2":  true,
+var defaultFuelRecipes = map[string]float64{
+	"manufacture_fuel_basic": 100,
+	"manufacture_fuel_h2o2":  200,
 }
 
 // Memo estimates what in-house production saved in purchases over [from, to).
-// It is shown beside the statement and never enters a total. The fuel line is
+// It is shown beside the statement and never enters a total. Fuel units are
+// the crafted runs of each fuel recipe times its fuel_reserve output per run
+// (kb: recipe_outputs; without a KB, defaultFuelRecipes). The fuel line is
 // priced at the current median station fuel price (market: station_fuel_prices
 // keeps only the latest price) and the materials line at the median best
 // supply price of the last 14 days (kb: market_supply_history). A nil database
@@ -26,6 +33,13 @@ var fuelRecipes = map[string]bool{
 func Memo(ctx context.Context, st *Store, market, kb *sql.DB, sc Scope, from, to time.Time) ([]MemoLine, error) {
 	fuel := MemoLine{Label: "Fuel made in-house", Basis: "units only: no market data"}
 	mats := MemoLine{Label: "Build materials from own stock", Basis: "units only: no market data"}
+	fuelRecipes := defaultFuelRecipes
+	if kb != nil {
+		var err error
+		if fuelRecipes, err = kbFuelRecipes(ctx, kb); err != nil {
+			return nil, err
+		}
+	}
 	perItem := map[string]float64{}
 	err := queryArgs(ctx, st, `SELECT kind, item_id, SUM(units) FROM production
 WHERE day >= ? AND day < ? AND (? OR faction_id = ?) AND kind IN (?, ?) GROUP BY kind, item_id`,
@@ -36,8 +50,8 @@ WHERE day >= ? AND day < ? AND (? OR faction_id = ?) AND kind IN (?, ?) GROUP BY
 				return err
 			}
 			switch {
-			case kind == KindCrafted && fuelRecipes[item]:
-				fuel.Units += units
+			case kind == KindCrafted && fuelRecipes[item] > 0:
+				fuel.Units += units * fuelRecipes[item]
 			case kind == KindBuildMaterial:
 				mats.Units += units
 				perItem[item] += units
@@ -56,12 +70,37 @@ WHERE day >= ? AND day < ? AND (? OR faction_id = ?) AND kind IN (?, ?) GROUP BY
 		if err := priceMaterials(ctx, kb, perItem, &mats); err != nil {
 			return nil, err
 		}
+	} else {
+		fuel.Basis += "; no KB, so 100 units per run of basic fuel and 200 of h2o2 fuel assumed"
 	}
 	return []MemoLine{fuel, mats}, nil
 }
 
+// kbFuelRecipes returns the fuel output per run of every recipe whose output
+// is fuel_reserve.
+func kbFuelRecipes(ctx context.Context, kb *sql.DB) (map[string]float64, error) {
+	out := map[string]float64{}
+	rows, err := kb.QueryContext(ctx, `SELECT recipe_id, quantity FROM recipe_outputs WHERE item_id = ? AND quantity > 0`, fuelItem)
+	if err != nil {
+		return nil, fmt.Errorf("read fuel recipes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var recipe string
+		var qty float64
+		if err := rows.Scan(&recipe, &qty); err != nil {
+			return nil, fmt.Errorf("read fuel recipes: %w", err)
+		}
+		out[recipe] = qty
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read fuel recipes: %w", err)
+	}
+	return out, nil
+}
+
 func priceFuel(ctx context.Context, market *sql.DB, l *MemoLine) error {
-	prices, err := floats(ctx, market, `SELECT fuel_price FROM station_fuel_prices`)
+	prices, err := floats(ctx, market, `SELECT fuel_price FROM station_fuel_prices WHERE fuel_price > 0`)
 	if err != nil {
 		return fmt.Errorf("read station fuel prices: %w", err)
 	}

@@ -349,3 +349,17 @@ func TestFreezeHTMLCashAddsUp(t *testing.T) {
 		t.Errorf("uncaptured lines %v", labels)
 	}
 }
+
+// A one-sided internal transfer prints on its own line above Unexplained, and
+// the printed lines still add up.
+func TestFreezeHTMLInternalUnmatched(t *testing.T) {
+	s, err := Build(context.Background(), oneSidedGift().store(t), Config{}, scNone, wkFrom, wkTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := checkCashAddsUp(t, s)
+	if !slices.Equal(labels, []string{"Net profit", "Capital", "Transfers, net",
+		"Treasury timing (readings not at week boundaries)", "Internal transfers, other side not logged", "Unexplained, net"}) {
+		t.Errorf("lines %v", labels)
+	}
+}

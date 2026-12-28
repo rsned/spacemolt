@@ -294,6 +294,8 @@
         (isFaction() ? row('sub', 'Transfers', '', sum(s.transfers)) : '') +
         row('sub', 'Treasury timing', 'readings are not at week boundaries', s.treasury_timing,
           'Treasury readings are not taken exactly at week boundaries') +
+        (num(s.internal_unmatched) ? row('sub', 'Internal transfers, other side not logged', 'eliminated, but one side is missing from the logs',
+          s.internal_unmatched, 'Internal movements whose other leg was never logged (for example the_banker\'s gifts)') : '') +
         row('sub', 'Unexplained, net', '', s.unexplained) +
         row('t', 'Change in cash', '', s.cash_change);
     } else {
