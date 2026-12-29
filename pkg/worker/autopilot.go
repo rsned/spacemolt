@@ -526,6 +526,11 @@ func autopilotOnce(ctx context.Context, deps AutopilotDeps, targetSystem, target
 					result, err = client.Jump(ctx, step.SystemID)
 				}
 			}
+			// The server ran the jump later than the client waited for it:
+			// wait it out and re-read the position before sending anything.
+			if errors.Is(err, game.ErrActionStartTimeout) && settleTimedOutJump(ctx, out, client, step.SystemID) {
+				result, err = &game.JumpResult{SystemID: step.SystemID, SystemName: step.Name}, nil
+			}
 			if err != nil {
 				return fmt.Errorf("jump %d/%d to %s failed: %w", i+1, totalJumps, step.Name, err)
 			}

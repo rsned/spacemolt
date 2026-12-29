@@ -6421,13 +6421,18 @@ func (c *Client) waitForInitialResponse(ctx context.Context, timeout time.Durati
 				deadline = time.After(timeout)
 				continue
 			}
-			return protocol.Response{}, fmt.Errorf("timeout waiting for initial response")
+			return protocol.Response{}, ErrActionStartTimeout
 
 		case <-ctx.Done():
 			return protocol.Response{}, ctx.Err()
 		}
 	}
 }
+
+// ErrActionStartTimeout is returned when a queued action's result does not
+// arrive in time. The server may still run the action afterwards, so a caller
+// must re-read the ship's state before sending anything that depends on it.
+var ErrActionStartTimeout = errors.New("timeout waiting for initial response")
 
 // waitForStateChange polls the client state until check returns true.
 // It returns nil on success, or an error on timeout/context cancellation.
