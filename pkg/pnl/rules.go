@@ -106,7 +106,8 @@ import (
 // fines, the fixer debt events and self-paid station_revenue. 5: station
 // revenue pairs only on an equal amount within one second, within one day.
 // 6: treasury credit withdrawals, own-to-own exchange fills, no zero entries.
-const RulesVersion = 7
+// 8: the faction-wide log books the treasury's own rent, labor and income.
+const RulesVersion = 9
 
 // Accounts.
 const (
@@ -139,6 +140,7 @@ const (
 	BucketServiceFees     = "service_fees"
 	BucketRent            = "rent"
 	BucketRepairs         = "repairs"
+	BucketFacilityLabor   = "facility_labor"
 	BucketOtherCost       = "other_cost"
 	BucketCapexFacilities = "capex_facilities"
 	BucketCapexShips      = "capex_ships"
@@ -282,15 +284,22 @@ var rules = map[string]rule{
 	"faction.withdraw": func(e Event, w World) ([]Entry, []Output) {
 		return treasuryTransfer(e, w, 1), nil
 	},
-	"mining.yield":                      produced(KindMined, "resource_id"),
-	"drone.deposited":                   produced(KindDroneMined, "item_id"),
-	"combat.customs_seizure":            credit(BucketOtherCost, "-fine_assessed"),
-	"trading.sell_order_created":        credit(BucketServiceFees, "-listing_fee"),
-	"salvage.wreck_sold":                credit(BucketOtherIncome, "credits"),
-	"ship.listing_sold":                 credit(BucketOtherIncome, "price"),
-	"mission.fixer_repayment":           credit(BucketOtherCost, "-amount"),
-	"other.facility_restored":           credit(BucketRepairs, "-cost"),
-	"faction.mission_escrowed":          credit(BucketOtherCost, "-credits"),
+	"mining.yield":                   produced(KindMined, "resource_id"),
+	"drone.deposited":                produced(KindDroneMined, "item_id"),
+	"combat.customs_seizure":         credit(BucketOtherCost, "-fine_assessed"),
+	"trading.sell_order_created":     credit(BucketServiceFees, "-listing_fee"),
+	"salvage.wreck_sold":             credit(BucketOtherIncome, "credits"),
+	"ship.listing_sold":              credit(BucketOtherIncome, "price"),
+	"mission.fixer_repayment":        credit(BucketOtherCost, "-amount"),
+	"other.facility_restored":        credit(BucketRepairs, "-cost"),
+	"faction.mission_escrowed":       treasuryCost(BucketOtherCost, "credits"), // escrowed from the treasury
+	"faction.ship_license_purchased": treasuryCost(BucketCapexShips, "cost"),
+	// A gate site's fee is split: the treasury pays what it holds
+	// (gate_site_founded.treasury_paid) and the founder's wallet the rest
+	// (gate_site_fee). craftsman-1 2026-11-28: 2,500,000 = 967,271 + 1,532,729.
+	"faction.gate_site_founded":         treasuryCost(BucketCapexFacilities, "treasury_paid"),
+	"faction.gate_site_fee":             credit(BucketCapexFacilities, "-credits"),
+	"ship.treat_personnel":              credit(BucketRepairs, "-credits"),
 	"migration.retired_property_refund": credit(BucketOtherIncome, "credits"),
 	"crafting.package_queued":           credit(BucketJobFees, "-credits"),
 	"trading.offer_received":            none, // an offer, not a payment
@@ -425,6 +434,13 @@ func credit(bucket, field string) rule {
 	}
 	return func(e Event, _ World) ([]Entry, []Output) {
 		return []Entry{external(bucket, sign*num(e, field))}, nil
+	}
+}
+
+// treasuryCost books field as an external cost paid by the actor's treasury.
+func treasuryCost(bucket, field string) rule {
+	return func(e Event, _ World) ([]Entry, []Output) {
+		return []Entry{{Account: AccountTreasury, Bucket: bucket, Counterparty: CounterpartyExternal, Amount: -num(e, field)}}, nil
 	}
 }
 

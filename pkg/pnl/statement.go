@@ -180,6 +180,7 @@ var lineLabels = map[string]string{
 	BucketMissions:        "Missions",
 	BucketShipping:        "Shipping payouts",
 	BucketFares:           "Passenger fares",
+	BucketStationIncome:   "Station rent and fees earned",
 	BucketOtherIncome:     "Other income",
 	keyInterFactionIncome: "Inter-faction income",
 	BucketPurchases:       "Goods bought for resale",
@@ -188,6 +189,7 @@ var lineLabels = map[string]string{
 	BucketJobFees:         "Facility job fees",
 	BucketServiceFees:     "Service fees",
 	BucketRent:            "Rent",
+	BucketFacilityLabor:   "Facility labor",
 	BucketRepairs:         "Repairs",
 	BucketOtherCost:       "Other costs",
 	keyInterFactionCosts:  "Inter-faction costs",
@@ -214,9 +216,9 @@ const (
 
 // lineOrder fixes the order of each section's lines; transfers sort by key.
 var lineOrder = map[section][]string{
-	secRevenue:     {BucketSales, BucketMissions, BucketShipping, BucketFares, BucketOtherIncome, keyInterFactionIncome},
+	secRevenue:     {BucketSales, BucketMissions, BucketShipping, BucketFares, BucketStationIncome, BucketOtherIncome, keyInterFactionIncome},
 	secCostOfGoods: {BucketPurchases},
-	secOperating: {keyGoodsBought, BucketFuel, BucketJobFees, BucketServiceFees, BucketRent, BucketRepairs,
+	secOperating: {keyGoodsBought, BucketFuel, BucketJobFees, BucketServiceFees, BucketRent, BucketFacilityLabor, BucketRepairs,
 		BucketOtherCost, keyInterFactionCosts, keyTreasuryResidual},
 	secTaxes:   {BucketTaxFuel, BucketTaxSales, BucketTaxProperty, BucketTaxIncome},
 	secCapital: {BucketCapexFacilities, BucketCapexShips},
@@ -224,9 +226,9 @@ var lineOrder = map[section][]string{
 
 var bucketSection = map[string]section{
 	BucketSales: secRevenue, BucketMissions: secRevenue, BucketShipping: secRevenue, BucketFares: secRevenue,
-	BucketOtherIncome: secRevenue,
-	BucketFuel:        secOperating, BucketJobFees: secOperating, BucketServiceFees: secOperating,
-	BucketRent: secOperating, BucketRepairs: secOperating, BucketOtherCost: secOperating,
+	BucketOtherIncome: secRevenue, BucketStationIncome: secRevenue,
+	BucketFuel: secOperating, BucketJobFees: secOperating, BucketServiceFees: secOperating,
+	BucketRent: secOperating, BucketFacilityLabor: secOperating, BucketRepairs: secOperating, BucketOtherCost: secOperating,
 	BucketTaxFuel: secTaxes, BucketTaxSales: secTaxes, BucketTaxProperty: secTaxes, BucketTaxIncome: secTaxes,
 	BucketCapexFacilities: secCapital, BucketCapexShips: secCapital,
 }
@@ -404,8 +406,8 @@ func Build(ctx context.Context, st *Store, cfg Config, sc Scope, from, to time.T
 	}
 	s.Production = prod
 
-	for _, p := range players {
-		if sc.hasPlayer(p) && p.firstDay < fromDay && !p.activeInRange {
+	for pid, p := range players {
+		if sc.hasPlayer(p) && p.firstDay < fromDay && !p.activeInRange && !IsFactionPlayer(pid) {
 			s.MissingAgents = append(s.MissingAgents, p.agent)
 		}
 	}

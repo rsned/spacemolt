@@ -267,8 +267,12 @@ func TestClassifyFormerlyUnruledEvents(t *testing.T) {
 		{"ship.listing_sold", `{"buyer":"x","price":"25000"}`, []Entry{ext(BucketOtherIncome, 25000)}},
 		{"mission.fixer_repayment", `{"amount":"7150","debt_remaining":"0"}`, []Entry{ext(BucketOtherCost, -7150)}},
 		{"other.facility_restored", `{"cost":"946","facility":"Crew Bunk"}`, []Entry{ext(BucketRepairs, -946)}},
-		{"faction.mission_escrowed", `{"credits":"100"}`, []Entry{ext(BucketOtherCost, -100)}},
+		{"faction.mission_escrowed", `{"credits":"100"}`, []Entry{{Account: AccountTreasury, Bucket: BucketOtherCost, Counterparty: CounterpartyExternal, Amount: -100}}},
 		{"migration.retired_property_refund", `{"credits":"490000"}`, []Entry{ext(BucketOtherIncome, 490000)}},
+		{"faction.gate_site_fee", `{"base_id":"b","credits":"1532729"}`, []Entry{ext(BucketCapexFacilities, -1532729)}},
+		{"faction.gate_site_founded", `{"fee":"2500000","treasury_paid":"967271"}`,
+			[]Entry{{Account: AccountTreasury, Bucket: BucketCapexFacilities, Counterparty: CounterpartyExternal, Amount: -967271}}},
+		{"ship.treat_personnel", `{"credits":"11088","crew":"112"}`, []Entry{ext(BucketRepairs, -11088)}},
 		{"trading.offer_received", `{"credits":"0","note":"x"}`, nil},
 		{"combat.station_fire", `{"amount":"1","hit":"false"}`, nil},
 	} {

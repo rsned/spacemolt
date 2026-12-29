@@ -55,6 +55,9 @@ type State struct {
 	LastDay      string
 	RulesVersion int
 	FirstRun     time.Time
+	// FactionLogRows is how many faction-log rows the last roll could see. A
+	// log still being walked back gains rows on days long since rolled.
+	FactionLogRows int64
 }
 
 // Store is the ledger database.
@@ -223,6 +226,8 @@ func (s *Store) State(ctx context.Context) (State, error) {
 			st.LastDay = v
 		case "rules_version":
 			st.RulesVersion, _ = strconv.Atoi(v)
+		case "faction_log_rows":
+			st.FactionLogRows, _ = strconv.ParseInt(v, 10, 64)
 		case "first_run":
 			st.FirstRun, _ = time.Parse(time.RFC3339, v)
 		}
@@ -246,6 +251,9 @@ func (s *Store) SetState(ctx context.Context, st State) (err error) {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, upsert, "rules_version", strconv.Itoa(st.RulesVersion)); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, upsert, "faction_log_rows", strconv.FormatInt(st.FactionLogRows, 10)); err != nil {
 		return err
 	}
 	if !st.FirstRun.IsZero() {

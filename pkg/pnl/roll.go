@@ -154,8 +154,16 @@ func Roll(ctx context.Context, assets *sql.DB, st *Store, opt RollOptions) (Roll
 		return res, err
 	}
 
+	// A faction log still being walked back from the present gains rows on
+	// days already rolled, so any growth while one is behind redoes the lot.
+	logRows, behind, err := factionLogProgress(ctx, assets)
+	if err != nil {
+		return res, err
+	}
+	backfilled := behind && logRows != state.FactionLogRows
+
 	from := "" // full range: start at the earliest event
-	if state.LastDay != "" && state.RulesVersion == RulesVersion {
+	if state.LastDay != "" && state.RulesVersion == RulesVersion && !backfilled {
 		if _, err := time.Parse(dayLayout, state.LastDay); err != nil {
 			return res, fmt.Errorf("roll state last_day %q: %w", state.LastDay, err)
 		}
@@ -182,7 +190,7 @@ func Roll(ctx context.Context, assets *sql.DB, st *Store, opt RollOptions) (Roll
 	if res.To != "" {
 		lastDay = res.To
 	}
-	if err := st.SetState(ctx, State{LastDay: lastDay, RulesVersion: RulesVersion, FirstRun: opt.Now}); err != nil {
+	if err := st.SetState(ctx, State{LastDay: lastDay, RulesVersion: RulesVersion, FirstRun: opt.Now, FactionLogRows: logRows}); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -315,10 +323,16 @@ func rollRange(ctx context.Context, assets *sql.DB, st *Store, w World, from, to
 		return err
 	}
 
+	factionDays, err := factionEntries(ctx, assets, w, from, upper)
+	if err != nil {
+		return err
+	}
+
 	var acc *dayAcc
 	newAcc := func(day string) *dayAcc {
 		a := newDayAcc(day, w)
 		a.cash = closing[day]
+		a.faction = factionDays[day]
 		return a
 	}
 	// advance flushes days until acc is the accumulator for day.
@@ -462,6 +476,7 @@ type dayAcc struct {
 	costs    map[string][]*payment  // station payments by player, for pairing with mirrors
 	mirrors  []Event                // faction.station_revenue events, booked at flush unless paired
 	fills    []Event                // exchange fills in log order, booked at flush (settleFills)
+	faction  []factionEntry         // the day's faction-log entries, booked at flush
 }
 
 // payment is a station payment that can absorb one faction.station_revenue
@@ -637,6 +652,7 @@ func (d *dayAcc) book(ev Event, counterpart string, res *RollResult) {
 func (d *dayAcc) flush(ctx context.Context, st *Store, res *RollResult) error {
 	d.settleFills(res)
 	d.settleMirrors(res)
+	d.bookFaction()
 	data := DayData{Treasury: d.treasury, Cash: make(map[string]float64, len(d.cash))}
 	for _, r := range d.rows {
 		data.Rows = append(data.Rows, *r)
