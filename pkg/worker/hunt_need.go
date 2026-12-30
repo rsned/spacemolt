@@ -37,6 +37,11 @@ type huntNeed struct {
 	// Radius is the ground search radius (jumps) the need was taken at; every
 	// re-pick of its ground stays within it.
 	Radius int
+	// EstJumps is the jumps the need is expected to take, every ground it
+	// will search included (huntNeedSearchJumps, or the fleet's measured
+	// sortie when longer); 0 when not estimated, and huntPickNeed then
+	// counts the one trip.
+	EstJumps int
 }
 
 // home reports whether the need is delivered to the home system. Only our own

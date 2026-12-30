@@ -80,7 +80,8 @@ func huntNeedRadius(dry int) int {
 }
 
 // huntPickNeed chooses the need paying the most per jump:
-// Reward / (jumpsTo(ground) + jumpsTo(target) + 1). Only needs whose ground is
+// Reward / (jumps + 1), where jumps is the need's EstJumps or, when that is
+// shorter or unset, jumpsTo(ground) + jumpsTo(target). Only needs whose ground is
 // known and within radius jumps, and whose target is reachable, qualify.
 // jumpsTo returns a negative number for an unreachable system.
 func huntPickNeed(needs []huntNeed, jumpsTo func(systemID string) int, radius int) (huntNeed, bool) {
@@ -102,7 +103,8 @@ func huntPickNeed(needs []huntNeed, jumpsTo func(systemID string) int, radius in
 		if jt < 0 || jt > radius {
 			continue
 		}
-		score := float64(n.Reward) / float64(jg+jt+1)
+		j := max(jg+jt, n.EstJumps)
+		score := float64(n.Reward) / float64(j+1)
 		if !found || score > bestScore {
 			best, bestScore, found = n, score, true
 		}
@@ -481,10 +483,17 @@ func huntNeedJob(ctx context.Context, deps HuntDeps, out io.Writer, who string, 
 			continue
 		}
 		// The trip out to the ground and on to the delivery base, both
-		// counted from here as huntPickNeed counts them, or the fleet's
-		// measured sortie length for the item when that is longer.
+		// counted from here as huntPickNeed counts them, plus a hop for each
+		// further ground the parts wanted will take (huntNeedSearchJumps),
+		// or the fleet's measured sortie length for the item when longer.
+		// The need is ranked on the same jumps it is priced on.
 		if jg, jt := jumps(n.GroundSystem), jumps(n.SystemID); jg >= 0 && jt >= 0 {
-			j := huntNeedTripJumps(ctx, deps, n.ItemID, jg+jt)
+			search := jg + jt
+			if per, est := huntNeedPartsPerGround(ctx, nk, n.Species, n.ItemID, huntNow(deps)); est {
+				search = huntNeedSearchJumps(search, n.Quantity-huntNeedHeld(st, n), per)
+			}
+			j := huntNeedTripJumps(ctx, deps, n.ItemID, search)
+			n.EstJumps = j
 			if cost := huntNeedFuelCost(deps, j); !huntNeedPays(n.Reward, cost) {
 				fmt.Fprintf(out, "hunt: skip need %s (%s): %d cr does not clear %.1fx the ~%d cr of fuel for %d jump(s)\n", //nolint:errcheck
 					e.MissionID, e.Title, n.Reward, huntNeedRewardMargin, cost, j)
