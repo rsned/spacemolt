@@ -25,9 +25,32 @@ import (
 // Deliberately narrow: only the "Already docked" refusal is swallowed. Every
 // other failure -- refused permission, a destroyed ship -- still propagates,
 // so this cannot become a blanket "ignore dock errors".
+//
+// A dock refused by a hold (a customs station scans a ship as it arrives and
+// refuses the dock until the inspection ends, about three ticks) is tried
+// again each tick, for at most holdWaitTicks, so arriving at a customs
+// station does not fail the task (live 2026-12-31: craftsman-3's craft_node
+// and deliver failed on every visit to one).
 func dockIdempotent(ctx context.Context, c game.GameClient) error {
-	if err := c.Dock(ctx); err != nil && !strings.Contains(err.Error(), "Already docked") {
+	err := c.Dock(ctx)
+	for range holdWaitTicks {
+		if !isHoldRefusal(err) {
+			break
+		}
+		settle(ctx, game.SleepTick)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err = c.Dock(ctx)
+	}
+	if err != nil && !strings.Contains(err.Error(), "Already docked") {
 		return err
 	}
 	return nil
+}
+
+// isHoldRefusal reports whether err is the server refusing a move because a
+// hold is on the ship ("... holds you with a warp scrambler ...").
+func isHoldRefusal(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "holds you")
 }
