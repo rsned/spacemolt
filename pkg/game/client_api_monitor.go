@@ -317,6 +317,7 @@ var actionResponseTypes = map[string]reflect.Type{
 	"status":                reflect.TypeOf(serverapi.FleetResponse{}), // fleet status (observed 2026-11-28)
 	"fleet_travel":          reflect.TypeOf(serverapi.FleetTravelResponse{}),
 	"fleet_jump":            reflect.TypeOf(serverapi.FleetJumpResponse{}),
+	"fleet_undock":          reflect.TypeOf(serverapi.FleetUndockResponse{}),
 	"login":                 reflect.TypeOf(serverapi.LoginResponse{}),
 	"register":              reflect.TypeOf(serverapi.RegisterResponse{}),
 	// Message-only / empty-result actions reuse MessageResponse

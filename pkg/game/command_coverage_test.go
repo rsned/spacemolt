@@ -100,6 +100,9 @@ var ignoredCommands = map[string]string{
 	//
 	// Only add an entry here for a command the client genuinely cannot receive a
 	// response for (a different API version, or a subscription we never open).
+	"subscribe_battles":   "battle-watch subscription the client never opens; no client method (2027-01-01)",
+	"unsubscribe_battles": "battle-watch subscription the client never opens; no client method (2027-01-01)",
+	"get_battles":         "battle-list query with no client method yet, so no reply can arrive to field-check (2027-01-01)",
 }
 
 func TestServerCommandsCoveredByClient(t *testing.T) {

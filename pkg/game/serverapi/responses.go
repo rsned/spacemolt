@@ -3187,14 +3187,22 @@ type FleetTravelResponse struct {
 // FleetJumpResponse is the notice a fleet member gets when the leader jumps
 // (action "fleet_jump", observed 2026-11-28). On a Pathfinder launch it
 // carries the bearing and no arrival tick: the fleet drifts in open space and
-// get_location tracks it. A lane jump's notice is not yet observed; any new
-// field it carries will show up as an API-change warning.
+// get_location tracks it. A lane jump carries arrival_tick instead of a
+// bearing (observed 2027-01-01).
 type FleetJumpResponse struct {
 	Action          string `json:"action"`
+	ArrivalTick     int64  `json:"arrival_tick,omitempty"`
 	Bearing         int    `json:"bearing,omitempty"`
 	Destination     string `json:"destination"`
 	DestinationName string `json:"destination_name"`
 	Message         string `json:"message"`
+}
+
+// FleetUndockResponse is the OK reply when a fleet leader undocks and the
+// fleet leaves with them (action "fleet_undock", observed 2027-01-01).
+type FleetUndockResponse struct {
+	Action  string `json:"action"`
+	Message string `json:"message"`
 }
 
 // DistressSignalResponse wraps the response from distress_signal command.
