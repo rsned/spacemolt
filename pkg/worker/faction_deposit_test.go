@@ -3,10 +3,14 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/rsned/spacemolt/pkg/game"
+	"github.com/rsned/spacemolt/pkg/outcomes"
 )
 
 // depositFake answers view_storage with a fixed stock and records every
@@ -155,5 +159,78 @@ func TestFactionDepositAllUndockedIsNoop(t *testing.T) {
 func TestFactionDepositAllIsSupported(t *testing.T) {
 	if !supported["faction_deposit_all"] {
 		t.Error(`"faction_deposit_all" missing from the supported command set`)
+	}
+}
+
+// A deposit the hold list stops is not a failure, but it did not happen
+// either: the runner leaves a note saying so, which the task outcome carries
+// (live 2027-01-01: faction_deposit purified_water reported ok at two stations
+// while the water stayed in the crafters' own storage and a life support
+// plant starved).
+func TestDispatchFactionDepositHeldLeavesANote(t *testing.T) {
+	c := &depositFake{docked: "cj", held: map[string]int{"purified_water": 736}}
+	d := &WorkerDispatch{Client: c, Out: io.Discard, ConsignOffered: map[string]bool{"purified_water": true}}
+	if err := d.Run(context.Background(), []string{"faction_deposit", "purified_water"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.deposits) != 0 {
+		t.Fatalf("deposited %+v, want the held item left alone", c.deposits)
+	}
+	note := d.TakeNote()
+	if !strings.Contains(note, "purified_water") || !strings.Contains(note, "not deposited") {
+		t.Fatalf("note = %q, want it to say purified_water was not deposited", note)
+	}
+	if again := d.TakeNote(); again != "" {
+		t.Fatalf("second TakeNote = %q, want it cleared", again)
+	}
+}
+
+// An ordinary deposit leaves no note, and does not inherit one from an
+// earlier command.
+func TestDispatchFactionDepositUnheldLeavesNoNote(t *testing.T) {
+	c := &depositFake{docked: "cj", held: map[string]int{"purified_water": 5, "coolant_fluid": 40}}
+	d := &WorkerDispatch{Client: c, Out: io.Discard, ConsignOffered: map[string]bool{"purified_water": true}}
+	if err := d.Run(context.Background(), []string{"faction_deposit", "purified_water"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Run(context.Background(), []string{"faction_deposit", "coolant_fluid"}); err != nil {
+		t.Fatal(err)
+	}
+	if note := d.TakeNote(); note != "" {
+		t.Fatalf("note = %q after a real deposit, want none", note)
+	}
+}
+
+type noteRunner struct{ note string }
+
+func (n *noteRunner) Run(context.Context, []string) error { return nil }
+func (n *noteRunner) TakeNote() string                    { s := n.note; n.note = ""; return s }
+
+// recordTask stores a runner's note as the reason on an ok outcome, so
+// fleet-do and the line dashboard show "ok: <note>" instead of a bare ok.
+func TestRecordTaskCarriesTheRunnersNote(t *testing.T) {
+	dir := t.TempDir()
+	deps := StandingDeps{
+		Outcomes: outcomes.New(dir),
+		Runner:   &noteRunner{note: "purified_water not deposited: held"},
+		NowFn:    func() time.Time { return time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC) },
+	}
+	deps.recordTask("task:7", "faction_deposit purified_water", nil)
+	deps.recordTask("task:8", "faction_deposit coolant_fluid", nil)
+	deps.Runner = &noteRunner{note: "ignored on failure"}
+	deps.recordTask("task:9", "dock", errors.New("boom"))
+
+	got, err := outcomes.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := got["task:7"]; o.Status != outcomes.StatusOK || o.Reason != "purified_water not deposited: held" {
+		t.Errorf("task:7 = %+v, want ok with the note as its reason", o)
+	}
+	if o := got["task:8"]; o.Status != outcomes.StatusOK || o.Reason != "" {
+		t.Errorf("task:8 = %+v, want a bare ok", o)
+	}
+	if o := got["task:9"]; o.Status != outcomes.StatusFailed || o.Reason != "boom" {
+		t.Errorf("task:9 = %+v, want failed: boom", o)
 	}
 }

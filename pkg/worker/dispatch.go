@@ -117,6 +117,9 @@ type WorkerDispatch struct {
 	// (lane travel, with the run's extra systems to avoid) are seams too.
 	frontierSurvey func(ctx context.Context) (int, error)
 	frontierNav    func(ctx context.Context, system, poi string, avoid map[string]string) error
+	// note is what the last command left for its outcome (see TakeNote).
+	noteMu sync.Mutex
+	note   string
 	// frontierHalt is why the frontier role stopped for the operator (survey
 	// power under 90); it lasts until the worker restarts.
 	frontierHalt string
@@ -430,6 +433,7 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 	}
 	cmd := tokens[0]
 	args := tokens[1:]
+	d.TakeNote() // a note belongs to the command that left it
 	if why, skip := d.redundant(cmd, args); skip {
 		fmt.Fprintf(d.Out, "%s: %s; skipped\n", cmd, why) //nolint:errcheck
 		return nil
@@ -541,6 +545,10 @@ func (d *WorkerDispatch) Run(ctx context.Context, tokens []string) error {
 			return fmt.Errorf("faction_deposit: want ITEM, got %v", args)
 		}
 		if d.depositHeld(ctx)[args[0]] {
+			// Not a failure, but not a deposit either: say so in the log and
+			// on the task outcome, so an ok here is not read as "deposited".
+			d.setNote(fmt.Sprintf("%s not deposited: held in own storage for consign, shopkeep or a price spike; "+
+				"`deliver %s QTY <base> <base> faction` moves it", args[0], args[0]))
 			return nil
 		}
 		return FactionDeposit(ctx, d.Client, args[0])
@@ -1245,6 +1253,27 @@ func (d *WorkerDispatch) stationAccess(ctx context.Context) *StationAccess {
 	})
 
 	return d.access
+}
+
+// setNote records why the command just run did less than its name says, and
+// logs it. TakeNote hands it to whoever records the outcome.
+func (d *WorkerDispatch) setNote(note string) {
+	fmt.Fprintf(d.Out, "note: %s\n", note) //nolint:errcheck
+	d.noteMu.Lock()
+	d.note = note
+	d.noteMu.Unlock()
+}
+
+// TakeNote returns and clears the note left by the last command: a reason an
+// ok result should carry (a deposit the hold list stopped). Empty when the
+// command did what it says.
+func (d *WorkerDispatch) TakeNote() string {
+	d.noteMu.Lock()
+	defer d.noteMu.Unlock()
+	note := d.note
+	d.note = ""
+
+	return note
 }
 
 // depositHeld is the set of items faction deposits leave in personal storage:

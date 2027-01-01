@@ -258,7 +258,7 @@ func RunStanding(ctx context.Context, role Role, deps StandingDeps) error {
 			fmt.Fprintf(deps.Out, "⏰ [scheduled %s] %s\n", t.Frequency, t.Command) //nolint:errcheck
 			err := deps.runLine(ctx, t.Command)
 			if ctx.Err() == nil { // a shutdown mid-command is not a failure of the work
-				deps.Outcomes.Record(fmt.Sprintf("task:%d", t.ID), t.Command, err, deps.NowFn())
+				deps.recordTask(fmt.Sprintf("task:%d", t.ID), t.Command, err)
 			}
 		}
 		deps.Scheduler.StartLoop(ctx, deps.ScheduleInterval, deps.ExecMu, run, deps.NowFn)
@@ -376,6 +376,26 @@ func RunStanding(ctx context.Context, role Role, deps StandingDeps) error {
 			return nil
 		}
 	}
+}
+
+// noteTaker is implemented by a CommandRunner whose commands can leave a note
+// for their outcome: a reason an ok result should carry. WorkerDispatch does.
+type noteTaker interface{ TakeNote() string }
+
+// recordTask stores a scheduled task's outcome. A task that succeeded but left
+// a note (a deposit the hold list stopped) is recorded ok with the note as its
+// reason, which fleet-do and the line dashboard print.
+func (deps StandingDeps) recordTask(key, command string, err error) {
+	if err == nil {
+		if nt, ok := deps.Runner.(noteTaker); ok {
+			if note := nt.TakeNote(); note != "" {
+				deps.Outcomes.RecordStatus(key, command, outcomes.StatusOK, note, deps.NowFn())
+
+				return
+			}
+		}
+	}
+	deps.Outcomes.Record(key, command, err, deps.NowFn())
 }
 
 // serverCallReporter is implemented by a CommandRunner that can report how many
