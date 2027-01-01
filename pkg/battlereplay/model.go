@@ -138,6 +138,34 @@ type Frame struct {
 	Kills   []Kill      `json:"kills,omitempty"`
 	Repairs []Repair    `json:"repairs,omitempty"`
 	Chatter []Chatter   `json:"chatter,omitempty"`
+	// Artillery and Mines are damage sources that are not participants, so
+	// they never appear in Shots: a station battery shelling from another
+	// POI, and mines detonating on a ship.
+	Artillery []Artillery `json:"artillery,omitempty"`
+	Mines     []Mine      `json:"mines,omitempty"`
+}
+
+// Artillery is one shell a station battery at another POI fired into the
+// battle. Hit is always written: a miss carries no damage and no kill, so the
+// shell itself is the only record that the battery fired.
+type Artillery struct {
+	StationID   string `json:"station_id"`
+	StationName string `json:"station_name,omitempty"`
+	Battery     string `json:"battery,omitempty"`
+	TargetID    string `json:"target_id"`
+	DamageType  string `json:"damage_type,omitempty"`
+	Hit         bool   `json:"hit"`
+	Damage      int    `json:"damage,omitempty"`
+	Destroyed   bool   `json:"destroyed,omitempty"`
+}
+
+// Mine is one mine detonating on a participant.
+type Mine struct {
+	MineType   string `json:"mine_type"`
+	TargetID   string `json:"target_id"`
+	DamageType string `json:"damage_type,omitempty"`
+	Damage     int    `json:"damage"`
+	Destroyed  bool   `json:"destroyed,omitempty"`
 }
 
 // ShipState is one combatant's drawable state at one tick.

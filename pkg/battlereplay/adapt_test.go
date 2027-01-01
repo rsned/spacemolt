@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/rsned/spacemolt/pkg/game/serverapi"
@@ -459,5 +460,57 @@ func TestAdaptWithoutSummary(t *testing.T) {
 	}
 	if m.SystemName != "" {
 		t.Errorf("system NAME has no log field; want empty without a summary, got %q", m.SystemName)
+	}
+}
+
+// A battery miss has no damage and no kill, so the artillery entry is the only
+// trace that it fired: it must survive both the wire decode and the adapt.
+// Entry shape from battle 070cb850aad66bbc3cc3a883d12ae2be, tick 2810506.
+func TestAdaptKeepsArtilleryAndMines(t *testing.T) {
+	const wire = `{"battle_id":"b","status":"completed","total_ticks":1,"entries":[{
+		"battle_id":"b","system_id":"glenhaven","tick":2810506,
+		"snapshots":[{"player_id":"p1","username":"Stalwart","kind":"pirate","side_id":1,"ship_class":"eviction_notice","hull":480,"max_hull":480}],
+		"artillery":[{"station_id":"s1","station_name":"Stairway To Heaven","battery":"Bombardment Battery","target_id":"p1","damage_type":"explosive"}],
+		"mines":[{"target_id":"p1","mine_type":"scrap_mines","damage":44,"damage_type":"explosive"}]}]}`
+	var page serverapi.GetBattleLogResponse
+	if err := json.Unmarshal([]byte(wire), &page); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	// The raw export re-marshals the decoded page, so the lists must round-trip.
+	raw, err := json.Marshal(page)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var back struct {
+		Entries []map[string]json.RawMessage `json:"entries"`
+	}
+	if err = json.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("re-decode: %v", err)
+	}
+	for _, key := range []string{"artillery", "mines"} {
+		if _, ok := back.Entries[0][key]; !ok {
+			t.Errorf("raw page lost %q", key)
+		}
+	}
+
+	m := Adapt([]serverapi.GetBattleLogResponse{page}, nil)
+	if len(m.Frames) != 1 {
+		t.Fatalf("frames = %d, want 1", len(m.Frames))
+	}
+	f := m.Frames[0]
+	if len(f.Artillery) != 1 || f.Artillery[0].StationName != "Stairway To Heaven" ||
+		f.Artillery[0].TargetID != "p1" || f.Artillery[0].Hit {
+		t.Errorf("artillery = %+v, want one missed shell at p1 from Stairway To Heaven", f.Artillery)
+	}
+	if len(f.Mines) != 1 || f.Mines[0].MineType != "scrap_mines" || f.Mines[0].Damage != 44 {
+		t.Errorf("mines = %+v, want one 44-damage scrap mine", f.Mines)
+	}
+	out, err := json.Marshal(f.Artillery[0])
+	if err != nil {
+		t.Fatalf("marshal artillery: %v", err)
+	}
+	if !strings.Contains(string(out), `"hit":false`) {
+		t.Errorf("a miss must be written explicitly, got %s", out)
 	}
 }

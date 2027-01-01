@@ -131,6 +131,20 @@ func Adapt(pages []serverapi.GetBattleLogResponse, summary *serverapi.BattleSumm
 			f.Chatter = append(f.Chatter, Chatter{PlayerID: c.PlayerID, Reason: c.Reason, ChosenTarget: c.ChosenTarget})
 		}
 
+		for _, x := range e.Artillery {
+			f.Artillery = append(f.Artillery, Artillery{
+				StationID: x.StationID, StationName: x.StationName, Battery: x.Battery,
+				TargetID: x.TargetID, DamageType: x.DamageType,
+				Hit: x.Hit, Damage: x.Damage, Destroyed: x.Destroyed,
+			})
+		}
+		for _, x := range e.Mines {
+			f.Mines = append(f.Mines, Mine{
+				MineType: x.MineType, TargetID: x.TargetID, DamageType: x.DamageType,
+				Damage: x.Damage, Destroyed: x.Destroyed,
+			})
+		}
+
 		// Kills are applied AFTER this frame's ships are emitted, so the victim
 		// is still drawn on the tick it dies — that is the tick the explosion
 		// plays on.
