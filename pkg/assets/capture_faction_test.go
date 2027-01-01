@@ -282,3 +282,78 @@ func TestCaptureFactionNoKnownBasesIsAQuietNoOp(t *testing.T) {
 		t.Errorf("want a quiet no-op, got %v", err)
 	}
 }
+
+// TestCaptureFactionForcedWritesForANonCaptor pins the hand-run capture: an
+// operator running capture_faction in play_as from a member that is not the
+// designated captor gets the capture written, where the scheduled worker pass
+// from the same member stays a no-op (live 2027-01-01: a hand-run capture from
+// craftsman-1 returned quietly and wrote nothing).
+func TestCaptureFactionForcedWritesForANonCaptor(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2027, 1, 1, 4, 0, 0, 0, time.UTC)
+
+	for _, id := range []string{"aaa", "zzz"} {
+		if err := st.UpsertProfile(ctx, Profile{PlayerID: id, FactionID: "fac1", CapturedAt: now}); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+
+	f := newFactionFake("zzz", "fac1", "base_a") // not the captor: "aaa" is
+	f.raw["faction_info"] = []byte(`{"id":"fac1","name":"Iron Compact","treasury":1000}`)
+	f.frames[""] = []byte(`{"faction_id":"fac1","base_id":"base_a",` +
+		`"items":[{"item_id":"iron_ore","quantity":9}]}`)
+
+	if err := CaptureFaction(ctx, f, st, "agent-z", now); err != nil {
+		t.Fatalf("CaptureFaction: %v", err)
+	}
+	if bases, _, err := st.LoadFactionStorage(ctx, "fac1", nil); err != nil || len(bases) != 0 {
+		t.Fatalf("scheduled capture from a non-captor wrote %v (err %v), want nothing", bases, err)
+	}
+
+	if err := CaptureFactionForced(ctx, f, st, "agent-z", now); err != nil {
+		t.Fatalf("CaptureFactionForced: %v", err)
+	}
+	bases, _, err := st.LoadFactionStorage(ctx, "fac1", nil)
+	if err != nil {
+		t.Fatalf("LoadFactionStorage: %v", err)
+	}
+	if len(bases) != 1 || bases[0].BaseID != "base_a" {
+		t.Fatalf("forced capture wrote %v, want base_a", bases)
+	}
+}
+
+// Bucket contents in a view_faction_storage reply are decoded and survive a
+// store round trip, so a base carried forward from the ledger keeps them.
+func TestFactionStorageBucketsDecodeAndRoundTrip(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2027, 1, 1, 11, 0, 0, 0, time.UTC)
+
+	base, _, ok, err := FactionStorageFrom([]byte(`{"faction_id":"fac1","base_id":"base_a",` +
+		`"items":[{"item_id":"iron_ore","quantity":9}],` +
+		`"buckets":[{"id":"bk1","name":"Maintainence","cap_per_item":100000,"package_cap":1000,` +
+		`"items":[{"item_id":"armor_plate","name":"Armor Plate","quantity":3}]},` +
+		`{"id":"bk2","name":"Empty","items":[]}]}`))
+	if err != nil || !ok {
+		t.Fatalf("FactionStorageFrom: ok=%v err=%v", ok, err)
+	}
+	if len(base.Buckets) != 2 || base.Buckets[0].Name != "Maintainence" || len(base.Buckets[0].Items) != 1 {
+		t.Fatalf("decoded buckets = %+v", base.Buckets)
+	}
+
+	if err = st.ReplaceFactionStorage(ctx, "fac1", []FactionStorageBase{base}, now); err != nil {
+		t.Fatalf("ReplaceFactionStorage: %v", err)
+	}
+	got, _, err := st.LoadFactionStorage(ctx, "fac1", nil)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("LoadFactionStorage: %v, %+v", err, got)
+	}
+	if len(got[0].Items) != 1 || got[0].Items[0].ItemID != "iron_ore" {
+		t.Errorf("main items = %+v, want iron_ore only", got[0].Items)
+	}
+	if len(got[0].Buckets) != 1 || got[0].Buckets[0].ID != "bk1" || got[0].Buckets[0].Name != "Maintainence" ||
+		len(got[0].Buckets[0].Items) != 1 || got[0].Buckets[0].Items[0].Quantity != 3 {
+		t.Errorf("loaded buckets = %+v, want bk1 with 3 armor plate (an empty bucket stores no rows)", got[0].Buckets)
+	}
+}

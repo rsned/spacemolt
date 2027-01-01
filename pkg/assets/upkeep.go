@@ -116,13 +116,16 @@ type UpkeepFacility struct {
 
 // StationUpkeep is the upkeep runway of one station.
 type StationUpkeep struct {
-	BaseID       string           `json:"base_id"`
-	FacilitiesAt time.Time        `json:"facilities_at"`
-	StockAt      time.Time        `json:"stock_at"`
-	DaysLeft     float64          `json:"days_left"` // shortest item runway; -1 = none
-	Status       string           `json:"status"`
-	Items        []UpkeepItem     `json:"items"`
-	Facilities   []UpkeepFacility `json:"facilities"`
+	BaseID       string    `json:"base_id"`
+	FacilitiesAt time.Time `json:"facilities_at"`
+	StockAt      time.Time `json:"stock_at"`
+	// StockBucket names the storage bucket the stock was read from, when the
+	// station's upkeep is pointed at one; empty means main faction storage.
+	StockBucket string           `json:"stock_bucket,omitempty"`
+	DaysLeft    float64          `json:"days_left"` // shortest item runway; -1 = none
+	Status      string           `json:"status"`
+	Items       []UpkeepItem     `json:"items"`
+	Facilities  []UpkeepFacility `json:"facilities"`
 }
 
 func upkeepStatus(days float64) string {
@@ -247,22 +250,53 @@ func daysKey(d float64) float64 {
 	return d
 }
 
-// StationStock returns the station's faction-storage stock by item plus its
-// fuel tank under "fuel", and when the storage was read.
-func (s *Store) StationStock(ctx context.Context, baseID string) (map[string]float64, time.Time, error) {
+// upkeepBucket returns the storage bucket the station's upkeep is pointed at,
+// from its newest `station info` reading; empty id when it burns main storage
+// or has no reading.
+func (s *Store) upkeepBucket(ctx context.Context, baseID string) (id, name string) {
+	var raw string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT raw FROM station_info_snapshots WHERE base_id=? ORDER BY captured_at DESC, rowid DESC LIMIT 1`, baseID).Scan(&raw)
+	if err != nil || raw == "" {
+		return "", ""
+	}
+	var info struct {
+		ID   string `json:"upkeep_bucket_id"`
+		Name string `json:"upkeep_bucket_name"`
+	}
+	if json.Unmarshal([]byte(raw), &info) != nil {
+		return "", ""
+	}
+
+	return info.ID, info.Name
+}
+
+// StationStock returns the stock the station's upkeep burns, by item, plus its
+// fuel tank under "fuel", when the storage was read, and the bucket it came
+// from. That is main faction storage, or, when the station's upkeep is pointed
+// at a storage bucket, that bucket alone (bucket is then its name).
+func (s *Store) StationStock(ctx context.Context, baseID string) (map[string]float64, time.Time, string, error) {
 	stock := map[string]float64{}
 	var newest time.Time
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT item_id, sum(quantity), max(captured_at) FROM faction_storage_items WHERE base_id=? GROUP BY item_id`, baseID)
+	bucketID, bucket := s.upkeepBucket(ctx, baseID)
+	query, args := `SELECT item_id, sum(quantity), max(captured_at) FROM faction_storage_items WHERE base_id=? GROUP BY item_id`, []any{baseID}
+	if bucketID != "" {
+		if bucket == "" {
+			bucket = bucketID
+		}
+		query = `SELECT item_id, sum(quantity), max(captured_at) FROM faction_bucket_items WHERE base_id=? AND bucket_id=? GROUP BY item_id`
+		args = append(args, bucketID)
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, newest, fmt.Errorf("assets: station stock %s: %w", baseID, err)
+		return nil, newest, "", fmt.Errorf("assets: station stock %s: %w", baseID, err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only
 	for rows.Next() {
 		var item, at string
 		var q float64
 		if serr := rows.Scan(&item, &q, &at); serr != nil {
-			return nil, newest, fmt.Errorf("assets: station stock %s: %w", baseID, serr)
+			return nil, newest, "", fmt.Errorf("assets: station stock %s: %w", baseID, serr)
 		}
 		stock[item] = q
 		if t := parseCapturedAt(at); t.After(newest) {
@@ -270,7 +304,7 @@ func (s *Store) StationStock(ctx context.Context, baseID string) (map[string]flo
 		}
 	}
 	if rerr := rows.Err(); rerr != nil {
-		return nil, newest, fmt.Errorf("assets: station stock %s: %w", baseID, rerr)
+		return nil, newest, "", fmt.Errorf("assets: station stock %s: %w", baseID, rerr)
 	}
 	var fuel float64
 	err = s.db.QueryRowContext(ctx,
@@ -278,7 +312,7 @@ func (s *Store) StationStock(ctx context.Context, baseID string) (map[string]flo
 	if err == nil {
 		stock["fuel"] += fuel
 	}
-	return stock, newest, nil
+	return stock, newest, bucket, nil
 }
 
 // StationUpkeepReport combines the newest facility pass with current stock.
@@ -288,12 +322,13 @@ func (s *Store) StationUpkeepReport(ctx context.Context, baseID string, cat Upke
 	if err != nil || !ok {
 		return StationUpkeep{}, ok, err
 	}
-	stock, at, err := s.StationStock(ctx, baseID)
+	stock, at, bucket, err := s.StationStock(ctx, baseID)
 	if err != nil {
 		return StationUpkeep{}, false, err
 	}
 	u := ComputeUpkeep(baseID, r.Facilities, stock, cat)
 	u.StockAt = at
+	u.StockBucket = bucket
 	u.FacilitiesAt = r.FacilitiesAt
 	return u, true, nil
 }

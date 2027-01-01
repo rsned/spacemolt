@@ -339,6 +339,15 @@ func FactionStorageFrom(raw []byte) (FactionStorageBase, string, bool, error) {
 			ItemID: it.ItemID, Name: it.Name, Quantity: it.Quantity, Size: it.Size,
 		})
 	}
+	for _, b := range resp.Buckets {
+		bk := FactionBucket{ID: b.ID, Name: b.Name}
+		for _, it := range b.Items {
+			bk.Items = append(bk.Items, StorageItem{
+				ItemID: it.ItemID, Name: it.Name, Quantity: it.Quantity, Size: it.Size,
+			})
+		}
+		out.Buckets = append(out.Buckets, bk)
+	}
 
 	return out, resp.Hint, true, nil
 }

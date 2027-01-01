@@ -253,6 +253,24 @@ CREATE TABLE IF NOT EXISTS faction_storage_items (
 );
 CREATE INDEX IF NOT EXISTS idx_faction_storage_items_item ON faction_storage_items(item_id);
 
+-- What each named storage extension ("bucket") at a base holds. Kept apart
+-- from faction_storage_items, which is main storage only: a station whose
+-- upkeep is pointed at a bucket burns the bucket and nothing else. Replaced
+-- with the rest of the faction's storage on every capture.
+CREATE TABLE IF NOT EXISTS faction_bucket_items (
+    faction_id  TEXT NOT NULL,
+    base_id     TEXT NOT NULL,
+    bucket_id   TEXT NOT NULL,
+    bucket_name TEXT NOT NULL DEFAULT '',
+    item_id     TEXT NOT NULL,
+    name        TEXT NOT NULL DEFAULT '',
+    quantity    REAL NOT NULL DEFAULT 0,
+    size        INTEGER NOT NULL DEFAULT 0,
+    captured_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (faction_id, base_id, bucket_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_faction_bucket_items_base ON faction_bucket_items(base_id, bucket_id);
+
 -- Lifetime death and loss counters, straight off get_status. APPEND-ON-CHANGE:
 -- a row is written only when a counter differs from the agent's latest row, so
 -- the table is a series of events rather than one hourly row per agent.

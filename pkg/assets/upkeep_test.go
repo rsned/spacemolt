@@ -226,3 +226,85 @@ func TestLoadUpkeepCatalog(t *testing.T) {
 		t.Fatalf("cat = %v", cat)
 	}
 }
+
+// A station whose upkeep is pointed at a storage bucket burns the bucket, not
+// main faction storage, so the runway reads the bucket (live 2027-01-01: the
+// panel showed zero armor plate, scrubber cartridges and purified water at a
+// station whose bucket held weeks of each).
+func TestStationUpkeepReport_ReadsTheUpkeepBucket(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	now := time.Date(2027, 1, 1, 11, 0, 0, 0, time.UTC)
+	if err := st.InsertBaseSnapshot(ctx, "a", BaseSnapshot{BaseID: "b"}, now); err != nil {
+		t.Fatal(err)
+	}
+	facs := []FacilityRow{{FacilityID: "ls", Name: "Recycler", MaintenanceSatisfied: boolp(true),
+		UpkeepBurn: map[string]float64{"purified_water": 1, "armor_plate": 1}}}
+	if err := st.InsertFacilityRows(ctx, "b", "a", facs, now); err != nil {
+		t.Fatal(err)
+	}
+	// Main storage holds plenty of armor plate and no water; the bucket the
+	// other way round. Only the bucket counts.
+	if err := st.ReplaceFactionStorage(ctx, "crft", []FactionStorageBase{{
+		BaseID: "b",
+		Items:  []StorageItem{{ItemID: "armor_plate", Quantity: 8640}},
+		Buckets: []FactionBucket{
+			{ID: "bk1", Name: "Maintainence", Items: []StorageItem{{ItemID: "purified_water", Quantity: 864}}},
+			{ID: "bk2", Name: "Spare", Items: []StorageItem{{ItemID: "armor_plate", Quantity: 500}}},
+		},
+	}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertStationInfo(ctx, "a", StationInfoSnapshot{BaseID: "b", Name: "B",
+		Raw: `{"base_id":"b","upkeep_bucket_id":"bk1","upkeep_bucket_name":"Maintainence"}`}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	u, ok, err := st.StationUpkeepReport(ctx, "b", nil)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	stock := map[string]float64{}
+	for _, it := range u.Items {
+		stock[it.ItemID] = it.Stock
+	}
+	if stock["purified_water"] != 864 || stock["armor_plate"] != 0 {
+		t.Fatalf("stock = %v, want the bucket's 864 water and no armor plate", stock)
+	}
+	if u.StockBucket != "Maintainence" || u.StockAt.IsZero() {
+		t.Fatalf("StockBucket = %q, StockAt = %v, want the bucket named and dated", u.StockBucket, u.StockAt)
+	}
+}
+
+// With no upkeep bucket set the runway still reads main storage, bucket
+// contents or not.
+func TestStationUpkeepReport_NoUpkeepBucketReadsMainStorage(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	now := time.Date(2027, 1, 1, 11, 0, 0, 0, time.UTC)
+	if err := st.InsertBaseSnapshot(ctx, "a", BaseSnapshot{BaseID: "b"}, now); err != nil {
+		t.Fatal(err)
+	}
+	facs := []FacilityRow{{FacilityID: "ls", Name: "Recycler", MaintenanceSatisfied: boolp(true),
+		UpkeepBurn: map[string]float64{"armor_plate": 1}}}
+	if err := st.InsertFacilityRows(ctx, "b", "a", facs, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceFactionStorage(ctx, "crft", []FactionStorageBase{{
+		BaseID:  "b",
+		Items:   []StorageItem{{ItemID: "armor_plate", Quantity: 864}},
+		Buckets: []FactionBucket{{ID: "bk1", Name: "Storage Extension", Items: []StorageItem{{ItemID: "armor_plate", Quantity: 5}}}},
+	}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertStationInfo(ctx, "a", StationInfoSnapshot{BaseID: "b", Name: "B", Raw: `{"base_id":"b"}`}, now); err != nil {
+		t.Fatal(err)
+	}
+	u, ok, err := st.StationUpkeepReport(ctx, "b", nil)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if len(u.Items) != 1 || u.Items[0].Stock != 864 || u.StockBucket != "" {
+		t.Fatalf("u = %+v, want main storage's 864 and no bucket named", u)
+	}
+}

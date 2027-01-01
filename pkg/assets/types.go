@@ -185,4 +185,14 @@ type FactionStorageBase struct {
 	FuelReserve  int
 	FuelCapacity int
 	Items        []StorageItem
+	// Buckets are the base's named storage extensions that hold anything. A
+	// station's upkeep can be pointed at one, and then burns only that.
+	Buckets []FactionBucket
+}
+
+// FactionBucket is one named storage extension and what it holds.
+type FactionBucket struct {
+	ID    string
+	Name  string
+	Items []StorageItem
 }

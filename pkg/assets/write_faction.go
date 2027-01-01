@@ -39,6 +39,10 @@ func (s *Store) ReplaceFactionStorage(ctx context.Context, factionID string, bas
 			`DELETE FROM faction_storage_items WHERE faction_id = ?`, factionID); err != nil {
 			return fmt.Errorf("assets: clear faction storage items for %s: %w", factionID, err)
 		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM faction_bucket_items WHERE faction_id = ?`, factionID); err != nil {
+			return fmt.Errorf("assets: clear faction bucket items for %s: %w", factionID, err)
+		}
 		for _, b := range bases {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO faction_storage
@@ -55,6 +59,18 @@ func (s *Store) ReplaceFactionStorage(ctx context.Context, factionID string, bas
 					factionID, b.BaseID, it.ItemID, it.Name, it.Quantity, it.Size, ts); err != nil {
 					return fmt.Errorf("assets: insert faction storage item %s/%s/%s: %w",
 						factionID, b.BaseID, it.ItemID, err)
+				}
+			}
+			for _, bk := range b.Buckets {
+				for _, it := range bk.Items {
+					if _, err := tx.ExecContext(ctx, `
+						INSERT INTO faction_bucket_items
+							(faction_id, base_id, bucket_id, bucket_name, item_id, name, quantity, size, captured_at)
+						VALUES (?,?,?,?,?,?,?,?,?)`,
+						factionID, b.BaseID, bk.ID, bk.Name, it.ItemID, it.Name, it.Quantity, it.Size, ts); err != nil {
+						return fmt.Errorf("assets: insert faction bucket item %s/%s/%s/%s: %w",
+							factionID, b.BaseID, bk.ID, it.ItemID, err)
+					}
 				}
 			}
 		}
@@ -105,6 +121,11 @@ func (s *Store) LoadFactionStorage(ctx context.Context, factionID string, r Base
 			return nil, time.Time{}, err
 		}
 		out[i].Items = items
+		buckets, err := s.loadFactionBuckets(ctx, factionID, rawIDs[i])
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		out[i].Buckets = buckets
 	}
 
 	return out, at, nil
@@ -129,6 +150,38 @@ func (s *Store) loadFactionStorageItems(ctx context.Context, factionID, baseID s
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("assets: iterate faction storage items %s/%s: %w", factionID, baseID, err)
+	}
+
+	return out, nil
+}
+
+// loadFactionBuckets returns the stored buckets of one base, each with its
+// items. A bucket that held nothing has no rows and is not returned.
+func (s *Store) loadFactionBuckets(ctx context.Context, factionID, baseID string) ([]FactionBucket, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT bucket_id, bucket_name, item_id, name, quantity, size FROM faction_bucket_items
+		 WHERE faction_id = ? AND base_id = ? ORDER BY bucket_id, item_id`, factionID, baseID)
+	if err != nil {
+		return nil, fmt.Errorf("assets: load faction buckets %s/%s: %w", factionID, baseID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []FactionBucket
+	for rows.Next() {
+		var (
+			id, name string
+			it       StorageItem
+		)
+		if err := rows.Scan(&id, &name, &it.ItemID, &it.Name, &it.Quantity, &it.Size); err != nil {
+			return nil, fmt.Errorf("assets: scan faction bucket item %s/%s: %w", factionID, baseID, err)
+		}
+		if n := len(out); n == 0 || out[n-1].ID != id {
+			out = append(out, FactionBucket{ID: id, Name: name})
+		}
+		out[len(out)-1].Items = append(out[len(out)-1].Items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("assets: iterate faction buckets %s/%s: %w", factionID, baseID, err)
 	}
 
 	return out, nil

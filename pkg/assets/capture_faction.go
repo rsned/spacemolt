@@ -56,6 +56,18 @@ func (s *Store) IsFactionCaptor(ctx context.Context, playerID, factionID string,
 // not this cycle's designated captor. Failure policy matches CaptureProfile:
 // source failures degrade silently, only store writes propagate.
 func CaptureFaction(ctx context.Context, client game.GameClient, st *Store, agentID string, now time.Time) error {
+	return captureFaction(ctx, client, st, agentID, now, false)
+}
+
+// CaptureFactionForced is CaptureFaction without the captor election: any
+// member's run writes the capture. For a capture an operator runs by hand,
+// which would otherwise return quietly from every member but the captor. A
+// duplicate capture costs two free queries and rewrites the same rows.
+func CaptureFactionForced(ctx context.Context, client game.GameClient, st *Store, agentID string, now time.Time) error {
+	return captureFaction(ctx, client, st, agentID, now, true)
+}
+
+func captureFaction(ctx context.Context, client game.GameClient, st *Store, agentID string, now time.Time, force bool) error {
 	if st == nil || client == nil {
 		return nil
 	}
@@ -68,12 +80,15 @@ func CaptureFaction(ctx context.Context, client game.GameClient, st *Store, agen
 	}
 	playerID, factionID := state.Player.ID, state.Player.FactionID
 
-	captor, err := st.IsFactionCaptor(ctx, playerID, factionID, now)
-	if err != nil {
-		return err
-	}
-	if !captor {
-		return nil
+	var err error
+	if !force {
+		captor, cerr := st.IsFactionCaptor(ctx, playerID, factionID, now)
+		if cerr != nil {
+			return cerr
+		}
+		if !captor {
+			return nil
+		}
 	}
 
 	if err = client.FactionInfo(ctx); err != nil {

@@ -10223,7 +10223,14 @@ func executeCommandInner(client game.GameClient, ctx context.Context, parts []st
 			return nil
 		}
 
-		return assets.CaptureFaction(ctx, client, globalAssets, globalAgentID, time.Now())
+		// Forced: a hand-run capture writes from any member, not only the
+		// faction's designated captor.
+		if err := assets.CaptureFactionForced(ctx, client, globalAssets, globalAgentID, time.Now()); err != nil {
+			return err
+		}
+		fmt.Println("capture_faction: ran as a forced capture (no captor check); a failed read from the server writes nothing")
+
+		return nil
 	case "update_faction_data", "update_faction":
 		return kbUpdateFaction(client, ctx)
 	case "seen_factions":

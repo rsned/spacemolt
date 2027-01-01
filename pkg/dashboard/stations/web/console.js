@@ -664,7 +664,8 @@ function renderMaintPopup(pop) {
   let html = `<div class="sev ${uclass(u.status)}">${esc(UPKEEP_WORD[u.status] ?? u.status)} · shortest ${days(u.days_left)}</div>`;
   html += `<div class="row"><span>facility list read</span><span>${age(u.facilities_at)}</span></div>`;
   html += `<div class="row"><span>storage read</span><span>${age(u.stock_at)}</span></div>`;
-  html += '<h5>BY ITEM · STATION STOCK VS COMBINED BURN</h5>';
+  html += `<div class="row"><span>upkeep draws from</span><span>${u.stock_bucket ? 'bucket ' + esc(u.stock_bucket) : 'main faction storage'}</span></div>`;
+  html += `<h5>BY ITEM · ${u.stock_bucket ? 'BUCKET' : 'STATION'} STOCK VS COMBINED BURN</h5>`;
   html += '<table><tr><th>ITEM</th><th class="n">STOCK</th><th class="n">BURN/DAY</th><th class="n">LEFT</th><th>USED BY</th></tr>';
   for (const it of u.items ?? []) {
     html += `<tr class="${uclass(it.status)}"><td>${esc(it.item_id)}</td><td class="n">${num(it.stock)}</td>`
